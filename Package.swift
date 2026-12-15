@@ -38,7 +38,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/1amageek/swift-osdi.git", exact: "2.0.0"),
-        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "6e16272ac963c7e370d3c8311633462b27dc886d"),
+        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "a72ed2accf3d3a6aac14003d722f3b4424ee1b5e"),
         circuiteFoundationDependency,
         logicDesignDependency,
         pdkKitDependency,
@@ -46,7 +46,7 @@ let package = Package(
         .package(url: "https://github.com/1amageek/CoreSpice.git", revision: "1c60e695ea2e98baedae1de844c28d7ffc620b99"),
         .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "af89be07e9a5f87e945993860442851e1c69c3e3"),
         .package(url: "https://github.com/1amageek/DRCEngine.git", revision: "00467d1c849d2b7de8119a892168e2b9f3676afb"),
-        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "ebd5b91fa534c9087dfd6c87ef423ecf8b93a1d3"),
+        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "4989f964f1b77cabc89fc090252bb0f6388d4cd9"),
         .package(url: "https://github.com/1amageek/semiconductor-layout.git", revision: "3dc3e731cdf7135ee6285a36c16e7caafd6cd9bf"),
     ],
     targets: [
