@@ -1,5 +1,5 @@
 {
-  "originHash" : "9c04ea893869d3a933a5cc799767584c8c1d1dabb51a6129746f075c7d6ae461",
+  "originHash" : "f4e0465500d4d31d7e66e794237a6730457dd5634c25249c2568aec597b3d2da",
   "pins" : [
     {
       "identity" : "circuitefoundation",
@@ -15,7 +15,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/CoreSpice.git",
       "state" : {
-        "revision" : "2b22cd478a03e2d119587d583b3e8e8a870f3de8"
+        "revision" : "1c60e695ea2e98baedae1de844c28d7ffc620b99"
       }
     },
     {
@@ -39,7 +39,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/LogicEngine.git",
       "state" : {
-        "revision" : "1da6db83737c7147a4a16185d2feda5758de1026"
+        "revision" : "6e16272ac963c7e370d3c8311633462b27dc886d"
       }
     },
     {
@@ -47,7 +47,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/PDKKit.git",
       "state" : {
-        "revision" : "82fddd548af704b3f0723eada8e5b09df2dad6e4"
+        "revision" : "d5f5200ae49731889072f3a71f4eee4d81ea0f3f"
       }
     },
     {
@@ -105,8 +105,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/swift-osdi.git",
       "state" : {
-        "revision" : "e5909f50a4394cffb37312c30e04302d9decbdc1",
-        "version" : "1.2.2"
+        "revision" : "d8b79384183781efee4e91458e5d0ab71d837e43",
+        "version" : "2.0.0"
       }
     },
     {
@@ -114,7 +114,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/TimingEngine.git",
       "state" : {
-        "revision" : "bbca740b65543c2a8c0737317e6dd1c258d18ee4"
+        "revision" : "ebd5b91fa534c9087dfd6c87ef423ecf8b93a1d3"
       }
     },
     {

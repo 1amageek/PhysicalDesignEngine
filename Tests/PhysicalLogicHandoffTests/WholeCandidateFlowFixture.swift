@@ -261,7 +261,21 @@ extension WholeCandidateFlowFixture {
         let pRow = try #require(topology.nodeIndex(inputNode))
         let iRow = try #require(topology.variableIndex(for: .branchCurrent(inputBranch)))
         let free = (0..<topology.dimension).filter { $0 != pRow && $0 != iRow }
-        #expect(free.count == 5)
+        let contact = lower.circuit.instances.first { instance in
+            guard instance.typeName == "resistor", case .real(let r) = instance.parameters["r"] else { return false }
+            return r.bitPattern == 0
+        }
+        var current: Int?
+        var sign = 1.0
+        if let contact {
+            let branch = try #require(contact.ownedBranches.first)
+            let row = try #require(topology.variableIndex(for: .branchCurrent(branch)))
+            let reducedRow = try #require(free.firstIndex(of: row))
+            current = reducedRow
+            #expect(contact.nodes == [inputNode, a] || contact.nodes == [a, inputNode])
+            sign = contact.nodes[0] == a ? 1 : -1
+        }
+        #expect(free.count == (contact == nil ? 5 : 6))
         func reduced(_ node: Node) throws -> Int {
             let row = try #require(topology.nodeIndex(node)); return try #require(free.firstIndex(of: row))
         }
@@ -275,7 +289,13 @@ extension WholeCandidateFlowFixture {
             // The initial root replaces the first row with Y-Y0.
             var rows = [[(Int, Double)]](repeating: [], count: free.count)
             rows[yi] = [(0, dynamic)]
-            rows[ai] = [(0, dynamic / 3), (try equation(ai), 2.0 / 3)]
+            if let current {
+                // H_A = (A-Y)/2 + sign*i, H_i = sign*(A-U).
+                rows[ai] = [(try equation(current), sign)]
+                rows[current] = [(0, sign * dynamic / 2), (try equation(ai), sign), (try equation(current), -0.5)]
+            } else {
+                rows[ai] = [(0, dynamic / 3), (try equation(ai), 2.0 / 3)]
+            }
             rows[oi] = [(0, dynamic), (try equation(oi), 1)]
             rows[v] = [(try equation(si), 1)]
             rows[si] = [(try equation(v), 1)]
@@ -296,6 +316,13 @@ extension WholeCandidateFlowFixture {
         var start = try centers.map { try Self.ce($0 - 0.05, $0 + 0.05) }
         var slab = start
         start[ai] = try Self.ce(-0.1, 1.1); slab[ai] = try Self.ce(-0.1, 1.1)
+        if let current {
+            // KCL gives |A-Y|/2 <= 0.7 over both full terminal domains.
+            lo[free[current]] = -0.8
+            hi[free[current]] = 0.8
+            start[current] = try Self.ce(-0.4, 0.4)
+            slab[current] = try Self.ce(-0.6, 0.6)
+        }
         start[yi] = try Self.ce(0.49, 0.51); start[oi] = try Self.ce(0.45, 0.55)
         slab[yi] = try Self.ce(0.2, 0.8); slab[oi] = try Self.ce(0.1, 0.9)
         let primary = try #require(family.record.sources.firstIndex { $0.origin == .primaryPort })

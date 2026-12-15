@@ -108,7 +108,7 @@ receipts retain their original unchanged source/graph scope.
 See `DESIGN.md`, `INTERFACES.md`, `CAPABILITY.md`, and `GOAL_STATUS.md` for exact responsibility and maturity boundaries.
 
 
-## Current Public Dependency Consumer
+## Prior Public Dependency Consumer
 
 The consumer migration's exact eleven-edge public floor and finite behavioral
 scope are owned by
@@ -119,3 +119,8 @@ primary/derived CTS candidates retain JSON/DEF; each actual saved candidate is
 independently functionally rechecked and bound to saved/reloaded STA. The STA
 profile uses pre-route star RC plus caller-selected D-pin load, not same-routed
 LVS or complete physical closure. Historical model preparation is not CLI proof.
+
+## Current public graph
+
+[Dependency alignment](DESIGN.md#simulation-and-timing-dependency-alignment)
+defines the exact selection and verification boundary for the current manifest.

@@ -309,7 +309,7 @@ edges, all Physical numerical, source, model, PVT, quota and artifact semantics,
 and retained MIT and third-party notices. The historical source prerequisite and
 its runtime receipts above retain their original graph premises.
 
-| Direct dependency | Current canonical public requirement |
+| Direct dependency | Public requirement at 8d5cdf2 |
 |---|---|
 | CircuiteFoundation | exact `26.1021.1` |
 | LogicDesign | `9fbffcb1dfbf37517dfc05aa0f37f53c6a5e7659` |
@@ -355,3 +355,15 @@ growth to 2 GiB, with 5 GiB fresh-start and 3.5 GiB emergency free-disk guards.
 No physical correctness or release eligibility is inferred from these operational
 bounds. Exact source/graph, compiled outputs and retained CLI artifacts provide
 the finite evidence; the migration must be reviewed before publication.
+
+## Simulation and timing dependency alignment
+
+The [manifest](Package.swift) and [lock](Package.resolved) select a single
+public PDK, Timing, Logic, CoreSpice and swift-osdi 2.0.0 graph. Retain the
+other public dependencies and license identities from 8d5cdf2. The
+[passive contact join](SPEC.md)
+and its numerical fixtures adopt the lower exact-zero contract. Require the same bounded Native CLI profile above, including
+SDK execution, functional recheck, strict STA replay, quota refusals and
+characterized direct CTS. Keep every existing numerical and resource limit.
+The earlier qualification applies only to its original graph. This adoption
+does not extend production eligibility or routed signoff coverage.

@@ -126,12 +126,12 @@ internal enum PhysicalLogicWholeCandidateJoin {
         let one = try PhysicalLogicWholeCandidateSourceValidation.node(named: request.rail.oneNode, in: source, control: control)
         do {
             try circuit.withIndependentVoltageSources(cancellation: control.cancellation) { view in
-                var rails = 0, primaryCount = 0, connectionCount = 0
+                try connections?.validate(view.preparation, control: control)
+                var rails = 0, primaryCount = 0
                 for fact in view.sources {
                     try control.check()
-                    if let connections, try connections.validate(fact, control: control) {
-                        connectionCount += 1
-                    } else if try control.symbol(fact.instance.name, request.rail.sourceName) {
+                    try connections?.rejectSource(fact, control: control)
+                    if try control.symbol(fact.instance.name, request.rail.sourceName) {
                         guard fact.positiveNode == one, fact.negativeNode == .ground,
                               fact.dcVoltage.bitPattern == request.rail.oneVoltage.bitPattern,
                               case .dc(let value) = fact.waveform, value.bitPattern == request.rail.oneVoltage.bitPattern else {
@@ -175,7 +175,7 @@ internal enum PhysicalLogicWholeCandidateJoin {
                 }
                 var expected = 0
                 for binding in request.sourceBindings { try control.check(); if binding.sourceDeviceName != nil { expected += 1 } }
-                guard rails == 1, primaryCount == expected, connectionCount == (connections?.rows.count ?? 0),
+                guard rails == 1, primaryCount == expected,
                       request.native.flow.sources.count == expected else {
                     throw PhysicalLogicWholeCandidateFlowFailure.source("Incomplete actual independent-source inventory")
                 }
@@ -253,8 +253,13 @@ internal enum PhysicalLogicWholeCandidateJoin {
                     }
                 }
             }
-            let connectionCount = try connections?.validate(scope.sources, control: control) ?? 0
-            guard selectedCount + connectionCount == scope.sources.count else { throw PhysicalLogicWholeCandidateFlowFailure.source("Flow prescribes an unassociated source") }
+            if let connections {
+                try connections.validate(scope.preparation, control: control)
+                for selected in scope.sources {
+                    try connections.rejectSource(selected.fact, control: control)
+                }
+            }
+            guard selectedCount == scope.sources.count else { throw PhysicalLogicWholeCandidateFlowFailure.source("Flow prescribes an unassociated source") }
         }
     }
 }

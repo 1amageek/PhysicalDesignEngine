@@ -48,19 +48,51 @@ struct WholeCandidateIdealConnectionTests {
         return try await SPICESimulationPreparer().prepare(request, resources: resources)
     }
     private func proposal(_ source: PreparedSPICESimulation) throws -> NativePrescribedVoltageFlowRequest {
-        let n = source.circuit.nodes.count - 1 + source.circuit.branches.count + 1
-        let selected = try #require(source.circuit.instances.firstIndex { $0.name.lowercased() == "vin" })
+        let ir = source.circuit
+        let topology = MatrixTopology(ir: ir)
+        let n = topology.dimension
+        let selected = try #require(ir.instances.firstIndex { $0.name.lowercased() == "vin" })
         let zero = try CompensatedValue(high: 0)
-        let inverse = try SparseStructure(dimension: 1, rowPointers: [0,1], columnIndices: [0])
+        let input = ir.instances[selected]
+        let excluded = [try #require(topology.nodeIndex(input.nodes[0])),
+            try #require(topology.variableIndex(for: .branchCurrent(input.ownedBranches[0])))]
+        let free = (0..<n).filter { !excluded.contains($0) }
+        // Only the valid RC fixture consumes these proposals.
+        func reduced(_ name: String) throws -> Int {
+            let node = try #require(ir.nodeNames.first { $0.value.lowercased() == name }?.key)
+            let row = try #require(topology.nodeIndex(node))
+            return try #require(free.firstIndex(of: row))
+        }
+        let a = try reduced("a"), d = try reduced("d")
+        let i = try #require(free.indices.first { $0 != a && $0 != d })
+        let algebraic = free.indices.filter { $0 != d }
+        let fa = try #require(algebraic.firstIndex(of: a)) + 1
+        let fi = try #require(algebraic.firstIndex(of: i)) + 1
+        func root(_ scale: Double, width: Double) throws -> NativePrescribedVoltageFlowRootProposal {
+            // H = (scale^-1 D - q, (A-1)/2 + i, A-D) in actual algebraic order.
+            var rows = [[(Int,Double)]](repeating: [], count: 3)
+            rows[d] = [(0,scale)]
+            rows[a] = [(0,scale),(fi,1)]
+            rows[i] = [(0,-scale/2),(fa,1),(fi,-0.5)]
+            var offsets = [0], columns = [Int](), values = [Double]()
+            for row in rows {
+                for (index,value) in row.sorted(by: { $0.0 < $1.0 }) {
+                    columns.append(index)
+                    values.append(value)
+                }
+                offsets.append(columns.count)
+            }
+            let center = try free.indices.map { try CompensatedValue(high: $0 == i ? 0.25 : 0.5) }
+            return try .init(coordinates: center.map { try WholeCandidateFlowFixture.ce($0.high-width,$0.high+width) },
+                center: center, inverse: .init(dimension: 3, rowPointers: offsets, columnIndices: columns), inverseValues: values)
+        }
         return try .init(originalLower: [CompensatedValue](repeating: .init(high: -10), count: n),
             originalUpper: [CompensatedValue](repeating: .init(high: 10), count: n), startTime: zero,
             duration: .init(high: 0.125), sources: [.init(deviceIndex: selected, zeroVoltage: 0, oneVoltage: 1,
                 timeOrigin: 0, timeScale: 1, initialNormalized: 1...1, normalized: 1...1, normalizedDerivativePerSecond: 0...0)],
-            algebraicRows: [], dynamicInitialCoordinates: [WholeCandidateFlowFixture.ce(0.499,0.501)],
-            initial: .init(coordinates: [WholeCandidateFlowFixture.ce(0.48,0.52)], center: [.init(high: 0.5)],
-                inverse: inverse, inverseValues: [1]), chargeBox: [WholeCandidateFlowFixture.ce(0.9,1.15)],
-            window: .init(coordinates: [WholeCandidateFlowFixture.ce(0.4,0.6)], center: [.init(high: 0.5)],
-                inverse: inverse, inverseValues: [0.5]))
+            algebraicRows: algebraic, dynamicInitialCoordinates: [WholeCandidateFlowFixture.ce(0.499,0.501)],
+            initial: root(1, width: 0.02), chargeBox: [WholeCandidateFlowFixture.ce(0.9,1.15)],
+            window: root(0.5, width: 0.1))
     }
     private func tightProposal(_ source: PreparedSPICESimulation) throws -> NativePrescribedVoltageFlowRequest {
         let request = try proposal(source), topology = MatrixTopology(ir: source.circuit)
@@ -70,6 +102,12 @@ struct WholeCandidateIdealConnectionTests {
             lower[row] = try .init(high: name.lowercased() == "p" ? 0.95 : 0.35)
             upper[row] = try .init(high: name.lowercased() == "p" ? 1.05 : 0.65)
         }
+        // KCL gives (1-A)/2 in [0.175, 0.325] on the complete terminal domain.
+        let contact = try #require(source.circuit.instances.first { $0.typeName == "resistor" && !$0.ownedBranches.isEmpty })
+        let branch = try #require(contact.ownedBranches.first)
+        let current = try #require(topology.variableIndex(for: .branchCurrent(branch)))
+        lower[current] = try .init(high: 0.14)
+        upper[current] = try .init(high: 0.36)
         return .init(originalLower: lower, originalUpper: upper, startTime: request.startTime, duration: request.duration,
             sources: request.sources, algebraicRows: request.algebraicRows, dynamicInitialCoordinates: request.dynamicInitialCoordinates,
             initial: request.initial, chargeBox: request.chargeBox, window: request.window)
@@ -84,21 +122,23 @@ struct WholeCandidateIdealConnectionTests {
             let connection = try #require(preparedConnection)
             #expect(connection.rows.count == 1 && connection.circuit.nodes == source.circuit.nodes)
             let row = connection.rows[0], old = source.circuit.instances[row.instanceIndex], transformed = connection.circuit.instances[row.instanceIndex]
-            #expect(old.typeName == "resistor" && transformed.typeName == "vsource" && old.nodes == transformed.nodes)
+            #expect(old.typeName == "resistor" && transformed.typeName == "resistor" && old.nodes == transformed.nodes)
             #expect(old.nodes[0] != old.nodes[1] && transformed.ownedBranches == [row.branch])
             let conditions = try source.configuration.options.operatingConditions()
             let circuit = try NativeCircuitPreparer().prepareNativeConstitutive(ir: connection.circuit, registry: .standard(),
                 operatingConditions: conditions, limits: WholeCandidateFlowFixture.limits().native,
                 numericalLimits: source.configuration.numericalLimits, resources: control, cancellation: control.cancellation)
             try circuit.withIndependentVoltageSources(cancellation: .init()) { view in
-                var count = 0
-                for fact in view.sources { if try connection.validate(fact, control: control) { count += 1 } }
+                try connection.validate(view.preparation, control: control)
+                for fact in view.sources { try connection.rejectSource(fact, control: control) }
+                let count = view.sources.count
                 #expect(count == 1 && view.preparation.plan.topology.variableMap[.branchCurrent(row.branch)] != nil)
             }
             let flow = try await circuit.certifyPrescribedVoltageFlow(request: connection.request, capture: nil, range: nil,
                 limits: WholeCandidateFlowFixture.flowLimits, cancellation: .init())
-            WholeCandidateFlowFixture.contains(try flow.selectedCurrentAlmostEverywhere(at: 1), 0.25)
-            let current = try flow.selectedCurrentAlmostEverywhere(at: 1)
+            let axis = try #require(MatrixTopology(ir: source.circuit).variableIndex(for: .branchCurrent(row.branch)))
+            let current = try flow.coordinate(at: axis)
+            WholeCandidateFlowFixture.contains(current, 0.25)
             #expect(current.center.bounds.lower - current.radius > 0)
             WholeCandidateFlowFixture.contains(try flow.chargeRateAlmostEverywhere(at: 0), 0.25)
             let pairs = [NativePrescribedVoltageFlowVoltagePair(positive: old.nodes[0], reference: .ground),
@@ -116,8 +156,8 @@ struct WholeCandidateIdealConnectionTests {
                 #expect(observation.almostEverywhereRate.absoluteUpperBound < 0.2)
             }
             try flow.withScope { scope in
-                let validatedCount = try connection.validate(scope.sources, control: control)
-                #expect(validatedCount == 1)
+                try connection.validate(scope.preparation, control: control)
+                #expect(scope.sources.count == 1 && scope.sources[0].fact.branch != row.branch)
             }
             try circuit.close()
         }
@@ -128,19 +168,56 @@ struct WholeCandidateIdealConnectionTests {
         do {
             let positive = try await source(text.replacingOccurrences(of: "Rcontact A D 0", with: "Rcontact A D 1"), resources: resources)
             let control = try PhysicalLogicWholeCandidateControl.make(resources: resources, cancellation: .init(), limits: WholeCandidateFlowFixture.limits())
-            let positiveProposal = try proposal(positive)
+            let valid = try await source(text, resources: resources)
+            let positiveProposal = try proposal(valid)
             let unchanged = try PhysicalLogicWholeCandidateIdealConnections.prepare(source: positive, flow: positiveProposal, control: control)
             #expect(unchanged == nil)
             for changed in [text.replacingOccurrences(of: "Rcontact A D 0", with: "Rcontact A D -0"),
                 text.replacingOccurrences(of: "Rcontact A D 0", with: "Rcontact A A 0")] {
                 let prepared = try await source(changed, resources: resources)
-                do { _ = try PhysicalLogicWholeCandidateIdealConnections.prepare(source: prepared, flow: proposal(prepared), control: control)
+                do { _ = try PhysicalLogicWholeCandidateIdealConnections.prepare(source: prepared, flow: positiveProposal, control: control)
                     Issue.record("Unsupported zero-resistance form was silently interpreted") }
                 catch PhysicalLogicWholeCandidateFlowFailure.parasitics {}
             }
         }
         resources.expectRefund()
     }
+    @Test func passiveContactRejectsSubstitutedSourceAndReversedPreparedTerminals() async throws {
+        let resources = try WholeCandidateFlowResources()
+        do {
+            let prepared = try await source(text, resources: resources)
+            let control = try PhysicalLogicWholeCandidateControl.make(resources: resources, cancellation: .init(),
+                limits: WholeCandidateFlowFixture.limits())
+            let original = try proposal(prepared)
+            let mapping = try PhysicalLogicWholeCandidateIdealConnections.prepare(source: prepared, control: control)
+            let connection = try #require(mapping)
+            let index = try #require(connection.rows.first?.instanceIndex)
+            let substituted = NativePrescribedVoltageFlowRequest(
+                originalLower: original.originalLower, originalUpper: original.originalUpper,
+                startTime: original.startTime, duration: original.duration,
+                sources: [.init(deviceIndex: index, zeroVoltage: 0, oneVoltage: 0, timeOrigin: 0, timeScale: 1,
+                    initialNormalized: 0...0, normalized: 0...0, normalizedDerivativePerSecond: 0...0)],
+                algebraicRows: original.algebraicRows, dynamicInitialCoordinates: original.dynamicInitialCoordinates,
+                initial: original.initial, chargeBox: original.chargeBox, window: original.window)
+            do {
+                _ = try PhysicalLogicWholeCandidateIdealConnections.prepare(source: prepared, flow: substituted, control: control)
+                Issue.record("Accepted caller control of a passive branch")
+            } catch PhysicalLogicWholeCandidateFlowFailure.parasitics {}
+            let reversed = try await source(text.replacingOccurrences(of: "Rcontact A D 0", with: "Rcontact D A 0"),
+                resources: resources)
+            let conditions = try reversed.configuration.options.operatingConditions()
+            let circuit = try NativeCircuitPreparer().prepare(ir: reversed.circuit, registry: .standard(),
+                operatingConditions: conditions, limits: WholeCandidateFlowFixture.limits().native,
+                numericalLimits: reversed.configuration.numericalLimits, resources: control)
+            do {
+                try connection.validate(circuit.record, control: control)
+                Issue.record("Accepted reversed prepared contact terminals")
+            } catch PhysicalLogicWholeCandidateFlowFailure.parasitics {}
+            try circuit.close()
+        }
+        resources.expectRefund()
+    }
+
     @Test func sameControlRefusalCancellationAndLastMappingCopyRelease() async throws {
         let resources = try WholeCandidateFlowResources()
         do {
@@ -168,7 +245,7 @@ struct WholeCandidateIdealConnectionTests {
         }
         resources.expectRefund()
     }
-    @Test func preparationOnlyNeedsNoFlowProposalAndMatchesTheExistingTransformation() async throws {
+    @Test func preparationOnlyRetainsTheSamePassiveBranchWithoutAFlowProposal() async throws {
         let resources = try WholeCandidateFlowResources()
         do {
             let source = try await source(text, resources: resources)
@@ -179,23 +256,15 @@ struct WholeCandidateIdealConnectionTests {
             #expect(connection.circuit.nodeNames == source.circuit.nodeNames)
             let row = connection.rows[0], original = source.circuit.instances[row.instanceIndex]
             #expect(original.typeName == "resistor" && original.nodes[0] != original.nodes[1])
-            #expect(connection.circuit.branches.count == source.circuit.branches.count + 1)
+            #expect(connection.circuit.branches == source.circuit.branches)
             let conditions = try source.configuration.options.operatingConditions()
             let circuit = try NativeCircuitPreparer().prepare(ir: connection.circuit, registry: .standard(),
                 operatingConditions: conditions, limits: WholeCandidateFlowFixture.limits().native,
                 numericalLimits: source.configuration.numericalLimits, resources: control)
             do {
                 try circuit.withIndependentVoltageSources(cancellation: .init()) { view in
-                    #expect(view.sources.count == 2)
-                    var matched = 0
-                    for fact in view.sources {
-                        if try connection.validate(fact, control: control) {
-                            matched += 1
-                            #expect(fact.positiveNode == original.nodes[0] && fact.negativeNode == original.nodes[1])
-                            #expect(fact.branch == row.branch && fact.dcVoltage.bitPattern == 0)
-                        }
-                    }
-                    #expect(matched == 1)
+                    try connection.validate(view.preparation, control: control)
+                    #expect(view.sources.count == 1 && view.sources[0].branch != row.branch)
                     #expect(view.preparation.plan.topology.variableMap[.nodeVoltage(original.nodes[0])] != nil)
                     #expect(view.preparation.plan.topology.variableMap[.nodeVoltage(original.nodes[1])] != nil)
                     #expect(view.preparation.plan.topology.variableMap[.branchCurrent(row.branch)] != nil)
@@ -257,71 +326,7 @@ struct WholeCandidateIdealConnectionTests {
         }
         resources.expectRefund()
     }
-    /// Hints are explicit proposals for the FINAL Native dimension; production never fills them in.
-    private func wholeProposal(_ f: WholeCandidateFlowFixture, sdk: WholeCandidateFlowSDKFixture,
-        resources: WholeCandidateFlowResources) async throws -> NativePrescribedVoltageFlowRequest {
-        let draft = try await f.flow(sdk: sdk)
-        let composed = try PEXSPICEBackannotationComposer(options: .init(topCell: nil,
-            subcircuitName: "whole_pex", instanceName: "XPEX_whole", requirePortMatches: true))
-            .compose(sourceNetlist: WholeCandidateFlowFixture.source, ir: f.ir)
-        let preparation = try sdk.source(composed, resources: resources)
-        let source = try await SPICESimulationPreparer().prepare(preparation, resources: resources)
-        let control = try PhysicalLogicWholeCandidateControl.make(resources: resources, cancellation: .init(), limits: WholeCandidateFlowFixture.limits())
-        let preparedConnections = try PhysicalLogicWholeCandidateIdealConnections.prepare(source: source, flow: draft, control: control)
-        let connections = try #require(preparedConnections)
-        #expect(connections.rows.count == 1)
-        let ir = connections.circuit, topology = MatrixTopology(ir: ir)
-        func node(_ name: String) throws -> Node {
-            try #require(ir.nodeNames.first { $0.value.lowercased() == name.lowercased() }?.key)
-        }
-        let input = try node("a"), contact = try node("new-buffer:A"), vdd = try node("vdd"),
-            y = try node("new-buffer:Y"), output = try node("y")
-        let vin = ir.instances[draft.sources[0].deviceIndex]
-        let supply = try #require(ir.instances.first { $0.name.lowercased() == "vdd" })
-        let inputBranch = try #require(vin.ownedBranches.first)
-        let excluded = [try #require(topology.nodeIndex(input)), try #require(topology.nodeIndex(contact)),
-            try #require(topology.variableIndex(for: .branchCurrent(inputBranch))),
-            try #require(topology.variableIndex(for: .branchCurrent(connections.rows[0].branch)))]
-        let free = (0..<topology.dimension).filter { !excluded.contains($0) }
-        #expect(free.count == 4 && topology.dimension == draft.originalLower.count + 1)
-        func reduced(_ node: Node) throws -> Int {
-            let row = try #require(topology.nodeIndex(node))
-            return try #require(free.firstIndex(of: row))
-        }
-        let v = try reduced(vdd), yi = try reduced(y), oi = try reduced(output)
-        let supplyBranch = try #require(supply.ownedBranches.first)
-        let supplyRow = try #require(topology.variableIndex(for: .branchCurrent(supplyBranch)))
-        let si = try #require(free.firstIndex(of: supplyRow)), algebraic = free.indices.filter { $0 != yi }
-        func equation(_ coordinate: Int) throws -> Int { try #require(algebraic.firstIndex(of: coordinate)) + 1 }
-        func inverse(_ dynamic: Double) throws -> (SparseStructure, [Double]) {
-            // H=(3Y-q, Idd, O-Y, Vdd-1), up to the actual checked row order.
-            var rows = [[(Int,Double)]](repeating: [], count: free.count)
-            rows[yi] = [(0,dynamic)]; rows[oi] = [(0,dynamic),(try equation(oi),1)]
-            rows[v] = [(try equation(si),1)]; rows[si] = [(try equation(v),1)]
-            var pointers = [0], columns: [Int] = [], values: [Double] = []
-            for row in rows {
-                for (column,value) in row.sorted(by: { $0.0 < $1.0 }) { columns.append(column); values.append(value) }
-                pointers.append(columns.count)
-            }
-            return (try .init(dimension: free.count, rowPointers: pointers, columnIndices: columns),values)
-        }
-        var lo = [Double](repeating: -2, count: topology.dimension), hi = [Double](repeating: 2, count: topology.dimension)
-        for n in [input,contact] { let row = try #require(topology.nodeIndex(n)); lo[row] = -0.1; hi[row] = 1.1 }
-        let vddRow = try #require(topology.nodeIndex(vdd)); lo[vddRow] = 0.9; hi[vddRow] = 1.1
-        for n in [y,output] { let row = try #require(topology.nodeIndex(n)); lo[row] = -0.2; hi[row] = 1.2 }
-        var center = [Double](repeating: 0, count: free.count); center[v] = 1; center[yi] = 0.5; center[oi] = 0.5
-        var initial = try center.map { try WholeCandidateFlowFixture.ce($0-0.05,$0+0.05) }, window = initial
-        initial[yi] = try WholeCandidateFlowFixture.ce(0.49,0.51); initial[oi] = try WholeCandidateFlowFixture.ce(0.45,0.55)
-        window[yi] = try WholeCandidateFlowFixture.ce(0.2,0.8); window[oi] = try WholeCandidateFlowFixture.ce(0.1,0.9)
-        let first = try inverse(1), slab = try inverse(1.0/3)
-        return try .init(originalLower: lo.map { try .init(high: $0) }, originalUpper: hi.map { try .init(high: $0) },
-            startTime: draft.startTime, duration: draft.duration, sources: draft.sources, algebraicRows: algebraic,
-            dynamicInitialCoordinates: draft.dynamicInitialCoordinates,
-            initial: .init(coordinates: initial, center: center.map { try .init(high: $0) }, inverse: first.0, inverseValues: first.1),
-            chargeBox: draft.chargeBox,
-            window: .init(coordinates: window, center: center.map { try .init(high: $0) }, inverse: slab.0, inverseValues: slab.1))
-    }
-    @Test func actualWholeCandidateKeepsRawPinsAndColdZeroWhilePreparingSelectedNativeEquation() async throws {
+    @Test func actualWholeCandidateKeepsRawPinsAndColdZeroWhilePreparingPassiveEquation() async throws {
         let root = try PhysicalLogicHandoffTests().temporary()
         do {
             let f = try await WholeCandidateFlowFixture.make(root: root, zeroInputContact: true)
@@ -350,7 +355,7 @@ struct WholeCandidateIdealConnectionTests {
                 #expect(f.ir.elements.contains { $0.kind == .resistor && $0.value.bitPattern == 0 && $0.nodeB != $0.nodeA })
                 let resources = try WholeCandidateFlowResources()
                 do {
-                    let proposal = try await wholeProposal(f, sdk: sdk, resources: resources)
+                    let proposal = try await f.flow(sdk: sdk)
                     let request = try await f.request(sdk: sdk, resources: resources, flow: proposal, spefBytes: rereadSPEF)
                     var context = try WholeCandidateFlowFixture.context()
                     var original: PhysicalLogicWholeCandidateFlow? = try await reloaded.certifyWholeCandidateFlow(preparedSTA: f.prepared,
@@ -364,12 +369,13 @@ struct WholeCandidateIdealConnectionTests {
                         })
                         #expect(zero.nodes.count == 2 && zero.nodes[0] != zero.nodes[1])
                         try result.observations.flow.withScope { scope in
-                            var contactIndex: Int?
-                            for index in scope.sources.indices where scope.sources[index].fact.instance.name == zero.name { contactIndex = index }
-                            let actual = scope.sources[try #require(contactIndex)]
-                            #expect(actual.fact.instance.nodes == zero.nodes && actual.fact.dcVoltage.bitPattern == 0)
-                            #expect(actual.assumptions.zeroVoltage.bitPattern == 0 && actual.assumptions.oneVoltage.bitPattern == 0)
-                            #expect(scope.sources.count == 2 && scope.models.count == 1)
+                            let branch = try #require(zero.ownedBranches.first)
+                            let row = try #require(scope.preparation.plan.topology.variableMap[.branchCurrent(branch)])
+                            #expect(scope.sources.count == 1 && scope.sources[0].fact.branch != branch)
+                            #expect(scope.models.count == 1)
+                            let current = try result.observations.flow.coordinate(at: row)
+                            WholeCandidateFlowFixture.contains(current, -0.25)
+                            WholeCandidateFlowFixture.contains(current, 0.25)
                             #expect(scope.preparation.plan.topology.dimension == proposal.originalLower.count)
                         }
                         // R=2, total C=3: full AC family includes constant U=0/1 and Y' = +/-1/12 at Y=.5.
@@ -377,14 +383,16 @@ struct WholeCandidateIdealConnectionTests {
                         let observation = try result.observations.observation(at: output)
                         WholeCandidateFlowFixture.contains(observation.almostEverywhereRate, -1.0/12)
                         WholeCandidateFlowFixture.contains(observation.almostEverywhereRate, 1.0/12)
-                        WholeCandidateFlowFixture.contains(try result.observations.flow.selectedCurrentAlmostEverywhere(at: 1), -0.25)
-                        WholeCandidateFlowFixture.contains(try result.observations.flow.selectedCurrentAlmostEverywhere(at: 1), 0.25)
                         #expect(result.jointSlices.contains { $0.windowValue == 0...1 && $0.almostEverywhereSlope.contains(0) })
                         #expect(resources.counts.live > 0)
                     }
                     copy = nil
-                    // The original-dimension proposal is refused rather than extended with invented current bounds.
-                    let oldProposal = try await f.flow(sdk: sdk)
+                    // A missing original branch domain cannot be synthesized.
+                    let oldProposal = NativePrescribedVoltageFlowRequest(
+                        originalLower: Array(proposal.originalLower.dropLast()), originalUpper: Array(proposal.originalUpper.dropLast()),
+                        startTime: proposal.startTime, duration: proposal.duration, sources: proposal.sources,
+                        algebraicRows: proposal.algebraicRows, dynamicInitialCoordinates: proposal.dynamicInitialCoordinates,
+                        initial: proposal.initial, chargeBox: proposal.chargeBox, window: proposal.window)
                     let oldRequest = try await f.request(sdk: sdk, resources: resources, flow: oldProposal)
                     var other = try WholeCandidateFlowFixture.context()
                     do {

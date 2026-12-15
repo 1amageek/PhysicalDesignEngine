@@ -99,8 +99,8 @@ bits and multiplicity through public writer, cold parser, whole composition and
 actual lowering. Counts alone cannot prove equality.
 
 Use the actual `SPICESimulationPreparer` checked-source catalog/include routes and
-external MOS preparation results, then apply only the declared ideal-connection transformation below and pass the
-checked derived immutable circuit and same operating conditions to
+external MOS preparation results, then validate the passive contacts below and pass the
+original checked circuit and same operating conditions to
 `NativeConstitutiveCircuitPreparing`. Retain the source
 input/configuration identities and compare them to actual Native `plan.ir`,
 instance setup receipts, raw/active/global projection and Flow scope. The
@@ -262,53 +262,29 @@ negative/nonfinite values and unsupported source forms do not silently become a
 connection. The positive-resistor primitive and its finite r>0 admission stay
 unchanged.
 
-Original SPEF bytes/reference, cold passive multiset, ParsedSubcircuit rows and
-the checked source-preparation circuit retain every resistor value bit and raw
-endpoint. After their existing exact transfer check, an internal immutable
-`PhysicalLogicWholeCandidateIdealConnections` maps only generated `whole_pex`
-positive-zero R rows to the existing Native independent DC voltage-source
-primitive with voltage exactly +0.0. The derived circuit keeps every node ID,
-node name, instance name/order and all nonconnection instances unchanged. Each
-mapped instance owns one new, checked unique branch ID. The original source is
-never rewritten and the mapping retains its exact source component ordinal,
-instance index and new branch identity. Thus the prepared Native F/Q equations,
-not a per-model setup observation, implement the declared zero-resistance law:
+[Passive contact acceptance](../../../SPEC.md) uses the CoreSpice GQ3.5 bare
+exact-zero contract. Preserve the original SPEF, raw endpoints, component
+order, instance and branch. Only the explicitly declared exact positive zero
+qualifies. The branch already belongs to the original resistor.
 
-```text
-original R0(a,b) row retained
-   -> Native V0(a,b), branch i
-   -> F[a]+=i; F[b]-=i; F[branch]=Va-Vb; Q=0
-   -> selected constant-zero source in the existing checked forest
-   -> original endpoint voltage equality and reconstructed contact current
-```
+    checked source -> R0(a,b) with branch i -> Native passive law
+    F[a] += i, F[b] -= i, F[i] = Va - Vb, Q = 0
 
-The constant-zero source uses zeroVoltage=oneVoltage=0, initial/window U=[0,0]
-and SI a.e. dU/dt=[0,0]. It is an internal ideal-connection category, never an
-independent Timing input or prescribed endogenous output. The Native source and
-returned Flow scope must match each retained source row, signed endpoints, actual
-instance/device index, fresh branch, DC waveform and selected zero law. Every
-connection must occur exactly once; extra or missing sources fail. Cyclic or
-redundant ideal constraints retain the existing forest's typed refusal instead of
-being dropped or approximated. No rmin, alias collapse or generic R0 admission is
-added to Core.
+| Owner | Verification |
+|---|---|
+| Physical preparation | Match each generated component once, reject repeated or missing branch IDs and prescribed contact laws. Reserve the mapping rows and fixed payload before construction. |
+| CoreSpice | Bind and inspect the actual passive constitutive law. Keep both node coordinates and branch current on the original axis. |
+| Physical join | Compare actual resistor name, type, terminals, positive-zero bits, branch and current coordinate with the retained mapping at inspection and on the returned Flow. Only independent sources participate in the Timing join. |
+| Tests | Derive the algebraic system with passive current and voltage equality. Verify current through the original coordinate and retain the same voltage, rate, charge and replay requirements. |
 
-Only source assumptions are extended internally. All caller OriginalD endpoints,
-initial/window Z/Y, algebraic selectors, dynamic-initial parameters and charge
-boxes are passed unchanged and checked against the FINAL actual circuit/reduced
-order. In particular, no branch-current domain bound or numerical hint is
-synthesized. The retained source circuit and derived Native circuit have equal
-instance/node counts; the mapping explicitly accounts for added branches and
-changed primitive kinds before publication.
+The caller owns all numerical bounds and hints on the unchanged circuit.
+No generated source, extra unknown, alias, epsilon or fallback is permitted.
+Copies share existing circuit and request storage and keep the mapping lease
+until final release. All row scans and lookups use the operation control.
+No mutable shared state or new lifecycle is introduced.
 
-Construction pre-admits exact fixed arrays for derived instances, old+new branch
-slots, mapping rows and selected-source slots, plus every new one-entry parameter
-map and owned-branch payload, before allocation. Input nodes, names, source/model
-backing and nonconnection values are immutable shared input; no physical duplicate
-is claimed. The one existing operation control charges all scans/copies, checks
-cancellation before/after reservations and keeps its original cumulative owner.
-The result retains the connection mapping and construction lease with the source
-preparation and actual Flow until the last result copy. No callback executes under
-a lock; all new stored state is immutable on the existing host-only path.
+The following qualification applies only to the historical voltage-source
+implementation and its original graph.
 
 The finite declared-connection profile is qualified. The retained
 `qualification-r1.json` (SHA-256
@@ -334,29 +310,11 @@ does not grant physical-contact/foundry qualification.
 
 ### Preparation-Only Actual Circuit Join
 
-The same source-to-ideal-connection transformation also has an internal
-`prepare(source:control:)` entry returning an immutable `Preparation`: the exact
-source preparation, derived circuit, source-row/instance/branch mapping and its
-original storage reservation. It accepts no Flow request, OriginalD, initial
-coordinates, branch-current bounds, preconditioner or charge box. This is a
-preparation result, not a selected forest, conditional Flow, root or global
-initial-set certificate. Its `validate` uses the same actual voltage-source fact
-join as the existing Flow path.
-
-Both entries delegate to one transformation. The existing Flow entry additionally
-copies the supplied source laws and appends the same constant-zero laws, preserving
-all existing caller numerical values, checks, work order and storage quantities.
-The preparation-only entry omits only the absent Flow request/source-law array;
-its exact stored result and derived instance/branch/row buffers are admitted before
-construction. Copies share the immutable circuit buffers and exact original lease.
-The actual Native owner and its inspection record have their own existing leases;
-preparing does not evaluate model F/Q or require a constitutive precision snapshot.
-
-```text
-same captured source -> one R0-to-V0 transformation
-                       -> Preparation -> ordinary Native setup + actual source facts
-                       -> existing Flow request + zero laws -> existing Flow checks
-```
+The preparation-only entry validates the same passive rows without a
+numerical proposal. It shares the original source and circuit and owns a
+reservation for its payload and rows. Both paths check the actual plan. The
+Flow path additionally guards its supplied source laws and returned scopes.
+The historical preparation-only results below used the previous transformation.
 
 The focused qualification passed 14 declarations / 15 cases without skips,
 including actual R/C/V Native preparation without numerical proposals, distinct
