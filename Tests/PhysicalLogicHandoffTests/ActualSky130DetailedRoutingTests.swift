@@ -12,9 +12,10 @@ import LogicProof
 import PhysicalDesignLogicHandoff
 import PDKCore
 import Testing
+import TimingCore
 @testable import PhysicalDesignCore
 
-@Suite("Actual saved Sky130 CTS candidate detailed routing", .serialized, .timeLimit(.minutes(4)))
+@Suite("Actual saved Sky130 CTS candidate detailed routing", .serialized, .timeLimit(.minutes(10)))
 struct ActualSky130DetailedRoutingTests {
     private struct Running: LogicRunControlling { func checkpoint() throws(LogicKernelError) {} }
     private let codec = PhysicalDesignJSONCodec()
@@ -24,21 +25,6 @@ struct ActualSky130DetailedRoutingTests {
     }
     private func limits() throws -> PhysicalLogicHandoffLimits {
         try .init(maximumInstances: 100, maximumPins: 1000, maximumNets: 1000)
-    }
-    private func inputRoot(derived: Bool) throws -> URL {
-        let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["PHYSICAL_ROUTED_CTS_INPUT_ROOT"],
-            "Provide the retained successful primary/derived Native CTS CLI cohort; this test does not rerun CTS"))
-        let entries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-        let selected = entries.filter { $0.lastPathComponent.hasPrefix(derived ? "native-cts-derived-" : "native-cts-primary-") }
-        try #require(selected.count == 1)
-        return selected[0]
-    }
-    private func outputRoot(derived: Bool) throws -> URL {
-        let parent = ProcessInfo.processInfo.environment["PHYSICAL_ROUTED_EVIDENCE_ROOT"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.temporaryDirectory
-        let root = parent.appending(path: "sky130-detailed-\(derived ? "derived" : "primary")-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        return root
     }
     private func parentLogicReceipt(root: URL) throws -> LogicArtifactBinding {
         let path = root.appending(path: ".logic-engine/runs/checked-source/synthesis-receipt-v4.json")
@@ -78,13 +64,13 @@ struct ActualSky130DetailedRoutingTests {
         return .init(instanceIDs: instances, netIDs: nets, portPinIDs: ports, stateInstanceIDs: states)
     }
     private func cli(_ request: PhysicalDesignRequest, root: URL) async throws -> PhysicalDesignResult {
-        let binary = try #require(ProcessInfo.processInfo.environment["PHYSICAL_DESIGN_CLI"])
+        let binary = try NativeCTSLogicEquivalenceTests().physicalDesignExecutable()
         let requestURL = root.appending(path: "detailed-request.json"), resultURL = root.appending(path: "detailed-result.json")
         try codec.encode(request).write(to: requestURL)
         try Data().write(to: resultURL)
         let handle = try FileHandle(forWritingTo: resultURL)
         defer { do { try handle.close() } catch { Issue.record(error) } }
-        let process = Process(); process.executableURL = URL(fileURLWithPath: binary)
+        let process = Process(); process.executableURL = binary
         process.arguments = ["--request", requestURL.path, "--project-root", root.path]
         process.standardOutput = handle
         try process.run()
@@ -366,11 +352,10 @@ struct ActualSky130DetailedRoutingTests {
         let historicalRawTechnology: ArtifactReference
     }
 
-    @Test("Prepare four explicit full-source inputs for fresh checked Logic baselines", arguments: [false, true])
-    func prepareFullSourceInputs(derived: Bool) async throws {
-        try #require(ProcessInfo.processInfo.environment["PHYSICAL_ROUTED_EVIDENCE_ROOT"] != nil,
-            "Input preparation requires a retained output root for the separate checked-baseline stage")
-        let input = try inputRoot(derived: derived), output = try outputRoot(derived: derived)
+    /// Copies one checked CTS candidate into independent API and CLI roots and adopts the complete routing source.
+    private func prepareFullSourceInputs(derived: Bool, input: URL, parent evidence: URL) async throws -> URL {
+        let output = evidence.appending(path: "sky130-detailed-\(derived ? "derived" : "primary")-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let initialRequest = try codec.decode(PhysicalDesignRequest.self, from: Data(contentsOf: input.appending(path: "actual-cts-request.json")))
         let initialResult = try codec.decode(PhysicalDesignResult.self, from: Data(contentsOf: input.appending(path: "actual-cts-result.json")))
         try #require(initialResult.status == .completed)
@@ -404,59 +389,61 @@ struct ActualSky130DetailedRoutingTests {
                 relativePath: "routing-source-inputs.json", kind: .report, format: .json, runID: request.runID)
             print("ACTUAL_SKY130_FULL_SOURCE_INPUT_PREPARED path=\(path) derived=\(derived) root=\(root.path)")
         }
+        return output
     }
 
-    private func preparedRoot(derived: Bool) throws -> URL {
-        let parent = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["PHYSICAL_ROUTED_PREPARED_INPUT_ROOT"],
-            "Routing consumes the explicitly prepared four-subject cohort and its fresh checked baselines"))
-        let entries = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-        let selected = entries.filter { $0.lastPathComponent.hasPrefix("sky130-detailed-\(derived ? "derived" : "primary")-") }
-        try #require(selected.count == 1)
-        return selected[0]
+    /// Synthesizes the checked source again under the routing manifest, so the baseline binds the routed process.
+    ///
+    /// The parent receipt is read where it was issued. The new request binds the exact copies inside `root`.
+    private func prepareBaseline(root: URL, candidateRoot: URL) async throws {
+        let store = FileSystemPhysicalDesignArtifactStore(projectRoot: root)
+        let source = try codec.decode(SourceInputs.self, from: Data(contentsOf: root.appending(path: "routing-source-inputs.json")))
+        let engine = NativeLogicSynthesisEngine(artifactStore: FileSystemLogicArtifactStore(rootDirectory: root))
+        let limits = PhysicalLogicHandoffTests().limits()
+        let parent = try await NativeLogicSynthesisEngine(artifactStore: FileSystemLogicArtifactStore(rootDirectory: candidateRoot))
+            .load(parentLogicReceipt(root: candidateRoot), limits: limits).request
+        let sources = try parent.sources.map { input in
+            LogicSourceInput(logicalName: input.logicalName, artifact: try .local(
+                reference: input.artifact.reference, fileURL: root.appending(path: input.logicalName)))
+        }
+        let library = try LogicArtifactBinding.local(reference: parent.library.reference,
+            fileURL: root.appending(path: source.liberty.path))
+        let scope = try #require(parent.operatingProcessScope)
+        _ = try await store.read(source.routingManifest)
+        let manifest = try TimingArtifactBinding(reference: source.routingManifest.reference,
+            availability: .local(artifactID: source.routingManifest.reference.id,
+                rootID: .init(rawValue: TimingArtifactBinding.workspaceRootIdentifier),
+                relativePath: .init(segments: source.routingManifest.path.split(separator: "/").map(String.init))))
+        let synthesized = try await engine.execute(.init(runID: "routing-baseline", sources: sources, roots: parent.roots,
+            top: parent.top, library: library, limits: limits, constraints: parent.constraints,
+            realizationPolicy: parent.realizationPolicy, operatingConditionPolicies: parent.operatingConditionPolicies,
+            operatingProcessScope: .init(libraries: scope.libraries, pdkManifest: manifest, processID: scope.processID,
+                pdkVersion: scope.pdkVersion, cornerIDs: scope.cornerIDs,
+                characterizationBindings: scope.characterizationBindings)))
+        try codec.encode(synthesized.receipt).write(to: root.appending(path: "full-source-baseline-binding.json"),
+            options: .withoutOverwriting)
     }
 
-    @Test("Primary API executes routing and complete saved-source proof validation")
-    func actualDetailedRoutingPrimaryAPI() async throws {
-        try await actualDetailedRouting(derived: false, path: "api", savedResult: false)
+    /// Runs the whole chain from RTL. Set `PHYSICAL_ROUTED_EVIDENCE_ROOT` to retain its artifacts.
+    @Test("API and CLI route the checked CTS candidate and repeat complete saved-source validation", arguments: [false, true])
+    func actualDetailedRouting(derived: Bool) async throws {
+        let retained = ProcessInfo.processInfo.environment["PHYSICAL_ROUTED_EVIDENCE_ROOT"].map { URL(fileURLWithPath: $0) }
+        let evidence = retained ?? FileManager.default.temporaryDirectory.appending(path: "sky130-routing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        defer {
+            if retained == nil { do { try FileManager.default.removeItem(at: evidence) } catch { Issue.record(error) } }
+        }
+        let candidate = try await NativeCTSLogicEquivalenceTests().saveCheckedCTSCandidate(derived: derived, parent: evidence)
+        let output = try await prepareFullSourceInputs(derived: derived, input: candidate, parent: evidence)
+        for path in ["api", "cli"] { try await prepareBaseline(root: output.appending(path: path), candidateRoot: candidate) }
+        for savedResult in [false, true] {
+            for path in ["api", "cli"] {
+                try await verifyDetailedRouting(output: output, derived: derived, path: path, savedResult: savedResult)
+            }
+        }
     }
 
-    @Test("Primary CLI executes routing and complete saved-source proof validation")
-    func actualDetailedRoutingPrimaryCLI() async throws {
-        try await actualDetailedRouting(derived: false, path: "cli", savedResult: false)
-    }
-
-    @Test("Derived API executes routing and complete saved-source proof validation")
-    func actualDetailedRoutingDerivedAPI() async throws {
-        try await actualDetailedRouting(derived: true, path: "api", savedResult: false)
-    }
-
-    @Test("Derived CLI executes routing and complete saved-source proof validation")
-    func actualDetailedRoutingDerivedCLI() async throws {
-        try await actualDetailedRouting(derived: true, path: "cli", savedResult: false)
-    }
-
-    @Test("Primary API saved completed result repeats complete validation without routing")
-    func validateSavedDetailedRoutingPrimaryAPI() async throws {
-        try await actualDetailedRouting(derived: false, path: "api", savedResult: true)
-    }
-
-    @Test("Primary CLI saved completed result repeats complete validation without routing")
-    func validateSavedDetailedRoutingPrimaryCLI() async throws {
-        try await actualDetailedRouting(derived: false, path: "cli", savedResult: true)
-    }
-
-    @Test("Derived API saved completed result repeats complete validation without routing")
-    func validateSavedDetailedRoutingDerivedAPI() async throws {
-        try await actualDetailedRouting(derived: true, path: "api", savedResult: true)
-    }
-
-    @Test("Derived CLI saved completed result repeats complete validation without routing")
-    func validateSavedDetailedRoutingDerivedCLI() async throws {
-        try await actualDetailedRouting(derived: true, path: "cli", savedResult: true)
-    }
-
-    private func actualDetailedRouting(derived: Bool, path: String, savedResult: Bool) async throws {
-        let output = try preparedRoot(derived: derived)
+    private func verifyDetailedRouting(output: URL, derived: Bool, path: String, savedResult: Bool) async throws {
         let root = output.appending(path: path)
         let store = FileSystemPhysicalDesignArtifactStore(projectRoot: root)
         let source = try codec.decode(SourceInputs.self, from: Data(contentsOf: root.appending(path: "routing-source-inputs.json")))

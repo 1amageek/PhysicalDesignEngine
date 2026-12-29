@@ -44,6 +44,7 @@ struct NativeCTSLogicEquivalenceTests {
         let model: PhysicalDesignClockTimingModel
         let reference: PhysicalDesignClockTimingModelReference
     }
+    private enum CTSCandidateError: Error { case notEquivalent }
     private struct SelectionReport: Decodable {
         struct Source: Decodable {
             let selectedFile: String
@@ -268,11 +269,13 @@ struct NativeCTSLogicEquivalenceTests {
         print("NATIVE_CTS_SAVED_STA_BINDING_OK path=\(name) instances=\(candidate.cells.count) rc=preRouteProjected")
     }
 
-    private func fixture(derived: Bool = false, disconnected: Bool = false, ambiguous: Bool = false) async throws -> Fixture {
+    private func fixture(derived: Bool = false, disconnected: Bool = false, ambiguous: Bool = false,
+                         parent: URL? = nil) async throws -> Fixture {
         let helper = PhysicalLogicHandoffTests()
         let root: URL
-        if let retainedRoot = ProcessInfo.processInfo.environment["PHYSICAL_NATIVE_CTS_EVIDENCE_ROOT"] {
-            root = URL(fileURLWithPath: retainedRoot).appending(path: "native-cts-\(derived ? "derived" : "primary")-\(UUID().uuidString)")
+        if let parent = parent ?? ProcessInfo.processInfo.environment["PHYSICAL_NATIVE_CTS_EVIDENCE_ROOT"]
+            .map({ URL(fileURLWithPath: $0) }) {
+            root = parent.appending(path: "native-cts-\(derived ? "derived" : "primary")-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         } else { root = try helper.temporary() }
         var retained = false
@@ -755,14 +758,8 @@ struct NativeCTSLogicEquivalenceTests {
         try proof.requireBinding(to: assessment.problem)
     }
 
-    private func executeCLI(_ request: PhysicalDesignRequest, fixture: Fixture, name: String) async throws -> (Int32, PhysicalDesignResult) {
-        for binding in request.inputBindings {
-            let destination = fixture.root.appending(path: binding.path)
-            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try await fixture.store.read(binding).write(to: destination)
-        }
-        let requestURL = fixture.root.appending(path: "\(name)-request.json")
-        try PhysicalDesignJSONCodec().encode(request).write(to: requestURL)
+    /// Returns the bound CLI, or the `physical-design` product built beside this test bundle.
+    func physicalDesignExecutable() throws -> URL {
         let binary: URL
         if let path = ProcessInfo.processInfo.environment["PHYSICAL_DESIGN_CLI"] {
             binary = URL(fileURLWithPath: path)
@@ -776,6 +773,18 @@ struct NativeCTSLogicEquivalenceTests {
             binary = try #require(executable, "Build the physical-design product or bind it with PHYSICAL_DESIGN_CLI")
         }
         try #require(FileManager.default.isExecutableFile(atPath: binary.path), "The bound CLI is not executable")
+        return binary
+    }
+
+    private func executeCLI(_ request: PhysicalDesignRequest, fixture: Fixture, name: String) async throws -> (Int32, PhysicalDesignResult) {
+        for binding in request.inputBindings {
+            let destination = fixture.root.appending(path: binding.path)
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try await fixture.store.read(binding).write(to: destination)
+        }
+        let requestURL = fixture.root.appending(path: "\(name)-request.json")
+        try PhysicalDesignJSONCodec().encode(request).write(to: requestURL)
+        let binary = try physicalDesignExecutable()
         let resultURL = fixture.root.appending(path: "\(name)-result.json"), errorURL = fixture.root.appending(path: "\(name)-stderr.txt")
         try Data().write(to: resultURL); try Data().write(to: errorURL)
         let output = try FileHandle(forWritingTo: resultURL), errors = try FileHandle(forWritingTo: errorURL)
@@ -839,7 +848,17 @@ struct NativeCTSLogicEquivalenceTests {
     }
 
     private func actualNativeCTSCLI(derived: Bool) async throws {
-        let fixture = try await fixture(derived: derived); defer { cleanup(fixture.root) }
+        let root = try await saveCheckedCTSCandidate(derived: derived)
+        cleanup(root)
+    }
+
+    /// Saves one checked CTS candidate through the CLI and returns its project root.
+    ///
+    /// The caller owns the returned directory. It is created inside `parent` when one is supplied.
+    func saveCheckedCTSCandidate(derived: Bool, parent: URL? = nil) async throws -> URL {
+        let fixture = try await fixture(derived: derived, parent: parent)
+        var completed = false
+        defer { if !completed && parent == nil { cleanup(fixture.root) } }
         var request = fixture.request
         if !derived {
             var initial = try #require(fixture.request.initialSnapshot)
@@ -874,12 +893,14 @@ struct NativeCTSLogicEquivalenceTests {
         var run = try context()
         let assessment = try NativePhysicalLogicECOChecker().check(fixture.synthesis, candidate: candidate,
             correspondence: correspondence(fixture, candidate: candidate), limits: limits(), context: &run)
-        guard case .equivalent(let proof) = assessment.verdict else { Issue.record("Saved actual CLI CTS candidate was not proved"); return }
+        guard case .equivalent(let proof) = assessment.verdict else { throw CTSCandidateError.notEquivalent }
         try proof.requireBinding(to: assessment.problem); try assessment.requireBinding(to: candidate)
         let independent = try NativeLogicEquivalenceChecker().recheck(assessment.problem, certificate: proof.proof.certificate, context: &run)
         try independent.requireBinding(to: assessment.problem)
         try await requireSavedSTABinding(assessment, fixture: fixture, name: "cli")
         print("NATIVE_CTS_CLI_ACTUAL_CELL_PROOF_OK producer=\(result.provenance.producer.version) instances=\(candidate.cells.count)")
+        completed = true
+        return fixture.root
     }
 
 }

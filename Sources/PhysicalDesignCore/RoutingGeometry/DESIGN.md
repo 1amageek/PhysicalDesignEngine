@@ -703,9 +703,10 @@ contracts above.
 
 ## Actual Saved CTS Candidate Detailed-Routing Integration
 
-`ActualSky130DetailedRoutingTests` in PhysicalLogicHandoffTests resumes the retained
-primary/derived Native CTS CLI candidates through their exact JSON layout references.
-It runs no replacement CTS. Before routing, the public RoutingSourceAdoption owner
+`ActualSky130DetailedRoutingTests` in PhysicalLogicHandoffTests creates and
+functionally rechecks the primary/derived Native CTS CLI candidates, then resumes the
+saved candidates through their exact JSON layout references. It routes those exact
+candidates and runs no second CTS. Before routing, the public RoutingSourceAdoption owner
 checks an explicit old-to-new source transition against the saved parent. The new
 manifest replaces only the technology asset with the complete original 18,167-byte
 nominal Sky130 technology LEF and adds its previously absent layer identities.
@@ -714,7 +715,7 @@ CTS topology and existing conductors/contacts remain bound to the original paren
 The fixture neither strips manufacturing laws nor clears metadata to bypass intake.
 
 ```text
-retained actual CTS JSON + old selected-source request + full-source request
+saved actual CTS JSON + old selected-source request + full-source request
   -> public checked source adoption -> fresh input revision + typed lineage
   -> detailed-routing API / CLI -> saved candidate + standard DEF
   -> source geometry / terminal connectivity / shared DEF readback
