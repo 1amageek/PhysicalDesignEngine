@@ -119,8 +119,9 @@ not evidence. previousRatio/resultingRatio become optional: nil distinguishes a
 clean rule verdict whose numeric ratio is not published by NativeDRC. Retained old
 numbers remain unverified legacy values. A request for a numerical ratio fails
 explicitly; the backend verdict is never converted to zero or a limit value.
-Request schema remains 8 (with its existing limited legacy-7 admission) and
-run-manifest schema remains 7 with additive optional profile/evidence fields; old requests preserve other stages and require the new facts for measured
+Antenna repair requires an explicit `antennaStrategy`; an omitted strategy is refused
+before any candidate is constructed. The profile and evidence are additive optional
+request and run-manifest fields; old requests preserve other stages and require the new facts for measured
 repair. Snapshot schema 2 keeps old numeric values while admitting the new typed
 rule verdict. Consumers must not arithmetic-unwrapping unknown values or interpret
 legacy scalar records as qualified repair evidence.
@@ -208,13 +209,13 @@ production-blocked execution. With retained antenna source laws and no explicit
 source-process profile, the manifest records `unassessed`, never an antenna-clean
 observation. Geometry/timing observations do not imply antenna assessment.
 
-The additive optional source antenna evidence field keeps run-manifest schema 7.
+The source antenna evidence field is an additive optional run-manifest field.
 Its absence on an older manifest means no source antenna assessment, and existing
 legacy rule-verdict evidence is never reinterpreted as a source-process result.
 New evidence retains exact process/profile references, candidate snapshot digest,
 source-bound lower input and raw lower result per measured phase. Publication
-checks these bindings and measured-state consistency. Native producer 1.12.0
-identifies this new integration behavior; tool qualification remains blocked.
+checks these bindings and measured-state consistency. Native producers from 1.12.0
+identify this integration behavior; tool qualification remains blocked.
 
 Focused API and actual CLI tests must verify successful candidate/save/reload
 identity, source-process clean/violated/unassessed states, all-PORT single pin

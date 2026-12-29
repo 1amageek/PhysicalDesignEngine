@@ -1027,6 +1027,7 @@ struct NativeExecutionTests {
 
         var drcConfiguration = PhysicalDesignFixtureFactory.configuration
         drcConfiguration.ecoAction = .addBlockage
+        drcConfiguration.ecoBlockage = .init(x: 30_000, y: 30_000, width: 4_000, height: 4_000)
         let drcResult = try await engine.execute(
             PhysicalDesignFixtureFactory.request(stage: .drcRepair, snapshot: PhysicalDesignFixtureFactory.snapshot(), configuration: drcConfiguration)
         )

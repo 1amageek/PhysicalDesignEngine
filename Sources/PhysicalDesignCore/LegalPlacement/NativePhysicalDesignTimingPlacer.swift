@@ -21,7 +21,7 @@ struct NativePhysicalDesignTimingPlacer {
         let sequential = characterization.profile.isSourceBoundSequential
         func evaluate(_ snapshot: PhysicalDesignSnapshot, swapped: [String]) async throws -> PhysicalDesignPlacementTimingEvidence.Candidate {
             try budget.check()
-            guard checks < ceiling else { throw PhysicalDesignPlacementError.candidateBudget }
+            guard checks < ceiling else { throw PhysicalDesignPlacementError.candidateBudget(limit: ceiling, callerApplied: request.configuration.maximumPlacementCandidateChecks == ceiling) }
             checks += 1
             let design = try characterization.projected(snapshot, geometry: geometry)
             let rc = try characterization.rcProjection?.project(snapshot, graph: design, budget: budget)

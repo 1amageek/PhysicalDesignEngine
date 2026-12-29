@@ -159,7 +159,7 @@ public struct PhysicalDesignDEFParser: Sendable {
                     message: "Core geometry was inferred from the ROW extents because DEF does not carry an independent core rectangle.",
                     line: firstLine,
                     section: "ROW",
-                    suggestedActions: ["verify_row_extents_against_the_process_floorplan"]
+                    suggestedActions: []
                 ))
             }
             let snapshot = PhysicalDesignSnapshot(
@@ -190,7 +190,7 @@ public struct PhysicalDesignDEFParser: Sendable {
                         message: message,
                         line: firstLine,
                         section: "canonical-snapshot",
-                        suggestedActions: ["repair_the_def_connectivity_and_geometry"]
+                        suggestedActions: []
                     )
                 })
                 return PhysicalDesignDEFParseResult(snapshot: nil, diagnostics: resultDiagnostics)
@@ -311,7 +311,7 @@ public struct PhysicalDesignDEFParser: Sendable {
                     message: "DEF version \(version.text) is parsed using the supported 5.8 subset.",
                     token: version,
                     section: "header",
-                    suggestedActions: ["use_def_version_5.8_for_qualified_interchange"]
+                    suggestedActions: ["declare_def_version_5.8"]
                 )
             }
         }
@@ -572,7 +572,7 @@ public struct PhysicalDesignDEFParser: Sendable {
                             addDiagnostic(severity: .error, code: "def_component_orientation_unsupported",
                                 message: "Component \(id) requires an explicit standard orientation.",
                                 token: item[position], section: "COMPONENTS", entity: id,
-                                suggestedActions: ["provide_supported_orientation_or_implement_exact_process_transforms"])
+                                suggestedActions: ["declare_a_standard_orientation"])
                             return
                         }
                         orientation = parsedOrientation
@@ -609,7 +609,7 @@ public struct PhysicalDesignDEFParser: Sendable {
                     token: item[0],
                     section: "COMPONENTS",
                     entity: id,
-                    suggestedActions: ["provide_component_placement_or_mark_it_unplaced"]
+                    suggestedActions: ["declare_the_component_placement_status"]
                 )
             }
             guard widths.count <= 1, heights.count <= 1, (masterGeometry.isEmpty && processFactory == nil) || hasUnits else {

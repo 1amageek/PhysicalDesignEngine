@@ -1,7 +1,8 @@
 import Foundation
 
 public struct PhysicalDesignRepairConstraints: Sendable, Hashable, Codable {
-    public var antennaStrategy: PhysicalDesignAntennaRepairStrategy
+    /// The caller-selected antenna strategy. Antenna repair refuses to run without one.
+    public var antennaStrategy: PhysicalDesignAntennaRepairStrategy?
     public var minimumViaSpacing: Int64
     public var minimumFillSpacing: Int64
     public var maximumFillDensity: Double
@@ -10,7 +11,7 @@ public struct PhysicalDesignRepairConstraints: Sendable, Hashable, Codable {
     public var maximumGeometryChecks: Int?
 
     public init(
-        antennaStrategy: PhysicalDesignAntennaRepairStrategy = .jumper,
+        antennaStrategy: PhysicalDesignAntennaRepairStrategy? = nil,
         minimumViaSpacing: Int64 = 100,
         minimumFillSpacing: Int64 = 2_000,
         maximumFillDensity: Double = 0.25,

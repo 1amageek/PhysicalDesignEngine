@@ -84,12 +84,12 @@ same helper. There is no numeric or source-free fallback. Selected SPECIALNET
 mutation with `.sourceDefault` is unsupported; retained SPECIALNETS may coexist
 with ordinary routed nets without their width semantics being changed.
 
-Request schema 8 carries explicit width policies. A schema-7 request is accepted
+Request schemas 8 and later carry explicit width policies. A schema-7 request is accepted
 only with a nil policy and retains its decoded schema value on re-encoding. An
-explicit `.uniform` is also a new policy and requires schema 8. Unknown enum values
+explicit `.uniform` is also a new policy and requires schema 8 or later. Unknown enum values
 fail decoding. Direct API entrypoints use the same schema admission. Legacy
-constraints JSON without the optional field decodes to nil. Result, run-manifest
-and snapshot schema versions remain unchanged; provenance records the actual
+constraints JSON without the optional field decodes to nil. The width policy
+changes no result, run-manifest or snapshot field; provenance records the actual
 per-layer generated conductor widths and full request configuration.
 
 [SourceRoutingWidthPolicyTests](../../../Tests/PhysicalDesignEngineTests/SourceRoutingWidthPolicyTests.swift)

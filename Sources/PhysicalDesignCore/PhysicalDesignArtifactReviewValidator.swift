@@ -144,8 +144,7 @@ public struct PhysicalDesignArtifactReviewValidator: PhysicalDesignArtifactRevie
         let packetDiagnostics = packet.validationDiagnostics().map {
             diagnostic(
                 code: "physical_design_review_packet_invalid",
-                summary: $0,
-                actions: ["prepare_a_new_physical_design_review_packet"]
+                summary: $0
             )
         }
         guard packetDiagnostics.isEmpty else {
@@ -173,30 +172,26 @@ public struct PhysicalDesignArtifactReviewValidator: PhysicalDesignArtifactRevie
             guard differences.isEmpty else {
                 return [diagnostic(
                     code: "physical_design_review_artifacts_stale",
-                    summary: "Reviewed physical-design artifacts changed after packet creation: " + differences.joined(separator: ", ") + ".",
-                    actions: ["prepare_a_new_physical_design_review_packet"]
+                    summary: "Reviewed physical-design artifacts changed after packet creation: " + differences.joined(separator: ", ") + "."
                 )]
             }
             return []
         } catch {
             return [diagnostic(
                 code: "physical_design_review_artifacts_unavailable",
-                summary: "Reviewed physical-design artifacts could not be revalidated: \(error.localizedDescription)",
-                actions: ["restore_review_artifacts", "prepare_a_new_physical_design_review_packet"]
+                summary: "Reviewed physical-design artifacts could not be revalidated: \(error.localizedDescription)"
             )]
         }
     }
 
     private func diagnostic(
         code: String,
-        summary: String,
-        actions: [String]
+        summary: String
     ) -> DesignDiagnostic {
         DesignDiagnostic(
             code: .trusted(code),
             severity: .error,
-            summary: summary,
-            suggestedActions: actions.map { SuggestedAction(code: $0, summary: $0) }
+            summary: summary
         )
     }
 

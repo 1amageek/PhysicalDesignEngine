@@ -71,12 +71,12 @@ source geometry before and after mutation. Public bare mutation cannot bypass in
 The native result's physical reference is JSON for lossless same-source resume; DEF
 remains the separate bounded standard interchange artifact.
 
-Request schema 8 (with strict legacy-7 nil-policy admission) and run-manifest
-schema 7 consume checked immutable
+Request schema 9 (with strict legacy-7 nil-policy admission, and schemas 7 and 8
+only without an ECO blockage region) and run-manifest schema 8 consume checked immutable
 [PDK identity schema 2](../../../PDKKit/Sources/PDKCore/Identity/DESIGN.md).
 [TechnologyConstraints](TechnologyConstraints/DESIGN.md#source-routing-width-policy)
 owns optional per-layer source-default width selection and its backward-compatible
-uniform numeric behavior. Result schema remains 7 and snapshot schema remains 2.
+uniform numeric behavior. Result schema is 8 and snapshot schema remains 2.
 The complete manifest reference is the sole digest authority; metadata is checked
 against actual retained bytes by process intake. Other old nested or envelope schemas
 are rejected rather than defaulted.
@@ -276,8 +276,9 @@ DEF representation remains a placement blockage. Native source routing conservat
 excludes that rectangle on its selected eligible metal layers; mutation reuses this
 same policy without adding cut exclusion or spacing. A wire or contact intersection, unknown width/source, arithmetic error, exhausted caller
 check ceiling, or cancellation rejects the invocation-local candidate; retained
-routes are neither deleted nor silently rerouted. New blockage rectangles require
-checked coordinates and core containment.
+routes are neither deleted nor silently rerouted. The request supplies
+the new blockage rectangle in `ecoBlockage`; it requires positive dimensions,
+representable extents and core containment. A missing region is refused.
 
 A successful changed blockage preserves route/via bytes and clock-tree topology,
 but clears preceding routing, placement and repair proofs and clock timing/path

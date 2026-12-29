@@ -14,7 +14,7 @@ extension PhysicalDesignProcessGeometry {
                 try Task.checkCancellation()
                 let next = checks.addingReportingOverflow(1)
                 guard !next.overflow, maximumChecks == nil || next.partialValue <= maximumChecks! else {
-                    throw PhysicalDesignTechnologyError.invalid("Redundant contact geometry check ceiling exhausted.")
+                    throw PhysicalDesignTechnologyError.invalid("Redundant contact geometry check ceiling exhausted; maximumGeometryChecks is \(maximumChecks.map(String.init) ?? "unset").")
                 }
                 checks = next.partialValue
                 return try !metal.intersection(other).isEmpty

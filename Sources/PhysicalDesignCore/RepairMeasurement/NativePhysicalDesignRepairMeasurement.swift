@@ -88,7 +88,7 @@ struct NativePhysicalDesignRepairMeasurement: Sendable {
         if stage == .antennaRepair {
             for id in profile.antennaNetIDs {
                 output.antennaRepairs.append(.init(id: "measured-\(id)-\(output.antennaRepairs.count)", netID: id,
-                    strategy: (configuration.repairConstraints ?? .default).antennaStrategy.rawValue,
+                    strategy: try Self.antennaStrategy(configuration).rawValue,
                     previousRatio: nil, resultingRatio: nil, ratioStatus: .unavailableFromNativeRuleVerdict, satisfiedRuleIDs: rules))
                 if let index = output.nets.firstIndex(where: { $0.id == id }) { output.nets[index].antennaRatio = nil }
             }
@@ -115,6 +115,14 @@ struct NativePhysicalDesignRepairMeasurement: Sendable {
             targetGatePinIDs: afterProjection.targetGatePinIDs, checks: checks))
     }
 
+    /// Returns the strategy the caller selected; the tool never picks one.
+    static func antennaStrategy(_ configuration: PhysicalDesignConfiguration) throws -> PhysicalDesignAntennaRepairStrategy {
+        guard let strategy = configuration.repairConstraints?.antennaStrategy else {
+            throw PhysicalDesignTechnologyError.invalid("Antenna repair requires an explicit antennaStrategy.")
+        }
+        return strategy
+    }
+
     private func makeCandidate(_ input: PhysicalDesignSnapshot, stage: PhysicalDesignStage,
                                configuration: PhysicalDesignConfiguration, geometry: PhysicalDesignProcessGeometry,
                                sourceBypassLayers: Set<Int>? = nil) throws -> PhysicalDesignSnapshot {
@@ -124,7 +132,7 @@ struct NativePhysicalDesignRepairMeasurement: Sendable {
         }
         var output = input
         if stage == .antennaRepair {
-            switch (configuration.repairConstraints ?? .default).antennaStrategy {
+            switch try Self.antennaStrategy(configuration) {
             case .reroute:
                 for id in profile.antennaNetIDs.sorted() {
                     output = try PhysicalDesignSourceRouter().route(output, configuration: configuration, mode: "antenna-reroute", onlyNetID: id, geometry: geometry).snapshot

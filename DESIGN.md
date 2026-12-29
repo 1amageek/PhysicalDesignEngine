@@ -152,7 +152,8 @@ and shutdown remain outside the native mutation engine.
 
 ## Failure, Concurrency, and Constraints
 
-Malformed configuration, ambiguous inputs, invalid snapshots, routing blockages,
+[SPEC.md](SPEC.md#tool-and-agent-responsibility) owns the boundary between caller
+decisions and returned facts. Malformed configuration, ambiguous inputs, invalid snapshots, routing blockages,
 same-layer spacing conflicts, incomplete nets and unsupported fidelity produce
 structured failures. Per-request configuration owns route width/spacing, allowed
 layers, geometry and repair constraints. RoutingGeometry owns bounded source-bound

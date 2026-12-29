@@ -67,7 +67,9 @@ struct LegalPlacementTests {
         request.initialSnapshot = snapshot
         let result = try await NativePlacementEngine(artifactStore: fixture.store).execute(request)
         #expect(result.status == .blocked)
-        #expect(result.diagnostics.contains { $0.code.rawValue == code }, "\(result.diagnostics)")
+        let diagnostic = try #require(result.diagnostics.first { $0.code.rawValue == code }, "\(result.diagnostics)")
+        #expect(diagnostic.suggestedActions.map(\.code) == (failure == "budget" ? ["maximumPlacementCandidateChecks"] : []))
+        if failure == "budget" { #expect(diagnostic.summary.contains("ceiling of 1.")) }
         #expect(result.artifactBindings.isEmpty && result.payload.physicalDesign == nil)
         #expect(request.initialSnapshot == snapshot)
     }

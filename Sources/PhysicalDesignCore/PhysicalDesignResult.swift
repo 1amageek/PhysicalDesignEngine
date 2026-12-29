@@ -6,7 +6,7 @@ import Foundation
 public struct PhysicalDesignResult: Sendable, Hashable, Codable,
     ArtifactProducing, DiagnosticReporting, EvidenceProviding
 {
-    public static let currentSchemaVersion = 7
+    public static let currentSchemaVersion = 8
 
     public let schemaVersion: Int
     public let runID: String

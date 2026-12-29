@@ -53,17 +53,33 @@ struct SourceRoutingWidthPolicyTests {
         }
     }
 
-    @Test func legacyRequestExecutesWithoutChangingOutputSchemas() async throws {
+    @Test("an ECO blockage region requires request schema 9", arguments: [7, 8, 9])
+    func blockageRegionSchemaAdmission(_ version: Int) async throws {
+        var request = PhysicalDesignFixtureFactory.request(stage: .floorplan,
+            snapshot: PhysicalDesignFixtureFactory.snapshot(includeFloorplan: false, includeRoutes: false, includeVias: false))
+        request.schemaVersion = version
+        request.configuration.ecoBlockage = .init(x: 30_000, y: 30_000, width: 4_000, height: 4_000)
+        let codec = PhysicalDesignJSONCodec(), bytes = try codec.encode(request)
+        if version == 9 {
+            #expect(try codec.decode(PhysicalDesignRequest.self, from: bytes).configuration.ecoBlockage == request.configuration.ecoBlockage)
+        } else {
+            #expect(throws: DecodingError.self) { try codec.decode(PhysicalDesignRequest.self, from: bytes) }
+            let result = try await PhysicalDesignEngine(artifactStore: InMemoryPhysicalDesignArtifactStore()).execute(request)
+            #expect(result.status == .blocked && result.diagnostics.contains { $0.code.rawValue == "unsupported_request_schema" })
+        }
+    }
+
+    @Test func legacyRequestExecutesWithCurrentOutputSchemas() async throws {
         var request = PhysicalDesignFixtureFactory.request(stage: .floorplan,
             snapshot: PhysicalDesignFixtureFactory.snapshot(includeFloorplan: false, includeRoutes: false, includeVias: false))
         request.schemaVersion = 7
         let store = InMemoryPhysicalDesignArtifactStore(), codec = PhysicalDesignJSONCodec()
         let result = try await PhysicalDesignEngine(artifactStore: store).execute(request)
         #expect(result.status == .completed, "\(result.diagnostics)")
-        #expect(result.schemaVersion == PhysicalDesignResult.currentSchemaVersion && result.schemaVersion == 7)
+        #expect(result.schemaVersion == PhysicalDesignResult.currentSchemaVersion && result.schemaVersion == 8)
         let manifest = try #require(result.payload.runManifest)
         let decoded = try codec.decode(PhysicalDesignRunManifest.self, from: await store.read(manifest))
-        #expect(decoded.schemaVersion == 7 && decoded.implementationConfiguration == request.configuration)
+        #expect(decoded.schemaVersion == 8 && decoded.implementationConfiguration == request.configuration)
         let output = try #require(result.payload.physicalDesign)
         let snapshot = try codec.decode(PhysicalDesignSnapshot.self, from: await store.read(output.layoutArtifact))
         #expect(snapshot.schemaVersion == 2)

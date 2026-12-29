@@ -166,7 +166,7 @@ struct SourceProcessAntennaMeasurementTests {
         let bytes = try await store.read(manifestBinding)
         let manifest = try PhysicalDesignJSONCodec().decode(PhysicalDesignRunManifest.self, from: bytes)
         #expect(manifest.validationDiagnostics().isEmpty)
-        #expect(manifest.implementationVersion == "1.12.0")
+        #expect(manifest.implementationVersion == "1.13.0")
         let evidence = try #require(manifest.sourceAntennaMeasurementEvidence)
         #expect(evidence.processManifest == request.pdk.manifest && evidence.processAssets == request.processAssets.mapValues(\.reference))
         #expect(evidence.candidateSnapshotDigest == result.payload.physicalDesign?.layoutArtifact.reference.digest)

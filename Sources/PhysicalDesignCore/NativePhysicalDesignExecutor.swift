@@ -5,7 +5,7 @@ import CircuiteFoundation
 import CircuiteFoundationCrypto
 
 public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
-    public static let currentImplementationVersion = "1.12.0"
+    public static let currentImplementationVersion = "1.13.0"
 
     public let expectedStage: PhysicalDesignStage?
     public let allowedStages: Set<PhysicalDesignStage>?
@@ -55,8 +55,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 diagnostics: [diagnostic(
                     severity: .error,
                     code: "stage_mismatch",
-                    message: "This executor accepts [\(expectedStage)], but the request targets \(request.stage.rawValue).",
-                    actions: ["use_the_executor_for_the_requested_stage"]
+                    message: "This executor accepts [\(expectedStage)], but the request targets \(request.stage.rawValue)."
                 )],
                 payload: emptyPayload,
                 startedAt: startedAt
@@ -158,7 +157,6 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                     payload: PhysicalDesignPayload(
                         physicalDesign: request.inputLayout,
                         changedObjectCount: 0,
-                        candidateActions: outcome.candidateActions,
                         metrics: outcome.metrics,
                         claims: outcome.claims
                     ),
@@ -182,8 +180,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                         diagnostics: [diagnostic(
                             severity: .error,
                             code: "completed_without_snapshot",
-                            message: "The native mutation reported completion without a physical snapshot.",
-                            actions: ["inspect_native_backend"]
+                            message: "The native mutation reported completion without a physical snapshot."
                         )],
                         payload: emptyPayload,
                         startedAt: startedAt,
@@ -222,8 +219,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 diagnostics: [diagnostic(
                     severity: .warning,
                     code: "execution_cancelled",
-                    message: "Physical design execution was cancelled before an immutable revision was committed.",
-                    actions: ["resume_from_the_last_immutable_revision"]
+                    message: "Physical design execution was cancelled before an immutable revision was committed."
                 )],
                 payload: emptyPayload,
                 startedAt: startedAt,
@@ -242,21 +238,18 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
             return try envelope(
                 request: request,
                 status: .blocked,
-                diagnostics: [diagnostic(severity: .error, code: error.diagnosticCode, message: error.localizedDescription,
-                                         actions: ["repair_exact_pdk_technology_views_and_routing_configuration"])],
+                diagnostics: [diagnostic(severity: .error, code: error.diagnosticCode, message: error.localizedDescription)],
                 payload: emptyPayload,
                 startedAt: startedAt,
                 seed: request.configuration.deterministicSeed
             )
         } catch let error as PhysicalDesignDEFExportError {
             return try envelope(request: request, status: .blocked,
-                diagnostics: [diagnostic(severity: .error, code: "physical_def_export_unsupported", message: String(describing: error),
-                    actions: ["provide_supported_exact_standard_interchange"])],
+                diagnostics: [diagnostic(severity: .error, code: "physical_def_export_unsupported", message: String(describing: error))],
                 payload: emptyPayload, startedAt: startedAt, seed: request.configuration.deterministicSeed)
         } catch let error as PhysicalDesignPlacementTimingError {
             return try envelope(request: request, status: .blocked,
-                diagnostics: [diagnostic(severity: .error, code: error.code, message: error.localizedDescription,
-                    actions: ["repair_exact_placement_characterization_or_resource_limits"])],
+                diagnostics: [diagnostic(severity: .error, code: error.code, message: error.localizedDescription)],
                 payload: emptyPayload, startedAt: startedAt, seed: request.configuration.deterministicSeed)
         } catch let error as PhysicalDesignClockTimingModelError {
             return try envelope(
@@ -265,8 +258,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 diagnostics: [diagnostic(
                     severity: .error,
                     code: "clock_timing_model_invalid",
-                    message: error.localizedDescription,
-                    actions: ["repair_clock_timing_model_and_source_artifacts"]
+                    message: error.localizedDescription
                 )],
                 payload: emptyPayload,
                 startedAt: startedAt,
@@ -287,9 +279,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                     severity: .error,
                     code: isInputFailure ? "physical_input_artifact_invalid" : "physical_artifact_persistence_failed",
                     message: error.localizedDescription,
-                    actions: isInputFailure
-                        ? ["repair_input_layout_artifact_and_integrity_metadata"]
-                        : ["inspect_artifact_store_and_retry_with_a_new_run_id"]
+                    suggestedActions: isInputFailure ? ["provide_the_referenced_input_artifact"] : []
                 )],
                 payload: emptyPayload,
                 startedAt: startedAt,
@@ -302,8 +292,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 diagnostics: [diagnostic(
                     severity: .error,
                     code: "execution_failed",
-                    message: error.localizedDescription,
-                    actions: ["inspect_artifact_and_backend_diagnostics", "retry_after_repairing_inputs"]
+                    message: error.localizedDescription
                 )],
                 payload: emptyPayload,
                 startedAt: startedAt,
@@ -532,7 +521,6 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
         let payload = PhysicalDesignPayload(
             physicalDesign: physicalReference,
             changedObjectCount: changedObjectCount,
-            candidateActions: outcome.candidateActions,
             designDiff: diffReference,
             metrics: outcome.metrics,
             runManifest: manifestReference,
@@ -552,35 +540,34 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
     private func validate(_ request: PhysicalDesignRequest) -> [DesignDiagnostic] {
         var diagnostics: [DesignDiagnostic] = []
         if !request.supportsExecutionSchema {
-            diagnostics.append(diagnostic(severity: .error, code: "unsupported_request_schema", message: "Request schema version \(request.schemaVersion) is not supported.", actions: ["upgrade_the_request_schema"]))
+            diagnostics.append(diagnostic(severity: .error, code: "unsupported_request_schema", message: "Request schema version \(request.schemaVersion) is not supported.", suggestedActions: ["provide_a_supported_request_schema"]))
         }
         if request.executionIntent == .productionImplementation {
             // FIXME(INCOMPLETE_IMPLEMENTATION): Native production physical design is not complete. This is the only production request path after removal of the prohibited external backend, and it must not report success until native timing-driven placement, CTS, routing, extraction feedback, and production qualification are implemented and behaviorally verified.
             diagnostics.append(diagnostic(
                 severity: .error,
                 code: "native_production_implementation_unsupported",
-                message: "Native production physical implementation is not complete.",
-                actions: ["complete_native_timing_driven_implementation", "provide_exact_pdk_and_corner_artifacts"]
+                message: "Native production physical implementation is not complete."
             ))
         }
         if request.placementTimingProfile != nil && (request.stage != .placement || request.executionIntent != .characterizedTiming) {
             diagnostics.append(diagnostic(severity: .error, code: "placement_timing_profile_stage_invalid",
-                message: "A placement timing profile is consumed only by characterized placement.", actions: ["select_characterized_placement"]))
+                message: "A placement timing profile is consumed only by characterized placement."))
         }
         if request.executionIntent == .characterizedTiming {
             if request.stage == .placement {
                 if request.placementTimingProfile == nil {
                     diagnostics.append(diagnostic(severity: .error, code: "placement_timing_profile_required",
-                        message: "Timing-driven placement requires an exact source-bound profile.", actions: ["provide_placement_timing_profile"]))
+                        message: "Timing-driven placement requires an exact source-bound profile.", suggestedActions: ["provide_placement_timing_profile"]))
                 }
             } else if request.stage == .clockTreeSynthesis {
                 if request.clockTimingModel == nil {
                     diagnostics.append(diagnostic(severity: .error, code: "clock_timing_model_required",
-                        message: "Characterized CTS requires a PDK/RC/cell/corner-bound clock timing model.", actions: ["provide_clock_timing_model"]))
+                        message: "Characterized CTS requires a PDK/RC/cell/corner-bound clock timing model.", suggestedActions: ["provide_clock_timing_model"]))
                 }
             } else {
                 diagnostics.append(diagnostic(severity: .error, code: "native_characterized_timing_stage_unsupported",
-                    message: "The selected native stage has no characterized timing profile.", actions: ["select_a_supported_characterized_stage"]))
+                    message: "The selected native stage has no characterized timing profile."))
             }
         }
         if let timingReference = request.clockTimingModel {
@@ -590,18 +577,18 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                     severity: .error,
                     code: "clock_timing_inputs_missing",
                     message: "Every timing characterization artifact must be retained in request inputs.",
-                    actions: ["add_timing_model_pdk_rc_and_cell_library_to_inputs"]
+                    suggestedActions: ["add_timing_model_pdk_rc_and_cell_library_to_inputs"]
                 ))
             }
         }
         if request.runID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            diagnostics.append(diagnostic(severity: .error, code: "run_id_missing", message: "A non-empty run ID is required for immutable artifact provenance.", actions: ["set_run_id"]))
+            diagnostics.append(diagnostic(severity: .error, code: "run_id_missing", message: "A non-empty run ID is required for immutable artifact provenance.", suggestedActions: ["set_run_id"]))
         }
         if request.design.topDesignName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            diagnostics.append(diagnostic(severity: .error, code: "top_design_missing", message: "A top design name is required.", actions: ["set_top_design_name"]))
+            diagnostics.append(diagnostic(severity: .error, code: "top_design_missing", message: "A top design name is required.", suggestedActions: ["set_top_design_name"]))
         }
         if request.design.designDigest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            diagnostics.append(diagnostic(severity: .error, code: "design_digest_missing", message: "The mapped design digest is required for reproducibility.", actions: ["record_design_digest"]))
+            diagnostics.append(diagnostic(severity: .error, code: "design_digest_missing", message: "The mapped design digest is required for reproducibility.", suggestedActions: ["record_design_digest"]))
         }
         let provenanceIssues = LogicDesignProvenanceValidation.issues(for: request.design)
             .filter { $0.code != "design_digest_missing" }
@@ -610,7 +597,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 severity: .error,
                 code: $0.diagnosticCode,
                 message: $0.message,
-                actions: ["repair_design_provenance", "recreate_design_handoff"]
+                suggestedActions: ["correct_design_provenance"]
             )
         })
         if request.requestedModeIDs.isEmpty {
@@ -618,7 +605,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 severity: .error,
                 code: "timing_mode_missing",
                 message: "At least one timing mode is required for physical implementation.",
-                actions: ["declare_timing_modes"]
+                suggestedActions: ["declare_timing_modes"]
             ))
         }
         if request.constraints.descriptor.kind != .constraint {
@@ -626,7 +613,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 severity: .error,
                 code: "physical_constraints_artifact_invalid",
                 message: "Physical implementation constraints must be represented by a constraint artifact.",
-                actions: ["provide_a_constraint_artifact"]
+                suggestedActions: ["provide_a_constraint_artifact"]
             ))
         }
         if request.constraints.descriptor.format != .sdc {
@@ -634,7 +621,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 severity: .error,
                 code: "physical_constraints_format_invalid",
                 message: "Physical implementation constraints must use the SDC format.",
-                actions: ["provide_sdc_constraints"]
+                suggestedActions: ["provide_sdc_constraints"]
             ))
         }
         let normalizedModeIDs = request.requestedModeIDs.map {
@@ -645,7 +632,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 severity: .error,
                 code: "timing_mode_id_invalid",
                 message: "Timing mode identifiers must not be blank.",
-                actions: ["repair_timing_mode_ids"]
+                suggestedActions: ["provide_nonblank_timing_mode_ids"]
             ))
         }
         if Set(normalizedModeIDs).count != normalizedModeIDs.count {
@@ -653,7 +640,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 severity: .error,
                 code: "timing_mode_id_duplicate",
                 message: "Timing mode identifiers must be unique.",
-                actions: ["deduplicate_timing_mode_ids"]
+                suggestedActions: ["deduplicate_timing_mode_ids"]
             ))
         }
         let requiredInputs = [request.design.artifact, request.constraints.reference, request.pdk.manifest]
@@ -663,20 +650,20 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 severity: .error,
                 code: "physical_design_inputs_incomplete",
                 message: "Design, constraints, PDK, and referenced input layout artifacts must be retained in request inputs.",
-                actions: ["retain_all_physical_design_prerequisites"]
+                suggestedActions: ["add_the_referenced_artifacts_to_inputs"]
             ))
         }
         if request.pdk.processID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || request.pdk.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || request.pdk.digest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            diagnostics.append(diagnostic(severity: .error, code: "pdk_provenance_missing", message: "PDK process, version and digest are required.", actions: ["provide_pdk_provenance"]))
+            diagnostics.append(diagnostic(severity: .error, code: "pdk_provenance_missing", message: "PDK process, version and digest are required.", suggestedActions: ["provide_pdk_provenance"]))
         }
         if request.inputLayout == nil && request.initialSnapshot == nil {
-            diagnostics.append(diagnostic(severity: .error, code: "physical_snapshot_missing", message: "A physical implementation state is required; native execution does not infer placement state from UI or opaque netlist files.", actions: ["provide_initial_snapshot", "provide_input_layout_reference"]))
+            diagnostics.append(diagnostic(severity: .error, code: "physical_snapshot_missing", message: "A physical implementation state is required; native execution does not infer placement state from UI or opaque netlist files.", suggestedActions: ["provide_initial_snapshot_or_input_layout"]))
         }
         if request.inputLayout != nil && request.initialSnapshot != nil {
-            diagnostics.append(diagnostic(severity: .error, code: "ambiguous_input_state", message: "Provide either inputLayout or initialSnapshot, not both.", actions: ["choose_one_canonical_input_state"]))
+            diagnostics.append(diagnostic(severity: .error, code: "ambiguous_input_state", message: "Provide either inputLayout or initialSnapshot, not both.", suggestedActions: ["provide_exactly_one_input_state"]))
         }
         if let inputLayout = request.inputLayout, inputLayout.layoutArtifact.descriptor.format != .json && inputLayout.layoutArtifact.descriptor.format != .def {
-            diagnostics.append(diagnostic(severity: .error, code: "unsupported_layout_format", message: "The native backend accepts an execution-state JSON snapshot and the supported DEF subset; \(inputLayout.layoutArtifact.descriptor.format.rawValue) requires a dedicated foreign-format decoder.", actions: ["convert_to_execution_snapshot_or_def", "use_a_qualified_mask_data_decoder"]))
+            diagnostics.append(diagnostic(severity: .error, code: "unsupported_layout_format", message: "The native backend accepts an execution-state JSON snapshot and the supported DEF subset; \(inputLayout.layoutArtifact.descriptor.format.rawValue) requires a dedicated foreign-format decoder.", suggestedActions: ["provide_json_snapshot_or_supported_def"]))
         }
         if let inputLayout = request.inputLayout {
             diagnostics.append(contentsOf: inputLayout.validationDiagnostics().map {
@@ -684,12 +671,12 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                     severity: .error,
                     code: "physical_design_reference_invalid",
                     message: $0,
-                    actions: ["repair_input_layout_reference"]
+                    suggestedActions: ["correct_the_input_layout_reference"]
                 )
             })
         }
         for binding in request.inputBindings where binding.path.hasPrefix("/") {
-            diagnostics.append(diagnostic(severity: .error, code: "absolute_artifact_path", message: "Artifact paths must be project-relative: \(binding.path)", entity: binding.path, actions: ["use_project_relative_artifact_paths"]))
+            diagnostics.append(diagnostic(severity: .error, code: "absolute_artifact_path", message: "Artifact paths must be project-relative: \(binding.path)", entity: binding.path, suggestedActions: ["use_project_relative_artifact_paths"]))
         }
         for reference in requiredInputs where !request.inputBindings.contains(where: { $0.reference == reference }) {
             diagnostics.append(diagnostic(
@@ -697,7 +684,7 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
                 code: "physical_design_input_binding_missing",
                 message: "Artifact \(reference.id.description) has no execution availability binding.",
                 entity: reference.id.description,
-                actions: ["provide_exact_artifact_availability"]
+                suggestedActions: ["provide_an_input_binding_for_the_artifact"]
             ))
         }
         return diagnostics
@@ -726,7 +713,6 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
         PhysicalDesignPayload(
             physicalDesign: nil,
             changedObjectCount: 0,
-            candidateActions: [],
             claims: .blocked
         )
     }
@@ -792,9 +778,9 @@ public struct NativePhysicalDesignExecutor: PhysicalDesignStageExecuting {
         code: String,
         message: String,
         entity: String? = nil,
-        actions: [String]
+        suggestedActions: [String] = []
     ) -> DesignDiagnostic {
-        DesignDiagnostic(severity: severity, code: code, message: message, entity: entity, suggestedActions: actions)
+        DesignDiagnostic(severity: severity, code: code, message: message, entity: entity, suggestedActions: suggestedActions)
     }
 
     private func defDiagnostic(_ diagnostic: PhysicalDesignDEFDiagnostic) -> DesignDiagnostic {

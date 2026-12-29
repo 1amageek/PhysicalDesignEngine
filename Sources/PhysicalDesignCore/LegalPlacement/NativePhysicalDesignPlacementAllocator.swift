@@ -76,7 +76,7 @@ struct NativePhysicalDesignPlacementAllocator: PhysicalDesignPlacementAllocating
                         try Task.checkCancellation(); try checkpoint?()
                         let right = try sum(x, cell.width)
                         guard x >= row.originX, right <= end else { continue }
-                        guard checks < ceiling else { throw PhysicalDesignPlacementError.candidateBudget }
+                        guard checks < ceiling else { throw PhysicalDesignPlacementError.candidateBudget(limit: ceiling, callerApplied: configuration.maximumPlacementCandidateChecks == ceiling) }
                         checks += 1
                         cell.x = x
                         let rect = bounds(cell)

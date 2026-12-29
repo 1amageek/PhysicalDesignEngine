@@ -71,7 +71,7 @@ struct NativePhysicalDesignSourceAntennaMeasurement {
         }
         for id in profile.antennaNetIDs {
             output.antennaRepairs.append(.init(id: "source-measured-\(id)-\(output.antennaRepairs.count)", netID: id,
-                strategy: (configuration.repairConstraints ?? .default).antennaStrategy.rawValue,
+                strategy: try NativePhysicalDesignRepairMeasurement.antennaStrategy(configuration).rawValue,
                 previousRatio: nil, resultingRatio: nil, ratioStatus: .sourceProcessLawMeasurements,
                 satisfiedRuleIDs: measuredAfter.input.rules.map(\.id)))
             if let index = output.nets.firstIndex(where: { $0.id == id }) { output.nets[index].antennaRatio = nil }

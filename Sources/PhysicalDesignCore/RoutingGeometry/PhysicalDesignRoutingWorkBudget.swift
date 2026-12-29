@@ -10,7 +10,10 @@ struct PhysicalDesignRoutingWorkBudget: ~Copyable {
     mutating func charge(_ amount: Int) throws {
         try Task.checkCancellation()
         guard amount >= 0, amount <= remaining else {
-            throw PhysicalDesignSourceRouter.Failure(code: "routing_candidate_budget_exhausted", message: "The admitted geometry/search ceiling was exhausted.")
+            let callerApplied = caller.map { $0 <= capacity } ?? false
+            throw PhysicalDesignSourceRouter.Failure(code: "routing_candidate_budget_exhausted",
+                message: "The admitted geometry/search ceiling was exhausted: performed \(checks), requested \(amount), applied \(callerApplied ? "caller" : "structural") limit \(min(capacity, caller ?? capacity)).",
+                refusingControl: callerApplied ? "maximumRoutingCandidateChecks" : nil)
         }
         checks += amount
     }

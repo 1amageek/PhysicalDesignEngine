@@ -26,6 +26,16 @@ struct NativeRepairMeasurementTests {
         try await verifyEvidence(result, request: request, store: store)
     }
 
+    @Test("antenna repair refuses to choose the caller's strategy")
+    func strategyIsRequired() async throws {
+        var (request, store, _) = try await fixture(antenna: .reroute)
+        request.configuration.repairConstraints?.antennaStrategy = nil
+        let result = try await PhysicalDesignEngine(artifactStore: store).execute(request)
+        #expect(result.status == .blocked && result.artifactBindings.isEmpty)
+        let diagnostic = try #require(result.diagnostics.first { $0.code.rawValue == "antenna_repair_strategy_missing" }, "\(result.diagnostics)")
+        #expect(diagnostic.suggestedActions.map(\.code) == ["set_antenna_strategy"])
+    }
+
     @Test("declared NativeDRC cut, cumulative and sidewall laws remain executable", arguments: ["cut-stage", "cumulative", "sidewall"])
     func existingLaws(_ model: String) async throws {
         let (request, store, _) = try await fixture(antenna: .reroute, failure: model)
@@ -87,6 +97,7 @@ struct NativeRepairMeasurementTests {
         #expect(result.diagnostics.contains { $0.code.rawValue == expected }, "\(result.diagnostics)")
         let reason = ["budget": "work admission", "aggregate": "work admission", "remaining": "retains required native rule violations", "open": "physical open", "numeric": "not numerical ratios", "gate": "ANTENNAGATEAREA", "cut": "cut relations", "filter": "omit any target gate", "no-change": "no actual before violation", "unrelated": "gate coverage", "scalar": "Legacy scalar limits"][kind]!
         #expect(result.diagnostics.contains { $0.summary.contains(reason) }, "\(result.diagnostics)")
+        #expect(result.diagnostics.allSatisfy { $0.suggestedActions.isEmpty })
         #expect(await store.data(at: "runs/\(request.runID)/physical-design/antenna_repair/revision.json") == nil)
         #expect(request.initialSnapshot?.nets.first?.antennaRatio == 999)
     }

@@ -8,11 +8,11 @@ let circuiteFoundationDependency: Package.Dependency = .package(
 
 let logicDesignDependency: Package.Dependency = .package(
     url: "https://github.com/1amageek/LogicDesign.git",
-    revision: "9fbffcb1dfbf37517dfc05aa0f37f53c6a5e7659"
+    revision: "2fa6809f5ae3228a87013299cc82f0964b440ce0"
 )
 
 let pdkKitDependency: Package.Dependency = .package(url: "https://github.com/1amageek/PDKKit.git",
-    revision: "d5f5200ae49731889072f3a71f4eee4d81ea0f3f"
+    revision: "8879f07079057e24e9e8521ed2c706ccedd877f8"
 )
 
 let swiftMaskDataDependency: Package.Dependency = .package(
@@ -38,16 +38,16 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/1amageek/swift-osdi.git", exact: "2.0.0"),
-        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "a72ed2accf3d3a6aac14003d722f3b4424ee1b5e"),
+        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "ee9e0d1de4f09f86b1d8218b7f1c2fd6c346f15b"),
         circuiteFoundationDependency,
         logicDesignDependency,
         pdkKitDependency,
         swiftMaskDataDependency,
         .package(url: "https://github.com/1amageek/CoreSpice.git", revision: "1c60e695ea2e98baedae1de844c28d7ffc620b99"),
-        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "af89be07e9a5f87e945993860442851e1c69c3e3"),
-        .package(url: "https://github.com/1amageek/DRCEngine.git", revision: "00467d1c849d2b7de8119a892168e2b9f3676afb"),
-        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "4989f964f1b77cabc89fc090252bb0f6388d4cd9"),
-        .package(url: "https://github.com/1amageek/semiconductor-layout.git", revision: "3dc3e731cdf7135ee6285a36c16e7caafd6cd9bf"),
+        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "92e14eb060e0f313fe4faabcb2bf8cba5fa82f75"),
+        .package(url: "https://github.com/1amageek/DRCEngine.git", revision: "3bf2a6bca3f94fa752d80d47b741c960b2023c34"),
+        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "47240713861b8711d1e15529139afd32ec3ac707"),
+        .package(url: "https://github.com/1amageek/semiconductor-layout.git", revision: "0f0d5d556e8c130fbfeb2f8d427d8915b2823aa5"),
     ],
     targets: [
         .target(name: "PhysicalDesignLogicHandoff", dependencies: ["PhysicalDesignCore",

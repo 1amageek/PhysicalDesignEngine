@@ -370,7 +370,7 @@ struct ProcessGeometryTests {
             try geometry.validate(output)
             if scenario == "eco" {
                 #expect(output.routes.isEmpty && output.vias.isEmpty && output.clockTrees.isEmpty)
-                #expect(result.candidateActions.contains("run_global_routing"))
+                #expect(output.metadata["routingStatus"] == "requires_routing")
                 request.initialSnapshot = input
                 let apiResult = try await PhysicalDesignEngine(artifactStore: store).execute(request)
                 #expect(apiResult.status == .completed, "\(apiResult.diagnostics)")

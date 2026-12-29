@@ -23,6 +23,8 @@ public struct PhysicalDesignConfiguration: Sendable, Hashable, Codable {
     public var ecoTargetNetID: String?
     public var ecoDeltaX: Int64
     public var ecoDeltaY: Int64
+    /// The caller-selected region that an `add_blockage` ECO inserts, in database units.
+    public var ecoBlockage: PhysicalDesignSnapshot.Rect?
     public var deterministicSeed: UInt64
     public var implementationConstraints: PhysicalDesignImplementationConstraints?
     public var repairConstraints: PhysicalDesignRepairConstraints?
@@ -50,6 +52,7 @@ public struct PhysicalDesignConfiguration: Sendable, Hashable, Codable {
         case ecoTargetNetID
         case ecoDeltaX
         case ecoDeltaY
+        case ecoBlockage
         case deterministicSeed
         case implementationConstraints
         case repairConstraints
@@ -78,6 +81,7 @@ public struct PhysicalDesignConfiguration: Sendable, Hashable, Codable {
         ecoTargetNetID: String? = nil,
         ecoDeltaX: Int64 = 0,
         ecoDeltaY: Int64 = 0,
+        ecoBlockage: PhysicalDesignSnapshot.Rect? = nil,
         deterministicSeed: UInt64 = 0,
         implementationConstraints: PhysicalDesignImplementationConstraints? = .default,
         repairConstraints: PhysicalDesignRepairConstraints? = .default
@@ -104,6 +108,7 @@ public struct PhysicalDesignConfiguration: Sendable, Hashable, Codable {
         self.ecoTargetNetID = ecoTargetNetID
         self.ecoDeltaX = ecoDeltaX
         self.ecoDeltaY = ecoDeltaY
+        self.ecoBlockage = ecoBlockage
         self.deterministicSeed = deterministicSeed
         self.implementationConstraints = implementationConstraints
         self.repairConstraints = repairConstraints
@@ -133,6 +138,7 @@ public struct PhysicalDesignConfiguration: Sendable, Hashable, Codable {
         ecoTargetNetID = try container.decodeIfPresent(String.self, forKey: .ecoTargetNetID)
         ecoDeltaX = try container.decode(Int64.self, forKey: .ecoDeltaX)
         ecoDeltaY = try container.decode(Int64.self, forKey: .ecoDeltaY)
+        ecoBlockage = try container.decodeIfPresent(PhysicalDesignSnapshot.Rect.self, forKey: .ecoBlockage)
         deterministicSeed = try container.decode(UInt64.self, forKey: .deterministicSeed)
         implementationConstraints = try container.decodeIfPresent(PhysicalDesignImplementationConstraints.self, forKey: .implementationConstraints)
         repairConstraints = try container.decodeIfPresent(PhysicalDesignRepairConstraints.self, forKey: .repairConstraints)
@@ -147,6 +153,11 @@ public struct PhysicalDesignConfiguration: Sendable, Hashable, Codable {
         }
         if let ecoBufferMaster, ecoBufferMaster.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             diagnostics.append("ECO buffer master must be non-empty when selected")
+        }
+        if let ecoBlockage, ecoBlockage.width <= 0 || ecoBlockage.height <= 0
+            || ecoBlockage.x.addingReportingOverflow(ecoBlockage.width).overflow
+            || ecoBlockage.y.addingReportingOverflow(ecoBlockage.height).overflow {
+            diagnostics.append("ECO blockage must have positive dimensions and representable extents")
         }
         if dieWidth <= 0 || dieHeight <= 0 {
             diagnostics.append("die dimensions must be positive")

@@ -3,7 +3,7 @@ import Foundation
 enum PhysicalDesignPlacementError: Error, LocalizedError {
     case invalidLockedCell(String)
     case capacity(String)
-    case candidateBudget
+    case candidateBudget(limit: Int, callerApplied: Bool)
     case arithmeticOverflow
 
     var code: String {
@@ -19,7 +19,7 @@ enum PhysicalDesignPlacementError: Error, LocalizedError {
         switch self {
         case .invalidLockedCell(let id): "Locked cell \(id) requires a compatible, placed, non-overlapping location inside the core and outside blockages."
         case .capacity(let id): "No legal row candidate is available for cell \(id) under the retained deterministic allocation order."
-        case .candidateBudget: "Native placement exhausted the caller's candidate evaluation ceiling."
+        case .candidateBudget(let limit, let callerApplied): "Native placement exhausted the \(callerApplied ? "caller's" : "structural") candidate evaluation ceiling of \(limit)."
         case .arithmeticOverflow: "Native placement geometry or structural candidate budget exceeds the representable range."
         }
     }

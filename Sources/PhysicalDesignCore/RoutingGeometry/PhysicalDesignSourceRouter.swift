@@ -7,6 +7,8 @@ struct PhysicalDesignSourceRouter: PhysicalDesignSourceRouting {
     struct Failure: Error, LocalizedError {
         let code: String
         let message: String
+        /// The configuration control whose value refused the work, when a caller-set limit applied.
+        var refusingControl: String? = nil
         var errorDescription: String? { message }
     }
     struct Result {

@@ -5,7 +5,7 @@ import LogicDesignSerialization
 import PDKCore
 
 public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 8
+    public static let currentSchemaVersion = 9
 
     public var schemaVersion: Int
     public var runID: String
@@ -109,7 +109,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
-        guard schemaVersion == Self.currentSchemaVersion || schemaVersion == 7 else {
+        guard (7...Self.currentSchemaVersion).contains(schemaVersion) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .schemaVersion,
                 in: container,
@@ -137,7 +137,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
         self.schemaVersion = schemaVersion
         guard supportsExecutionSchema else {
             throw DecodingError.dataCorruptedError(forKey: .schemaVersion, in: container,
-                debugDescription: "An explicit source routing width policy requires request schema 8.")
+                debugDescription: "An explicit source routing width policy requires request schema 8 and an ECO blockage requires schema 9.")
         }
         let declaredInputs = try container.decode([ArtifactReference].self, forKey: .inputs)
         guard declaredInputs.count == inputs.count, Set(declaredInputs) == Set(inputs) else {
@@ -147,8 +147,13 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
     }
 
     var supportsExecutionSchema: Bool {
-        schemaVersion == Self.currentSchemaVersion
-            || (schemaVersion == 7 && configuration.implementationConstraints?.sourceRoutingWidthPolicy == nil)
+        switch schemaVersion {
+        case Self.currentSchemaVersion: true
+        case 8: configuration.ecoBlockage == nil
+        case 7: configuration.ecoBlockage == nil
+            && configuration.implementationConstraints?.sourceRoutingWidthPolicy == nil
+        default: false
+        }
     }
 
     public func requireBinding(

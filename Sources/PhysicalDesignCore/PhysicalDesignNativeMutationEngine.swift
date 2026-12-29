@@ -8,7 +8,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         public var snapshot: PhysicalDesignSnapshot?
         public var status: PhysicalDesignExecutionStatus
         public var diagnostics: [DesignDiagnostic]
-        public var candidateActions: [String]
         public var metrics: [PhysicalDesignMetric]
         public var repairMeasurementEvidence: PhysicalDesignRepairMeasurementEvidence?
         public var sourceAntennaMeasurementEvidence: PhysicalDesignSourceAntennaMeasurementEvidence?
@@ -18,7 +17,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             snapshot: PhysicalDesignSnapshot?,
             status: PhysicalDesignExecutionStatus,
             diagnostics: [DesignDiagnostic] = [],
-            candidateActions: [String] = [],
             metrics: [PhysicalDesignMetric] = [],
             claims: PhysicalDesignCapabilityClaims = .blocked,
             repairMeasurementEvidence: PhysicalDesignRepairMeasurementEvidence? = nil,
@@ -27,7 +25,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             self.snapshot = snapshot
             self.status = status
             self.diagnostics = diagnostics
-            self.candidateActions = candidateActions
             self.metrics = metrics
             self.claims = claims
             self.repairMeasurementEvidence = repairMeasurementEvidence
@@ -44,8 +41,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         clockTimingModelReference: PhysicalDesignClockTimingModelReference? = nil
     ) async -> Outcome {
         guard request.processAssets.isEmpty, input.processManifest == nil, input.processAssets.isEmpty else {
-            return blocked(code: "process_geometry_unresolved", message: "Process-bound mutation requires exact source intake through the native executor.",
-                actions: ["execute_with_the_exact_process_artifact_store"])
+            return blocked(code: "process_geometry_unresolved", message: "Process-bound mutation requires exact source intake through the native executor.")
         }
         return await applyPrepared(request, to: input, clockTimingModel: clockTimingModel,
             clockTimingModelReference: clockTimingModelReference, processGeometry: nil)
@@ -69,8 +65,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 diagnostics: [diagnostic(
                     severity: .warning,
                     code: "execution_cancelled",
-                    message: "Physical design execution was cancelled before mutation.",
-                    actions: ["resume_from_the_last_immutable_revision"]
+                    message: "Physical design execution was cancelled before mutation."
                 )]
             )
         }
@@ -82,7 +77,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         if request.configuration.implementationConstraints?.sourceRoutingWidthPolicy == .sourceDefault {
             guard processGeometry != nil else {
                 return blocked(code: "source_routing_width_policy_unsupported", message: "Source-default width requires actual source geometry.",
-                    actions: ["provide_exact_source_geometry_for_ordinary_routing"])
+                    actions: ["supply_exact_process_sources"])
             }
         }
 
@@ -90,8 +85,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         guard configurationErrors.isEmpty else {
             return blocked(
                 code: "invalid_configuration",
-                message: configurationErrors.joined(separator: "; "),
-                actions: ["correct_stage_configuration"]
+                message: configurationErrors.joined(separator: "; ")
             )
         }
 
@@ -99,8 +93,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         guard snapshotErrors.isEmpty else {
             return blocked(
                 code: "invalid_physical_snapshot",
-                message: snapshotErrors.joined(separator: "; "),
-                actions: ["repair_or_regenerate_the_canonical_snapshot"]
+                message: snapshotErrors.joined(separator: "; ")
             )
         }
 
@@ -109,11 +102,10 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 try processGeometry.validateAreaStage(request, snapshot: input)
                 try processGeometry.validate(input, requirePlacementRows: request.stage != .floorplan)
             }
-            catch is CancellationError { return cancelled(actions: ["resume_from_the_last_immutable_revision"]) }
-            catch { return blocked(code: "process_geometry_invalid", message: error.localizedDescription, actions: ["repair_exact_process_geometry"]) }
+            catch is CancellationError { return cancelled() }
+            catch { return blocked(code: "process_geometry_invalid", message: error.localizedDescription) }
         } else if input.processManifest != nil || !input.processAssets.isEmpty {
-            return blocked(code: "process_geometry_unresolved", message: "Process-bound mutation requires exact source intake through the native executor.",
-                actions: ["execute_with_the_exact_process_artifact_store"])
+            return blocked(code: "process_geometry_unresolved", message: "Process-bound mutation requires exact source intake through the native executor.")
         }
 
         let outcome: Outcome
@@ -127,23 +119,22 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         case .clockTreeSynthesis:
             if let processGeometry {
                 guard let clockCharacterization else {
-                    return blocked(code: "clock_timing_model_required", message: "Source-bound CTS requires strict Liberty, RC, explicit PWL and constraint admission.", actions: ["provide_source_bound_clock_characterization"])
+                    return blocked(code: "clock_timing_model_required", message: "Source-bound CTS requires strict Liberty, RC, explicit PWL and constraint admission.", actions: ["provide_clock_timing_model"])
                 }
                 do {
                     let snapshot = try await NativePhysicalDesignClockTreeSynthesizer().synthesize(input,
                         configuration: request.configuration, geometry: processGeometry, characterization: clockCharacterization)
-                    outcome = completed(snapshot, actions: ["review_modeled_clock_evidence", "qualify_physical_timing_independently"],
+                    outcome = completed(snapshot,
                         metrics: metrics(for: snapshot), claims: .init(geometry: .verified, timing: .blocked, production: .blocked))
                 } catch is CancellationError {
                     return Outcome(snapshot: nil, status: .cancelled)
                 } catch {
                     if Task.isCancelled { return Outcome(snapshot: nil, status: .cancelled) }
-                    return blocked(code: "cts_characterization_failed", message: String(describing: error),
-                        actions: ["inspect_exact_geometry_characterization_and_numerical_limits"])
+                    return blocked(code: "cts_characterization_failed", message: String(describing: error))
                 }
             } else {
                 guard clockTimingModel == nil, clockCharacterization == nil else {
-                    return blocked(code: "cts_source_geometry_required", message: "Characterized CTS requires exact process geometry.", actions: ["provide_exact_process_sources"])
+                    return blocked(code: "cts_source_geometry_required", message: "Characterized CTS requires exact process geometry.", actions: ["supply_exact_process_sources"])
                 }
                 outcome = clockTreeSynthesis(input, configuration: request.configuration, timingModel: nil,
                     timingModelReference: nil, processGeometry: nil)
@@ -155,17 +146,23 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         case .timingECO, .drcRepair:
             outcome = eco(input, configuration: request.configuration, stage: request.stage, processGeometry: processGeometry)
         case .antennaRepair, .hotspotRepair:
-            guard let processGeometry, let repairMeasurement else {
-                return blocked(code: "repair_measurement_profile_required", message: "Repair requires an exact source-bound typed measurement profile.", actions: ["provide_exact_native_rule_gate_cut_and_hotspot_facts"])
+            guard let repairMeasurement else {
+                return blocked(code: "repair_measurement_profile_required", message: "Repair requires an exact source-bound typed measurement profile.", actions: ["provide_repair_measurement_profile"])
+            }
+            guard let processGeometry else {
+                return blocked(code: "repair_measurement_profile_required", message: "Repair requires exact process geometry.", actions: ["supply_exact_process_sources"])
+            }
+            if request.stage == .antennaRepair, request.configuration.repairConstraints?.antennaStrategy == nil {
+                return blocked(code: "antenna_repair_strategy_missing", message: "Antenna repair requires an explicit caller-selected strategy.", actions: ["set_antenna_strategy"])
             }
             do {
                 let result = try await repairMeasurement.repair(input, stage: request.stage, configuration: request.configuration, geometry: processGeometry, sourceAntennaProjection: sourceAntennaProjection)
                 outcome = Outcome(snapshot: result.snapshot, status: .completed, metrics: metrics(for: result.snapshot),
                     claims: .init(geometry: .verified, timing: .notApplicable, production: .blocked), repairMeasurementEvidence: result.evidence, sourceAntennaMeasurementEvidence: result.sourceAntennaEvidence)
-            } catch is CancellationError { return cancelled(actions: ["resume_from_the_last_immutable_revision"]) }
+            } catch is CancellationError { return cancelled() }
             catch {
-                if Task.isCancelled { return cancelled(actions: ["resume_from_the_last_immutable_revision"]) }
-                return blocked(code: "repair_measurement_failed", message: String(describing: error), actions: ["inspect_exact_native_rule_and_geometry_evidence"])
+                if Task.isCancelled { return cancelled() }
+                return blocked(code: "repair_measurement_failed", message: String(describing: error))
             }
         case .fillInsertion:
             outcome = fillInsertion(input, configuration: request.configuration, processGeometry: processGeometry)
@@ -178,8 +175,8 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 try processGeometry.validateAreaStage(request, snapshot: snapshot)
                 try processGeometry.validate(snapshot)
             }
-            catch is CancellationError { return cancelled(actions: ["resume_from_the_last_immutable_revision"]) }
-            catch { return blocked(code: "process_geometry_invalid", message: error.localizedDescription, actions: ["repair_native_output_geometry"]) }
+            catch is CancellationError { return cancelled() }
+            catch { return blocked(code: "process_geometry_invalid", message: error.localizedDescription) }
         }
         return validated
     }
@@ -190,8 +187,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         guard diagnostics.isEmpty else {
             return blocked(
                 code: "invalid_output_snapshot",
-                message: diagnostics.joined(separator: "; "),
-                actions: ["inspect_native_mutation_output", "repair_the_canonical_snapshot"]
+                message: diagnostics.joined(separator: "; ")
             )
         }
         return outcome
@@ -205,7 +201,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         var output = input
         let siteName: String?
         do { siteName = output.rows.isEmpty ? try processGeometry?.floorplanSite(for: output, configuration: configuration) : nil }
-        catch { return blocked(code: "process_site_invalid", message: error.localizedDescription, actions: ["select_exact_floorplan_site_geometry"]) }
+        catch { return blocked(code: "process_site_invalid", message: error.localizedDescription) }
         if output.die == nil {
             output.die = PhysicalDesignSnapshot.Rect(
                 x: 0,
@@ -279,7 +275,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         output.metadata["floorplanStatus"] = "generated"
         return completed(
             output,
-            actions: ["run_power_planning", "run_placement"],
             metrics: metrics(for: output)
         )
     }
@@ -293,7 +288,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             return blocked(
                 code: "core_geometry_missing",
                 message: "Power planning requires a core rectangle.",
-                actions: ["run_floorplan"]
+                actions: ["provide_core_geometry"]
             )
         }
         if let processGeometry {
@@ -303,7 +298,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 // FIXME(INCOMPLETE_IMPLEMENTATION): Native power-grid synthesis has no source-bound
                 // ring/strap owner. Exact finite SPECIALNETS are routed; missing physical power
                 // terminals cannot be replaced by synthetic pins or parity-selected layers.
-                return blocked(code: "power_source_connectivity_required", message: "Power planning requires existing exact finite SPECIALNETS power terminals.", actions: ["supply_exact_power_ports_and_special_net_connectivity"])
+                return blocked(code: "power_source_connectivity_required", message: "Power planning requires existing exact finite SPECIALNETS power terminals.")
             }
             do {
                 var output = input
@@ -313,18 +308,17 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 }
                 if output.routes != input.routes || output.vias != input.vias { invalidateRoutingMeasurements(in: &output) }
                 output.metadata["powerPlanningStatus"] = "finite_source_nets_routed"
-                return completed(output, actions: ["verify_power_connectivity"], metrics: metrics(for: output))
-            } catch is CancellationError { return cancelled(actions: ["resume_from_the_last_immutable_revision"]) }
+                return completed(output, metrics: metrics(for: output))
+            } catch is CancellationError { return cancelled() }
             catch let error as PhysicalDesignSourceRouter.Failure {
-                return blocked(code: error.code, message: error.message, actions: ["repair_exact_power_geometry"])
-            } catch { return blocked(code: "power_source_geometry_invalid", message: error.localizedDescription, actions: ["repair_exact_power_geometry"]) }
+                return blocked(code: error.code, message: error.message, actions: error.refusingControl.map { [$0] } ?? [])
+            } catch { return blocked(code: "power_source_geometry_invalid", message: error.localizedDescription) }
         }
         var output = input
         guard configuration.siteWidth < min(core.width, core.height) else {
             return blocked(
                 code: "power_geometry_invalid",
-                message: "Power ring and rail width must be smaller than both core dimensions.",
-                actions: ["reduce_power_structure_width", "increase_core_area"]
+                message: "Power ring and rail width \(configuration.siteWidth) must be smaller than both core dimensions \(core.width) x \(core.height)."
             )
         }
         let startingCount = output.powerStructures.count
@@ -443,7 +437,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         upperLayer: 2 + netIndex
                     )
                     do { via = try resolveVia(via, processGeometry: processGeometry, within: core) }
-                    catch { return blocked(code: "native_via_source_invalid", message: error.localizedDescription, actions: ["select_exact_fixed_via_sources"]) }
+                    catch { return blocked(code: "native_via_source_invalid", message: error.localizedDescription) }
                     guard !output.vias.contains(where: {
                         manhattan($0.x, $0.y, via.x, via.y) < (configuration.repairConstraints ?? .default).minimumViaSpacing
                     }) else { continue }
@@ -456,7 +450,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         let added = output.powerStructures.count - startingCount
         return completed(
             output,
-            actions: ["run_placement", "run_global_routing", "verify_power_connectivity"],
             metrics: metrics(for: output) + [
                 PhysicalDesignMetric(name: "powerStructuresAdded", value: Double(added), unit: "structures"),
                 PhysicalDesignMetric(name: "powerViasAdded", value: Double(powerViasAdded), unit: "vias"),
@@ -473,20 +466,20 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
     ) async -> Outcome {
         let configuration = request.configuration
         if request.executionIntent == .characterizedTiming && characterization == nil {
-            return blocked(code: "placement_timing_profile_required", message: "Timing placement requires independently loaded characterization.", actions: ["execute_with_exact_placement_sources"])
+            return blocked(code: "placement_timing_profile_required", message: "Timing placement requires independently loaded characterization.", actions: ["provide_placement_timing_profile"])
         }
         guard !input.cells.isEmpty else {
             return blocked(
                 code: "mapped_cells_missing",
                 message: "Placement requires mapped cells in the physical implementation state.",
-                actions: ["provide_a_mapped_design_snapshot"]
+                actions: ["provide_mapped_cells"]
             )
         }
         guard !input.rows.isEmpty else {
             return blocked(
                 code: "placement_rows_missing",
                 message: "Placement requires floorplan rows.",
-                actions: ["run_floorplan"]
+                actions: ["provide_placement_rows"]
             )
         }
 
@@ -506,16 +499,16 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         } catch is CancellationError {
             return Outcome(snapshot: nil, status: .cancelled,
                 diagnostics: [diagnostic(severity: .warning, code: "execution_cancelled",
-                    message: "Native placement was cancelled before publication.", actions: ["resume_from_the_last_immutable_revision"])])
+                    message: "Native placement was cancelled before publication.")])
         } catch let error as PhysicalDesignPlacementTimingError {
-            return blocked(code: error.code, message: error.localizedDescription,
-                actions: ["repair_exact_placement_characterization_or_resource_limits"])
+            return blocked(code: error.code, message: error.localizedDescription)
         } catch let error as PhysicalDesignPlacementError {
-            return blocked(code: error.code, message: error.localizedDescription,
-                actions: ["repair_placement_constraints", "adjust_placement_candidate_ceiling"])
+            if case .candidateBudget(_, callerApplied: true) = error {
+                return blocked(code: error.code, message: error.localizedDescription, actions: ["maximumPlacementCandidateChecks"])
+            }
+            return blocked(code: error.code, message: error.localizedDescription)
         } catch {
-            return blocked(code: "placement_source_geometry_invalid", message: error.localizedDescription,
-                actions: ["repair_exact_process_geometry"])
+            return blocked(code: "placement_source_geometry_invalid", message: error.localizedDescription)
         }
         var output = allocation.snapshot
         let blockageConflictCount = allocation.blockageConflictCount
@@ -572,8 +565,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         if overlapCount > 0 || outsideCoreCount > 0 || blockedCellCount > 0 {
             return blocked(
                 code: "placement_legality_failed",
-                message: "Placement produced overlap, core-boundary or blockage conflicts.",
-                actions: ["repair_placement_conflicts", "increase_core_area", "adjust_placement_blockages"]
+                message: "Placement produced \(overlapCount) overlap, \(outsideCoreCount) core-boundary and \(blockedCellCount) blockage conflict(s)."
             )
         }
         var placementDiagnostics: [DesignDiagnostic] = []
@@ -581,8 +573,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             placementDiagnostics.append(diagnostic(
                 severity: .warning,
                 code: "placement_target_utilization_exceeded",
-                message: "Placement utilization (utilization) exceeds the target (configuration.targetUtilization).",
-                actions: ["increase_core_area", "reduce_cell_density"]
+                message: "Placement utilization \(utilization) exceeds the target \(configuration.targetUtilization)."
             ))
         }
         output.metadata["placementStatus"] = "legalized"
@@ -595,14 +586,14 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                       timingEvidence.profileContent?.minimumSetupSlackSeconds == nil,
                       timingEvidence.candidates[0].result.payload.setupApplicability == .sourceNotApplicable,
                       timingEvidence.candidates[0].result.payload.worstSetupSlack == nil else {
-                    return blocked(code: "placement_timing_unavailable", message: "Nonapplicable setup evidence does not bind the baseline.", actions: ["repair_exact_placement_characterization"])
+                    return blocked(code: "placement_timing_unavailable", message: "Nonapplicable setup evidence does not bind the baseline.")
                 }
                 output.metadata["placementTimingSelectionDisposition"] = "baselinePreservedNoApplicableSetup"
             } else {
                 guard let initialSlack = timingEvidence.candidates.first?.result.payload.worstSetupSlack, initialSlack.isFinite,
                       timingEvidence.candidates.indices.contains(timingEvidence.selectedCandidateIndex),
                       let selectedSlack = timingEvidence.candidates[timingEvidence.selectedCandidateIndex].result.payload.worstSetupSlack, selectedSlack.isFinite else {
-                    return blocked(code: "placement_timing_unavailable", message: "Selected timing evidence lacks finite setup observations.", actions: ["repair_exact_placement_characterization"])
+                    return blocked(code: "placement_timing_unavailable", message: "Selected timing evidence lacks finite setup observations.")
                 }
                 timingMetrics = [
                     .init(name: "placementInitialSetupSlack", value: initialSlack, unit: "seconds"),
@@ -612,7 +603,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         return completed(
             output,
             diagnostics: placementDiagnostics,
-            actions: ["run_clock_tree_synthesis", "run_global_routing"],
             metrics: metrics(for: output) + timingMetrics + [
                 PhysicalDesignMetric(name: "placementCandidateChecks", value: Double(allocation.candidateChecks), unit: "count"),
                 PhysicalDesignMetric(name: "placementCandidateCeiling", value: Double(allocation.candidateCeiling), unit: "count"),
@@ -646,8 +636,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             let (y, yOverflow) = cell.y.addingReportingOverflow(offsetY)
             guard !offsetXOverflow, !offsetYOverflow, !xOverflow, !yOverflow else {
                 return diagnostic(severity: .error, code: "cell_pin_coordinate_overflow",
-                    message: "Cell \(cell.id) pin relocation exceeds the coordinate range.", entity: cell.id,
-                    actions: ["repair_pin_geometry", "reduce_cell_coordinate_range"])
+                    message: "Cell \(cell.id) pin relocation exceeds the coordinate range.", entity: cell.id)
             }
             snapshot.pins[index].x = x
             snapshot.pins[index].y = y
@@ -758,8 +747,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         if timingModel != nil, !input.clockTrees.isEmpty {
             return blocked(
                 code: "cts_existing_tree_recharacterization_unsupported",
-                message: "Characterized CTS re-execution requires native re-characterization of the retained clock tree.",
-                actions: ["provide_a_pre_cts_snapshot", "implement_retained_tree_recharacterization"]
+                message: "Characterized CTS re-execution requires native re-characterization of the retained clock tree."
             )
         }
         let existingBufferIDs = Set(input.clockTrees.flatMap(\.bufferCellIDs))
@@ -771,7 +759,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             return blocked(
                 code: "clock_net_missing",
                 message: "Clock-tree synthesis requires at least one net marked as a clock.",
-                actions: ["declare_clock_nets_in_the_snapshot", "run_clock_tree_synthesis_after_clock_definition"]
+                actions: ["declare_clock_nets_in_the_snapshot"]
             )
         }
         var output = input
@@ -782,7 +770,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             return blocked(
                 code: "core_geometry_missing",
                 message: "Clock-tree synthesis requires a core rectangle to bound generated clock routes.",
-                actions: ["run_floorplan"]
+                actions: ["provide_core_geometry"]
             )
         }
         let tracks = input.implementationState?.tracks ?? []
@@ -793,7 +781,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             return blocked(
                 code: "routing_layer_direction_missing",
                 message: "Clock-tree synthesis requires configured horizontal and vertical layers from the declared tracks.",
-                actions: ["declare_directional_routing_tracks", "correct_stage_configuration"]
+                actions: ["declare_directional_routing_tracks"]
             )
         }
         var implementationState = output.implementationState ?? PhysicalDesignImplementationState()
@@ -804,7 +792,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                     code: "clock_net_has_insufficient_sinks",
                     message: "Clock net \(net.id) must connect a source and at least one sink.",
                     entity: net.id,
-                    actions: ["repair_clock_connectivity"]
+                    actions: ["declare_clock_source_and_sink_pins"]
                 )
             }
             let pins = net.pinIDs.compactMap { pinByID[$0] }
@@ -813,7 +801,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                     code: "clock_pin_missing",
                     message: "Clock net \(net.id) refers to a missing pin.",
                     entity: net.id,
-                    actions: ["repair_clock_connectivity"]
+                    actions: ["declare_the_referenced_clock_pin"]
                 )
             }
             let source = pins.first(where: { $0.direction.lowercased() == "output" }) ?? pins[0]
@@ -836,7 +824,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 }
                 guard let processGeometry else {
                     return blocked(code: "native_cell_source_invalid", message: "Clock buffer insertion requires exact selected process sources.",
-                        entity: net.id, actions: ["supply_exact_buffer_master_sources"])
+                        entity: net.id, actions: ["supply_exact_process_sources"])
                 }
                 let bufferID = "cts_buf_\(net.id)_\(bufferIndex)"
                 let branchNetID = "\(net.id)_branch_\(bufferIndex)"
@@ -854,7 +842,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         name: ports.output, netID: branchNetID), for: buffer)
                 } catch {
                     return blocked(code: "native_cell_source_invalid", message: error.localizedDescription,
-                        entity: net.id, actions: ["select_exact_compatible_buffer_geometry"])
+                        entity: net.id)
                 }
                 output.cells.append(buffer)
                 output.pins.append(contentsOf: [inputPin, outputPin])
@@ -947,20 +935,18 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                     return blocked(
                         code: "cts_route_materialization_failed",
                         message: "Clock tree \(tree.id) could not be materialized within the core, blockages and route spacing constraints.",
-                        entity: tree.id,
-                        actions: ["repair_clock_geometry", "move_clock_blockages", "use_a_qualified_external_cts"]
+                        entity: tree.id
                     )
                 }
                 materialization = value
             } catch {
                 if case .processVia(let message) = error {
-                    return blocked(code: "native_via_source_invalid", message: message, actions: ["select_exact_fixed_via_sources"])
+                    return blocked(code: "native_via_source_invalid", message: message)
                 }
                 return blocked(
                     code: "cts_route_track_grid_conflict",
                     message: "Clock tree \(tree.id) requires off-grid access that is not implemented by native CTS.",
-                    entity: tree.id,
-                    actions: ["provide_grid_compatible_clock_pin_geometry", "implement_native_pin_access_routing"]
+                    entity: tree.id
                 )
             }
             materializedClockRoutes.append(contentsOf: materialization.routes)
@@ -978,12 +964,10 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         let timingClaim: PhysicalDesignClaimStatus = .blocked
         output.metadata["clockTimingStatus"] = "blocked_missing_characterization"
         timingDiagnostics.append(diagnostic(severity: .warning, code: "cts_timing_characterization_missing",
-            message: "Geometry smoke CTS carries no characterized timing or production qualification.",
-            actions: ["provide_source_bound_clock_characterization"]))
+            message: "Geometry smoke CTS carries no characterized timing or production qualification."))
         return completed(
             output,
             diagnostics: timingDiagnostics,
-            actions: ["run_detailed_routing", "run_timing_analysis"],
             metrics: metrics(for: output) + [
                 PhysicalDesignMetric(name: "clockTreeCount", value: Double(output.clockTrees.count), unit: "trees")
             ],
@@ -1144,15 +1128,14 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         guard !input.cells.isEmpty, input.cells.allSatisfy(\.placed) else {
             return blocked(
                 code: "placed_cells_missing",
-                message: "Routing requires all cells to be legally placed.",
-                actions: ["run_placement"]
+                message: "Routing requires all cells to be legally placed."
             )
         }
         guard let core = input.core else {
             return blocked(
                 code: "core_geometry_missing",
                 message: "Routing requires a core rectangle to bound generated route geometry.",
-                actions: ["run_floorplan"]
+                actions: ["provide_core_geometry"]
             )
         }
         guard !input.nets.isEmpty else {
@@ -1169,18 +1152,18 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 let result = try router.route(input, configuration: configuration, mode: mode, onlyNetID: onlyNetID, geometry: processGeometry)
                 var routed = result.snapshot
                 if routed.routes != input.routes || routed.vias != input.vias { invalidateRoutingMeasurements(in: &routed) }
-                return completed(routed, actions: ["run_drc", "run_lvs"], metrics: metrics(for: routed) + [
+                return completed(routed, metrics: metrics(for: routed) + [
                     .init(name: "routingCandidateChecks", value: Double(result.checks), unit: "checks"),
                     .init(name: "routingStructuralCandidateCeiling", value: Double(result.structuralCeiling), unit: "checks")
                 ], note: "Source-bound native routing materialized full-width conductors and exact fixed contacts.")
             } catch is CancellationError {
-                return cancelled(actions: ["resume_from_the_last_immutable_revision"])
+                return cancelled()
             } catch let error as PhysicalDesignRoutingSourceError {
-                return blocked(code: error.code, message: error.message, actions: ["repair_exact_routing_inputs"])
+                return blocked(code: error.code, message: error.message)
             } catch let error as PhysicalDesignSourceRouter.Failure {
-                return blocked(code: error.code, message: error.message, actions: ["repair_exact_routing_inputs"])
+                return blocked(code: error.code, message: error.message, actions: error.refusingControl.map { [$0] } ?? [])
             } catch {
-                return blocked(code: "routing_source_geometry_invalid", message: error.localizedDescription, actions: ["repair_exact_routing_inputs"])
+                return blocked(code: "routing_source_geometry_invalid", message: error.localizedDescription)
             }
         }
         // FIXME(INCOMPLETE_IMPLEMENTATION): Source-free signal/ECO routing uses single-bend geometry smoke. It does not establish source PORT, obstacle-search or fixed-contact correctness and cannot qualify process or production routing.
@@ -1200,8 +1183,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         guard powerNetsWithoutStructures.isEmpty else {
             return blocked(
                 code: "power_connectivity_missing",
-                message: "Power net(s) must be materialized by power structures before native signal routing can proceed: \(powerNetsWithoutStructures.map(\.id).sorted().joined(separator: ", ")).",
-                actions: ["run_power_planning", "verify_power_connectivity"]
+                message: "Power net(s) must be materialized by power structures before native signal routing can proceed: \(powerNetsWithoutStructures.map(\.id).sorted().joined(separator: ", "))."
             )
         }
         let routableNets = output.nets
@@ -1232,7 +1214,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         var generatedVias: [PhysicalDesignSnapshot.Via] = []
         for (netOrdinal, net) in routableNets.enumerated() {
             if Task.isCancelled {
-                return cancelled(actions: ["resume_from_the_last_immutable_revision"])
+                return cancelled()
             }
             let pins = net.pinIDs.compactMap { pinByID[$0] }
             let locations = pins.map { pinLocation($0, cells: cellByID) }
@@ -1241,8 +1223,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                     severity: .warning,
                     code: "net_not_routable",
                     message: "Net \(net.id) has fewer than two resolvable pins and was not routed.",
-                    entity: net.id,
-                    actions: ["repair_net_connectivity"]
+                    entity: net.id
                 ))
                 skippedNetIDs.append(net.id)
                 continue
@@ -1257,8 +1238,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         severity: .error,
                         code: "net_pins_collocated",
                         message: "Net \(net.id) contains distinct pins at the same physical location and cannot be represented by a native route segment.",
-                        entity: net.id,
-                        actions: ["repair_pin_geometry", "use_a_qualified_external_router"]
+                        entity: net.id
                     ))
                     netFailed = true
                     break
@@ -1270,7 +1250,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         code: "routing_layer_direction_missing",
                         message: "Net \(net.id) cannot be assigned both horizontal and vertical routing layers.",
                         entity: net.id,
-                        actions: ["declare_directional_routing_tracks", "provide_a_qualified_external_router"]
+                        actions: ["declare_directional_routing_tracks"]
                     ))
                     netFailed = true
                     break
@@ -1303,8 +1283,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         severity: .error,
                         code: "net_pins_collocated",
                         message: "Net \(net.id) contains distinct pins at the same physical location and cannot be represented by a native route segment.",
-                        entity: net.id,
-                        actions: ["repair_pin_geometry", "use_a_qualified_external_router"]
+                        entity: net.id
                     ))
                     netFailed = true
                     break
@@ -1314,8 +1293,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         severity: .error,
                         code: "routing_track_grid_conflict",
                         message: "Net \(net.id) requires off-grid access that is not implemented by native routing.",
-                        entity: net.id,
-                        actions: ["provide_grid_compatible_pin_geometry", "implement_native_pin_access_routing"]
+                        entity: net.id
                     ))
                     netFailed = true
                     break
@@ -1326,8 +1304,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         severity: .error,
                         code: "routing_core_boundary_conflict",
                         message: "Net \(net.id) would leave the core boundary during native routing.",
-                        entity: net.id,
-                        actions: ["repair_pin_geometry", "increase_core_area", "use_a_qualified_external_router"]
+                        entity: net.id
                     ))
                     netFailed = true
                     break
@@ -1340,8 +1317,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         severity: .error,
                         code: "routing_blockage_conflict",
                         message: "Net \(net.id) intersects a placement or routing blockage.",
-                        entity: net.id,
-                        actions: ["move_the_blockage", "reroute_around_the_blockage"]
+                        entity: net.id
                     ))
                     netFailed = true
                     break
@@ -1355,9 +1331,8 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                     routeFailures.append(diagnostic(
                         severity: .error,
                         code: "routing_spacing_conflict",
-                        message: "Net \(net.id) violates the configured route spacing against an existing route.",
-                        entity: net.id,
-                        actions: ["increase_route_spacing", "choose_another_routing_layer", "reroute_around_the_conflict"]
+                        message: "Net \(net.id) violates the configured route spacing \(implementationConstraints.routeSpacing) against an existing route.",
+                        entity: net.id
                     ))
                     netFailed = true
                     break
@@ -1369,7 +1344,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                         sourceLayer: pins[0].accessLayer, targetLayer: pins[index + 1].accessLayer,
                         processGeometry: processGeometry, within: core)
                     appendUniqueVias(vias, to: &generatedVias)
-                } catch { return blocked(code: "native_via_source_invalid", message: error.localizedDescription, actions: ["select_exact_fixed_via_sources"]) }
+                } catch { return blocked(code: "native_via_source_invalid", message: error.localizedDescription) }
             }
             if netFailed {
                 skippedNetIDs.append(net.id)
@@ -1382,9 +1357,8 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 warnings.append(diagnostic(
                     severity: .warning,
                     code: "routing_antenna_risk",
-                    message: "Net \(net.id) exceeds its antenna ratio limit after routing.",
-                    entity: net.id,
-                    actions: ["run_antenna_repair", "verify_with_the_drc_antenna_oracle"]
+                    message: "Net \(net.id) antenna ratio \(ratio) exceeds its limit \(net.maximumAntennaRatio ?? configuration.maximumAntennaRatio) after routing.",
+                    entity: net.id
                 ))
             }
         }
@@ -1392,8 +1366,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             return Outcome(
                 snapshot: nil,
                 status: .blocked,
-                diagnostics: routeFailures + warnings,
-                candidateActions: ["repair_routing_constraints", "use_a_qualified_external_router"]
+                diagnostics: routeFailures + warnings
             )
         }
         guard skippedNetIDs.isEmpty else {
@@ -1405,10 +1378,8 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                     severity: .error,
                     code: "routing_incomplete",
                     message: "Routing could not establish connectivity for net(s): \(skipped).",
-                    entity: skipped,
-                    actions: ["repair_net_connectivity", "use_a_qualified_external_router"]
-                )],
-                candidateActions: ["repair_net_connectivity", "use_a_qualified_external_router"]
+                    entity: skipped
+                )]
             )
         }
         guard !routes.isEmpty else {
@@ -1424,15 +1395,13 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 output.metadata["routingStatus"] = mode
                 return completed(
                     output,
-                    actions: ["run_drc", "run_lvs"],
                     metrics: metrics(for: output),
                     note: "Native \(mode) routing found no signal nets; declared power nets are represented by verified power structures."
                 )
             }
             return blocked(
                 code: "no_net_could_be_routed",
-                message: "No net had sufficient connectivity for native routing.",
-                actions: ["repair_net_connectivity", "use_a_qualified_external_router"]
+                message: "No net had sufficient connectivity for native routing."
             )
         }
         let remainingVias = output.vias.filter { !reroutedNetIDs.contains($0.netID) }
@@ -1446,8 +1415,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         }) {
             return blocked(
                 code: "routing_via_spacing_conflict",
-                message: "Native routing generated vias that violate the configured minimum via spacing.",
-                actions: ["increase_via_spacing", "choose_another_routing_layer", "use_a_qualified_external_router"]
+                message: "Native routing generated vias that violate the configured minimum via spacing \(minimumViaSpacing)."
             )
         }
         output.vias = allVias
@@ -1470,7 +1438,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         return completed(
             output,
             diagnostics: warnings,
-            actions: ["run_antenna_repair", "run_drc", "run_lvs"],
             metrics: metrics(for: output) + [
                 PhysicalDesignMetric(name: "routedNetCount", value: Double(routes.count), unit: "nets"),
                 PhysicalDesignMetric(name: "routingWarnings", value: Double(warnings.count), unit: "findings")
@@ -1559,8 +1526,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 return blocked(
                     code: "eco_locked_cell",
                     message: "ECO resize cannot mutate locked cell \(target).",
-                    entity: target,
-                    actions: ["unlock_the_cell_or_choose_another_target"]
+                    entity: target
                 )
             }
             guard let processGeometry else {
@@ -1592,14 +1558,13 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 }
             } catch {
                 return blocked(code: "eco_replacement_invalid", message: error.localizedDescription,
-                    entity: target, actions: ["select_an_exact_compatible_replacement_master"])
+                    entity: target)
             }
             if let violation = placedCellViolation(output.cells[index], in: output, excluding: target) {
                 return blocked(
                     code: "eco_resize_illegal",
                     message: violation,
-                    entity: target,
-                    actions: ["choose_another_eco_target", "move_adjacent_cells", "increase_core_area"]
+                    entity: target
                 )
             }
             if previous != output.cells[index] {
@@ -1616,14 +1581,13 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 )
             }
             guard let core = output.core else {
-                return blocked(code: "core_geometry_missing", message: "ECO move requires a core rectangle.", actions: ["run_floorplan"])
+                return blocked(code: "core_geometry_missing", message: "ECO move requires a core rectangle.", actions: ["provide_core_geometry"])
             }
             guard !output.cells[index].locked else {
                 return blocked(
                     code: "eco_locked_cell",
                     message: "ECO move cannot mutate locked cell \(target).",
-                    entity: target,
-                    actions: ["unlock_the_cell_or_choose_another_target"]
+                    entity: target
                 )
             }
             let cell = output.cells[index]
@@ -1633,8 +1597,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 return blocked(
                     code: "eco_move_overflow",
                     message: "ECO move would overflow the target cell coordinates.",
-                    entity: target,
-                    actions: ["reduce_eco_delta"]
+                    entity: target
                 )
             }
             let moved = PhysicalDesignSnapshot.Rect(
@@ -1646,9 +1609,8 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             guard core.contains(moved) else {
                 return blocked(
                     code: "eco_move_outside_core",
-                    message: "ECO move would place \(target) outside the core.",
-                    entity: target,
-                    actions: ["reduce_eco_delta", "increase_core_area"]
+                    message: "ECO move would place \(target) at \(movedX),\(movedY), outside the core \(core.x),\(core.y) to \(core.maxX),\(core.maxY).",
+                    entity: target
                 )
             }
             output.cells[index].x = moved.x
@@ -1658,13 +1620,12 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 return blocked(
                     code: "eco_move_illegal",
                     message: violation,
-                    entity: target,
-                    actions: ["reduce_eco_delta", "move_adjacent_cells"]
+                    entity: target
                 )
             }
             let indices = output.pins.indices.filter { output.pins[$0].cellID == cell.id }
             if let failure = relocatePins(from: cell, to: output.cells[index], indices: indices, in: &output) {
-                return Outcome(snapshot: nil, status: .blocked, diagnostics: [failure], candidateActions: ["repair_pin_geometry"])
+                return Outcome(snapshot: nil, status: .blocked, diagnostics: [failure])
             }
             if cell != output.cells[index] {
                 if let failure = specialCellMutationFailure(input, configuration: configuration, processGeometry: processGeometry) { return failure }
@@ -1679,15 +1640,19 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             // FIXME(INCOMPLETE_IMPLEMENTATION): Native buffer insertion has no special-net split ownership contract. API/CLI must reject it until original container, optional USE and source role semantics are preserved across both resulting nets.
             guard output.nets[netIndex].routingClass != .special else {
                 return blocked(code: "eco_special_topology_unsupported", message: "Finite special repair retains original net identity and does not split its topology.",
-                    entity: netID, actions: ["preserve_exact_special_net_topology"])
+                    entity: netID)
             }
-            guard let processGeometry, let master = configuration.ecoBufferMaster else {
-                return blocked(code: "native_cell_source_invalid", message: "ECO buffer insertion requires an explicit master and exact process sources.",
-                    actions: ["select_eco_buffer_master_and_sources"])
+            guard let master = configuration.ecoBufferMaster else {
+                return blocked(code: "native_cell_source_invalid", message: "ECO buffer insertion requires an explicit buffer master.",
+                    entity: netID, actions: ["set_eco_buffer_master"])
+            }
+            guard let processGeometry else {
+                return blocked(code: "native_cell_source_invalid", message: "ECO buffer insertion requires exact process sources.",
+                    entity: netID, actions: ["supply_exact_process_sources"])
             }
             let ports: (input: String, output: String)
             do { ports = try processGeometry.bufferPorts(master: master) }
-            catch { return blocked(code: "native_cell_source_invalid", message: error.localizedDescription, actions: ["select_exact_buffer_ports"]) }
+            catch { return blocked(code: "native_cell_source_invalid", message: error.localizedDescription) }
             let bufferID = "eco_buf_\(netID)"
             let branchNetID = "\(netID)_eco_branch"
             let inputPinID = "pin_\(bufferID)_\(ports.input)"
@@ -1698,7 +1663,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             guard !originalNet.isClock, drivers.count == 1, let sourcePinID = drivers.first,
                   let source = pinByID[sourcePinID] else {
                 return blocked(code: "eco_buffer_source_unsupported", message: "ECO buffering requires one declared output driver on a non-clock net.",
-                    entity: netID, actions: ["repair_driver_connectivity", "use_clock_tree_synthesis_for_clock_nets"])
+                    entity: netID)
             }
             if let existing = output.cells.first(where: { $0.id == bufferID }) {
                 guard existing.master == master, let branch = output.nets.first(where: { $0.id == branchNetID }),
@@ -1708,16 +1673,16 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                       pinByID[outputPinID]?.name == ports.output && pinByID[outputPinID]?.direction.lowercased() == "output" && pinByID[outputPinID]?.netID == branchNetID,
                       branch.pinIDs.dropFirst().allSatisfy({ pinByID[$0]?.cellID != bufferID && pinByID[$0]?.direction.lowercased() == "input" }) else {
                     return blocked(code: "eco_buffer_existing_incomplete", message: "Existing ECO buffer identity or split-net connectivity is incomplete.",
-                        entity: netID, actions: ["resume_from_the_last_immutable_revision", "repair_eco_connectivity"])
+                        entity: netID)
                 }
-                return completed(output, actions: ["run_global_routing", "run_timing_analysis", "run_drc"], metrics: metrics(for: output),
+                return completed(output, metrics: metrics(for: output),
                     note: "The exact selected ECO buffer and split-net geometry already exist; routing and closure are separate stages.")
             }
             let sinkPinIDs = originalNet.pinIDs.filter { $0 != sourcePinID }
             guard !sinkPinIDs.isEmpty, sinkPinIDs.allSatisfy({ pinByID[$0]?.direction.lowercased() == "input" }),
                   !output.nets.contains(where: { $0.id == branchNetID }) else {
                 return blocked(code: "eco_buffer_connectivity_unsupported", message: "ECO buffer insertion requires input sinks and an unused branch identity.",
-                    entity: netID, actions: ["repair_net_connectivity"])
+                    entity: netID)
             }
             do {
                 let buffer = try insertedCell(id: bufferID, master: master, near: (source.x, source.y), snapshot: output, geometry: processGeometry)
@@ -1729,7 +1694,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 output.pins.append(contentsOf: [inputPin, outputPin])
             } catch {
                 return blocked(code: "native_cell_source_invalid", message: error.localizedDescription,
-                    entity: netID, actions: ["select_exact_compatible_buffer_geometry"])
+                    entity: netID)
             }
             let sinks = Set(sinkPinIDs)
             for index in output.pins.indices where sinks.contains(output.pins[index].id) { output.pins[index].netID = branchNetID }
@@ -1746,34 +1711,20 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             output = routed
         case .addBlockage:
             guard let core = output.core else {
-                return blocked(code: "core_geometry_missing", message: "ECO blockage insertion requires a core rectangle.", actions: ["run_floorplan"])
+                return blocked(code: "core_geometry_missing", message: "ECO blockage insertion requires a core rectangle.", actions: ["provide_core_geometry"])
             }
-            let (x, xOverflow) = core.x.addingReportingOverflow(core.width / 4)
-            let (y, yOverflow) = core.y.addingReportingOverflow(core.height / 4)
-            guard !xOverflow, !yOverflow else {
-                return blocked(code: "eco_blockage_coordinate_overflow", message: "ECO blockage coordinates overflowed.", actions: ["repair_core_geometry"])
-            }
-            let geometry = PhysicalDesignSnapshot.Rect(
-                x: x,
-                y: y,
-                width: max(configuration.siteWidth, core.width / 20),
-                height: max(configuration.rowHeight, core.height / 20)
-            )
-            let (_, maxXOverflow) = geometry.x.addingReportingOverflow(geometry.width)
-            let (_, maxYOverflow) = geometry.y.addingReportingOverflow(geometry.height)
-            guard !maxXOverflow, !maxYOverflow else {
-                return blocked(code: "eco_blockage_coordinate_overflow", message: "ECO blockage extents overflowed.", actions: ["repair_core_geometry"])
+            guard let geometry = configuration.ecoBlockage else {
+                return blocked(code: "eco_blockage_region_missing", message: "ECO blockage insertion requires an explicit region.", actions: ["set_eco_blockage"])
             }
             guard core.contains(geometry) else {
-                return blocked(code: "eco_blockage_core_conflict", message: "The complete ECO blockage must fit inside its core.", actions: ["choose_a_smaller_repair_region"])
+                return blocked(code: "eco_blockage_core_conflict", message: "The complete ECO blockage must fit inside its core.")
             }
             guard !output.cells.contains(where: { cell in
                 cell.placed && PhysicalDesignSnapshot.Rect(x: cell.x, y: cell.y, width: cell.width, height: cell.height).intersects(geometry)
             }) else {
                 return blocked(
                     code: "eco_blockage_cell_conflict",
-                    message: "ECO blockage candidate intersects a placed cell.",
-                    actions: ["move_the_cell", "choose_a_different_repair_region"]
+                    message: "The requested ECO blockage intersects a placed cell."
                 )
             }
             output.blockages.append(geometry)
@@ -1781,11 +1732,11 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         do {
             try PhysicalDesignSourceRouter.validateRetainedBlockages(output, configuration: configuration, geometry: processGeometry)
         } catch is CancellationError {
-            return cancelled(actions: ["resume_from_the_last_immutable_revision"])
+            return cancelled()
         } catch let error as PhysicalDesignSourceRouter.Failure {
-            return blocked(code: error.code, message: error.message, actions: ["repair_the_explicit_eco_geometry"])
+            return blocked(code: error.code, message: error.message, actions: error.refusingControl.map { [$0] } ?? [])
         } catch {
-            return blocked(code: "eco_blockage_geometry_invalid", message: error.localizedDescription, actions: ["repair_exact_retained_geometry"])
+            return blocked(code: "eco_blockage_geometry_invalid", message: error.localizedDescription)
         }
         if output.blockages != input.blockages {
             invalidateRoutingMeasurements(in: &output)
@@ -1805,17 +1756,12 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             return Outcome(
                 snapshot: nil,
                 status: .blocked,
-                diagnostics: [verificationDiagnostic],
-                candidateActions: ["repair_the_eco_candidate", "rerun_the_relevant_oracle"]
+                diagnostics: [verificationDiagnostic]
             )
         }
         output.metadata[stage == .drcRepair ? "drcRepairStatus" : "timingECOStatus"] = "applied"
-        let actions = output.cells != input.cells
-            ? ["run_global_routing"] + (output.nets.contains(where: \.isClock) ? ["run_clock_tree_synthesis"] : []) + ["run_timing_analysis", "run_drc"]
-            : ["run_timing_analysis", "run_drc"]
         return completed(
             output,
-            actions: actions,
             metrics: metrics(for: output)
         )
     }
@@ -1826,14 +1772,14 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         processGeometry: PhysicalDesignProcessGeometry?
     ) -> Outcome {
         do { return try fillInsertionPrepared(input, configuration: configuration, processGeometry: processGeometry) }
-        catch is CancellationError { return cancelled(actions: ["resume_from_the_last_immutable_revision"]) }
-        catch { return blocked(code: "fill_geometry_admission_failed", message: error.localizedDescription, actions: ["repair_exact_fill_geometry_or_check_budget"]) }
+        catch is CancellationError { return cancelled() }
+        catch { return blocked(code: "fill_geometry_admission_failed", message: error.localizedDescription) }
     }
 
     private func fillInsertionPrepared(_ input: PhysicalDesignSnapshot, configuration: PhysicalDesignConfiguration,
         processGeometry: PhysicalDesignProcessGeometry?) throws -> Outcome {
         guard let core = input.core else {
-            return blocked(code: "core_geometry_missing", message: "Fill insertion requires a core rectangle.", actions: ["run_floorplan"])
+            return blocked(code: "core_geometry_missing", message: "Fill insertion requires a core rectangle.", actions: ["provide_core_geometry"])
         }
         var output = input
         let repairConstraints = configuration.repairConstraints ?? .default
@@ -1846,13 +1792,11 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             guard valid else {
                 return blocked(
                     code: "existing_fill_invalid",
-                    message: "Existing fill geometry violates native density, spacing or exclusion checks.",
-                    actions: ["remove_invalid_fill", "rerun_fill_insertion"]
+                    message: "Existing fill geometry violates native density, spacing or exclusion checks."
                 )
             }
             return completed(
                 output,
-                actions: ["run_density_drc"],
                 metrics: metrics(for: output),
                 note: "Existing fill geometry already satisfies native checks; no new fill was inserted."
             )
@@ -1860,7 +1804,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         let stepSum = configuration.fillWindowSize.addingReportingOverflow(max(configuration.fillSpacing, repairConstraints.minimumFillSpacing))
         let step = stepSum.partialValue
         guard !stepSum.overflow, step > 0 else {
-            return blocked(code: "invalid_fill_grid", message: "Fill grid step must be positive.", actions: ["correct_fill_configuration"])
+            return blocked(code: "invalid_fill_grid", message: "Fill grid step must be positive.")
         }
         let fillWidth = max(configuration.siteWidth, configuration.fillWindowSize / 4)
         let fillHeight = max(configuration.rowHeight, configuration.fillWindowSize / 4)
@@ -1868,23 +1812,23 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         let fillOffset = max(configuration.fillSpacing, repairConstraints.minimumFillSpacing)
         let (initialY, initialYOverflow) = core.y.addingReportingOverflow(fillOffset)
         guard !initialYOverflow else {
-            return blocked(code: "fill_geometry_overflow", message: "Fill insertion cannot establish a safe starting coordinate within the core.", actions: ["reduce_fill_spacing", "move_the_core_geometry"])
+            return blocked(code: "fill_geometry_overflow", message: "Fill insertion cannot establish a safe starting coordinate within the core.")
         }
         var y = initialY
         while true {
             if Task.isCancelled {
-                return cancelled(actions: ["resume_from_the_last_immutable_revision"])
+                return cancelled()
             }
             let (yEnd, yEndOverflow) = y.addingReportingOverflow(fillHeight)
             guard !yEndOverflow, yEnd <= core.maxY else { break }
             let (initialX, initialXOverflow) = core.x.addingReportingOverflow(fillOffset)
             guard !initialXOverflow else {
-                return blocked(code: "fill_geometry_overflow", message: "Fill insertion cannot establish a safe starting coordinate within the core.", actions: ["reduce_fill_spacing", "move_the_core_geometry"])
+                return blocked(code: "fill_geometry_overflow", message: "Fill insertion cannot establish a safe starting coordinate within the core.")
             }
             var x = initialX
             while true {
                 if Task.isCancelled {
-                    return cancelled(actions: ["resume_from_the_last_immutable_revision"])
+                    return cancelled()
                 }
                 let (xEnd, xEndOverflow) = x.addingReportingOverflow(fillWidth)
                 guard !xEndOverflow, xEnd <= core.maxX else { break }
@@ -1909,7 +1853,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             y = nextY
         }
         guard !output.fills.isEmpty else {
-            return blocked(code: "fill_area_unavailable", message: "The core is too small for the configured fill grid.", actions: ["reduce_fill_window_size"])
+            return blocked(code: "fill_area_unavailable", message: "Core \(core.width) x \(core.height) admits no fill of \(fillWidth) x \(fillHeight) at offset \(fillOffset).")
         }
         invalidateRoutingMeasurements(in: &output)
         if let verificationDiagnostic = verifyAndRecordRepair(
@@ -1921,10 +1865,10 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             targetIDs: output.fills.map(\.id),
             details: ["rechecked_fill_density_spacing_and_blockages"]
         ) {
-            return Outcome(snapshot: nil, status: .blocked, diagnostics: [verificationDiagnostic], candidateActions: ["reduce_fill_density", "adjust_fill_spacing"])
+            return Outcome(snapshot: nil, status: .blocked, diagnostics: [verificationDiagnostic])
         }
         output.metadata["fillStatus"] = "inserted"
-        return completed(output, actions: ["run_density_drc", "run_lvs"], metrics: metrics(for: output) + [.init(name: "fillGeometryChecks", value: Double(admission.checks), unit: "checks")])
+        return completed(output, metrics: metrics(for: output) + [.init(name: "fillGeometryChecks", value: Double(admission.checks), unit: "checks")])
     }
 
     private func redundantViaInsertion(
@@ -1933,24 +1877,23 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         processGeometry: PhysicalDesignProcessGeometry?
     ) -> Outcome {
         guard !input.vias.isEmpty else {
-            return blocked(code: "vias_missing", message: "Redundant-via insertion requires existing vias.", actions: ["run_detailed_routing"])
+            return blocked(code: "vias_missing", message: "Redundant-via insertion requires existing vias.")
         }
         guard let processGeometry else {
             // FIXME(INCOMPLETE_IMPLEMENTATION): Unresolved smoke contact origins do not own metal
             // footprints. Redundancy cannot succeed until both source metal connections are proven.
-            return blocked(code: "redundant_via_sources_required", message: "Redundant contacts require exact fixed process geometry.", actions: ["provide_exact_contact_and_conductor_sources"])
+            return blocked(code: "redundant_via_sources_required", message: "Redundant contacts require exact fixed process geometry.", actions: ["supply_exact_process_sources"])
         }
         var output = input
         var checks = 0
         guard let core = output.core else {
-            return blocked(code: "core_geometry_missing", message: "Redundant-via insertion requires a core rectangle.", actions: ["run_floorplan"])
+            return blocked(code: "core_geometry_missing", message: "Redundant-via insertion requires a core rectangle.", actions: ["provide_core_geometry"])
         }
         let repairConstraints = configuration.repairConstraints ?? .default
         guard viaViolationCount(output, minimumSpacing: repairConstraints.minimumViaSpacing) == 0 else {
             return blocked(
                 code: "existing_via_spacing_invalid",
-                message: "Existing via geometry already violates the native minimum spacing.",
-                actions: ["repair_existing_via_spacing", "rerun_detailed_routing"]
+                message: "Existing via geometry already violates the native minimum spacing \(repairConstraints.minimumViaSpacing)."
             )
         }
         let existingIDs = Set(output.vias.map(\.id))
@@ -1992,8 +1935,8 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 guard try processGeometry.routingCutsFit(candidate, against: output.vias, sourceCuts: sourceCuts) else { continue }
                 selectedOffset = (deltaX, deltaY); break
             }
-            } catch is CancellationError { return cancelled(actions: ["resume_from_the_last_immutable_revision"]) }
-            catch { return blocked(code: "redundant_via_geometry_invalid", message: error.localizedDescription, actions: ["repair_exact_contact_geometry_or_check_budget"]) }
+            } catch is CancellationError { return cancelled() }
+            catch { return blocked(code: "redundant_via_geometry_invalid", message: error.localizedDescription) }
             guard let offset = selectedOffset else { continue }
             var candidate = PhysicalDesignSnapshot.Via(
                     id: id,
@@ -2006,15 +1949,14 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                     master: via.master
                 )
             do { candidate = try resolveVia(candidate, processGeometry: processGeometry, within: core) }
-            catch { return blocked(code: "native_via_source_invalid", message: error.localizedDescription, actions: ["select_exact_fixed_via_sources"]) }
+            catch { return blocked(code: "native_via_source_invalid", message: error.localizedDescription) }
             output.vias.append(candidate)
             inserted += 1
         }
         guard inserted > 0 else {
             return blocked(
                 code: "redundant_via_location_unavailable",
-                message: "No legal redundant-via location satisfies core and spacing constraints.",
-                actions: ["increase_via_spacing", "rerun_detailed_routing"]
+                message: "No legal redundant-via location satisfies the core and minimum via spacing \(repairConstraints.minimumViaSpacing) constraints."
             )
         }
         invalidateRoutingMeasurements(in: &output)
@@ -2027,10 +1969,10 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             targetIDs: output.vias.suffix(inserted).map(\.id),
             details: ["rechecked_via_spacing_and_layer_pairs"]
         ) {
-            return Outcome(snapshot: nil, status: .blocked, diagnostics: [verificationDiagnostic], candidateActions: ["increase_via_spacing", "rerun_detailed_routing"])
+            return Outcome(snapshot: nil, status: .blocked, diagnostics: [verificationDiagnostic])
         }
         output.metadata["redundantViaStatus"] = "inserted"
-        return completed(output, actions: ["run_via_drc", "run_lvs"], metrics: metrics(for: output))
+        return completed(output, metrics: metrics(for: output))
     }
 
     private func specialCellMutationFailure(_ input: PhysicalDesignSnapshot, configuration: PhysicalDesignConfiguration,
@@ -2044,11 +1986,11 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
                 configuration: configuration, geometry: processGeometry)
             return nil
         } catch is CancellationError {
-            return cancelled(actions: ["resume_from_the_last_immutable_revision"])
+            return cancelled()
         } catch let error as PhysicalDesignSourceRouter.Failure {
-            return blocked(code: error.code, message: error.message, actions: ["preserve_exact_special_route_ownership"])
+            return blocked(code: error.code, message: error.message, actions: error.refusingControl.map { [$0] } ?? [])
         } catch {
-            return blocked(code: "routing_special_geometry_invalid", message: error.localizedDescription, actions: ["repair_exact_special_geometry"])
+            return blocked(code: "routing_special_geometry_invalid", message: error.localizedDescription)
         }
     }
 
@@ -2093,8 +2035,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
             return diagnostic(
                 severity: .error,
                 code: "native_repair_verification_failed",
-                message: "Native post-repair verification found \(after) remaining violation(s) after \(stage).",
-                actions: ["inspect_repair_proof", "rerun_the_relevant_oracle"]
+                message: "Native post-repair verification found \(after) remaining violation(s) after \(stage)."
             )
         }
         return nil
@@ -2351,7 +2292,6 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
     private func completed(
         _ snapshot: PhysicalDesignSnapshot,
         diagnostics: [DesignDiagnostic] = [],
-        actions: [String],
         metrics: [PhysicalDesignMetric],
         note: String? = nil,
         claims: PhysicalDesignCapabilityClaims = PhysicalDesignCapabilityClaims(
@@ -2362,29 +2302,26 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
     ) -> Outcome {
         var allDiagnostics = diagnostics
         if let note {
-            allDiagnostics.append(diagnostic(severity: .information, code: "execution_note", message: note, actions: []))
+            allDiagnostics.append(diagnostic(severity: .information, code: "execution_note", message: note))
         }
         return Outcome(
             snapshot: snapshot,
             status: .completed,
             diagnostics: allDiagnostics,
-            candidateActions: actions,
             metrics: metrics,
             claims: claims
         )
     }
 
-    private func cancelled(actions: [String]) -> Outcome {
+    private func cancelled() -> Outcome {
         Outcome(
             snapshot: nil,
             status: .cancelled,
             diagnostics: [diagnostic(
                 severity: .warning,
                 code: "execution_cancelled",
-                message: "Physical design mutation was cancelled before an immutable revision was committed.",
-                actions: actions
-            )],
-            candidateActions: actions
+                message: "Physical design mutation was cancelled before an immutable revision was committed."
+            )]
         )
     }
 
@@ -2392,13 +2329,12 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         code: String,
         message: String,
         entity: String? = nil,
-        actions: [String]
+        actions: [String] = []
     ) -> Outcome {
         Outcome(
             snapshot: nil,
             status: .blocked,
-            diagnostics: [diagnostic(severity: .error, code: code, message: message, entity: entity, actions: actions)],
-            candidateActions: actions
+            diagnostics: [diagnostic(severity: .error, code: code, message: message, entity: entity, actions: actions)]
         )
     }
 
@@ -2407,7 +2343,7 @@ public struct PhysicalDesignNativeMutationEngine: Sendable {
         code: String,
         message: String,
         entity: String? = nil,
-        actions: [String]
+        actions: [String] = []
     ) -> DesignDiagnostic {
         DesignDiagnostic(severity: severity, code: code, message: message, entity: entity, suggestedActions: actions)
     }

@@ -83,7 +83,7 @@ struct ECOGeometryAdmissionTests {
         try PhysicalDesignSourceRouter.validateRetainedBlockages(input, configuration: onlyHorizontal, geometry: fixture.geometry)
     }
 
-    @Test("missing facts and explicit work ceilings cannot publish an ECO success", .timeLimit(.minutes(1)), arguments: ["width", "budget", "core", "via", "retained-conflict"])
+    @Test("missing facts and explicit work ceilings cannot publish an ECO success", .timeLimit(.minutes(1)), arguments: ["width", "budget", "core", "via", "retained-conflict", "region"])
     func boundedRefusal(_ scenario: String) async throws {
         var fixture = try await prepared(y: 1100)
         switch scenario {
@@ -94,7 +94,8 @@ struct ECOGeometryAdmissionTests {
             fixture.request.initialSnapshot?.blockages = [.init(x: 2500, y: 1000, width: 500, height: 1000)]
             fixture.request.configuration.ecoAction = .moveCell
             fixture.request.configuration.ecoTargetCellID = "U1"
-        default: fixture.request.configuration.rowHeight = 10000
+        case "region": fixture.request.configuration.ecoBlockage = nil
+        default: fixture.request.configuration.ecoBlockage = .init(x: 2500, y: 1250, width: 500, height: 10000)
         }
         let before = try PhysicalDesignJSONCodec().encode(try #require(fixture.request.initialSnapshot))
         let result = try await PhysicalDesignEngine(artifactStore: fixture.store).execute(fixture.request)
@@ -104,9 +105,13 @@ struct ECOGeometryAdmissionTests {
         case "width": code = "physical_technology_invalid"
         case "budget": code = "routing_candidate_budget_exhausted"
         case "via", "retained-conflict": code = "eco_blockage_route_intersection"
+        case "region": code = "eco_blockage_region_missing"
         default: code = "eco_blockage_core_conflict"
         }
-        #expect(result.diagnostics.contains { $0.code.rawValue == code }, "\(result.diagnostics)")
+        let diagnostic = try #require(result.diagnostics.first { $0.code.rawValue == code }, "\(result.diagnostics)")
+        let corrections = ["budget": ["maximumRoutingCandidateChecks"], "region": ["set_eco_blockage"]]
+        #expect(diagnostic.suggestedActions.map(\.code) == corrections[scenario] ?? [])
+        if scenario == "budget" { #expect(diagnostic.summary.contains("applied caller limit 1.")) }
         #expect(try PhysicalDesignJSONCodec().encode(try #require(fixture.request.initialSnapshot)) == before)
     }
 
@@ -152,6 +157,7 @@ struct ECOGeometryAdmissionTests {
         let (geometry, base, store) = try await support.fixture(routingPorts: true)
         var request = support.nativeRequest(base)
         request.runID = "eco-blockage"; request.stage = .drcRepair; request.configuration.ecoAction = .addBlockage
+        request.configuration.ecoBlockage = .init(x: 2500, y: 1250, width: 500, height: 1000)
         var snapshot = try geometry.bind(try #require(request.initialSnapshot))
         snapshot.die = .init(x: 0, y: 0, width: 10000, height: 5000)
         snapshot.core = snapshot.die

@@ -103,7 +103,7 @@ buffer profile has one input and one output signal/clock port; actual names,
 oriented SIZE and compatible SITE drive cell and pin construction. Source-free
 buffering, additional control ports and unavailable source sites fail explicitly.
 ECO insertion saves the exact split-net candidate, invalidates prior routes/clock
-evidence and returns `run_global_routing`; routing runs as its own subsequent stage.
+evidence and records `routingStatus` as `requires_routing`; routing is a separate requested stage.
 CTS uses the actual selected ports and creates fresh clock routes. Antenna
 `protection_device` fails with `antenna_protection_feedback_unimplemented` until
 source device insertion and derived post-repair antenna evidence are implemented.

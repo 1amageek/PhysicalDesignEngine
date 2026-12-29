@@ -4,7 +4,6 @@ import CircuiteFoundation
 public struct PhysicalDesignPayload: Sendable, Hashable, Codable {
     public var physicalDesign: PhysicalDesignReference?
     public var changedObjectCount: Int
-    public var candidateActions: [String]
     public var designDiff: PhysicalDesignArtifactBinding?
     public var metrics: [PhysicalDesignMetric]
     public var runManifest: PhysicalDesignArtifactBinding?
@@ -14,7 +13,6 @@ public struct PhysicalDesignPayload: Sendable, Hashable, Codable {
     public init(
         physicalDesign: PhysicalDesignReference?,
         changedObjectCount: Int,
-        candidateActions: [String],
         designDiff: PhysicalDesignArtifactBinding? = nil,
         metrics: [PhysicalDesignMetric] = [],
         runManifest: PhysicalDesignArtifactBinding? = nil,
@@ -23,7 +21,6 @@ public struct PhysicalDesignPayload: Sendable, Hashable, Codable {
     ) {
         self.physicalDesign = physicalDesign
         self.changedObjectCount = changedObjectCount
-        self.candidateActions = candidateActions
         self.designDiff = designDiff
         self.metrics = metrics
         self.runManifest = runManifest

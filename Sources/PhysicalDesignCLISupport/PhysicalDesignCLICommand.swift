@@ -14,14 +14,8 @@ public struct PhysicalDesignCLICommand: Sendable {
             if options.help {
                 return PhysicalDesignCLIInvocationResult(output: Self.helpText, exitCode: 0)
             }
-            let requestData: Data
-            if let requestPath = options.requestPath {
-                requestData = try Data(contentsOf: requestPath)
-            } else {
-                requestData = FileHandle.standardInput.readDataToEndOfFile()
-            }
             let codec = PhysicalDesignJSONCodec()
-            let request = try codec.decode(PhysicalDesignRequest.self, from: requestData)
+            let request = try decodeRequest(from: options.requestPath, codec: codec)
             let store = FileSystemPhysicalDesignArtifactStore(projectRoot: options.projectRoot)
             let engine = PhysicalDesignEngine(artifactStore: store)
             let result = try await engine.execute(request)
@@ -31,12 +25,12 @@ public struct PhysicalDesignCLICommand: Sendable {
             )
         } catch let error as PhysicalDesignCLIError {
             return PhysicalDesignCLIInvocationResult(
-                output: encodeError(error.code, message: error.localizedDescription, actions: error.actions),
+                output: encodeError(error.code, message: error.localizedDescription, suggestedActions: error.suggestedActions),
                 exitCode: 2
             )
         } catch {
             return PhysicalDesignCLIInvocationResult(
-                output: encodeError("cli_execution_failed", message: error.localizedDescription, actions: ["inspect_request_and_project_root"]),
+                output: encodeError("cli_execution_failed", message: error.localizedDescription),
                 exitCode: 1
             )
         }
@@ -78,8 +72,27 @@ public struct PhysicalDesignCLICommand: Sendable {
         return Options(requestPath: requestPath, projectRoot: projectRoot, help: help)
     }
 
-    private func encodeError(_ code: String, message: String, actions: [String]) -> String {
-        let output = PhysicalDesignCLIErrorOutput(code: code, message: message, suggestedActions: actions)
+    /// Reads and decodes the request document, separating an unreadable file from malformed content.
+    private func decodeRequest(from path: URL?, codec: PhysicalDesignJSONCodec) throws -> PhysicalDesignRequest {
+        let data: Data
+        if let path {
+            do {
+                data = try Data(contentsOf: path)
+            } catch {
+                throw PhysicalDesignCLIError.unreadableRequest(path: path.path, reason: error.localizedDescription)
+            }
+        } else {
+            data = FileHandle.standardInput.readDataToEndOfFile()
+        }
+        do {
+            return try codec.decode(PhysicalDesignRequest.self, from: data)
+        } catch {
+            throw PhysicalDesignCLIError.invalidRequest(reason: String(describing: error))
+        }
+    }
+
+    private func encodeError(_ code: String, message: String, suggestedActions: [String] = []) -> String {
+        let output = PhysicalDesignCLIErrorOutput(code: code, message: message, suggestedActions: suggestedActions)
         do {
             let codec = PhysicalDesignJSONCodec()
             return String(decoding: try codec.encode(output), as: UTF8.self)

@@ -13,8 +13,8 @@ Transform a mapped design into a traceable physical implementation and close rep
 | Placement | Perform global and detailed legal placement with timing and congestion objectives. | P0 |
 | Clock-tree synthesis | Construct physical clock trees with skew, latency, transition and routing constraints. | P0 |
 | Routing | Perform global and detailed routing with layer, via and antenna awareness. | P0 |
-| Physical ECO | Apply typed timing, DRC, antenna and connectivity repair actions. | P0 |
-| Antenna repair | Apply reroute, jumper or protection-device strategies without owning the DRC verdict. | P1 |
+| Physical ECO | Apply the ECO action, target and constraints that the request states. | P0 |
+| Antenna repair | Apply the requested reroute, jumper or protection-device strategy without owning the DRC verdict. | P1 |
 | Physical DFM | Insert window-aware fill, redundant vias and hotspot repairs. | P1 |
 | Immutable revisions | Emit layout revisions, DEF/GDS/OASIS artifacts and machine-readable design diffs. | P0 |
 
@@ -29,7 +29,7 @@ Transform a mapped design into a traceable physical implementation and close rep
 - Public execution surfaces are protocol-first, Sendable and dependency-injected.
 - Requests and payloads are Codable, Hashable and schema-versioned.
 - Inputs and outputs use immutable ArtifactReference artifacts.
-- Diagnostics contain a stable code, severity, affected entity and suggested actions.
+- Diagnostics contain a stable code, severity, affected entity and observed facts; [SPEC.md](SPEC.md#tool-and-agent-responsibility) limits suggested actions to input corrections.
 - Unsupported semantics and missing prerequisites produce blocked results.
 - Native stages use the common physical request and payload schemas; external compatibility and oracle execution belongs to EDAInteroperability.
 - Execution capability, corpus validation, oracle correlation, process qualification and release approval remain distinct.
