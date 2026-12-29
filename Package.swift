@@ -44,7 +44,7 @@ let package = Package(
         pdkKitDependency,
         swiftMaskDataDependency,
         .package(url: "https://github.com/1amageek/CoreSpice.git", revision: "1c60e695ea2e98baedae1de844c28d7ffc620b99"),
-        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "92e14eb060e0f313fe4faabcb2bf8cba5fa82f75"),
+        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "ea504ca629048114524298476e2129914ea8fcf9"),
         .package(url: "https://github.com/1amageek/DRCEngine.git", revision: "3bf2a6bca3f94fa752d80d47b741c960b2023c34"),
         .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "47240713861b8711d1e15529139afd32ec3ac707"),
         .package(url: "https://github.com/1amageek/semiconductor-layout.git", revision: "0f0d5d556e8c130fbfeb2f8d427d8915b2823aa5"),

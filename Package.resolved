@@ -1,5 +1,5 @@
 {
-  "originHash" : "881164071964c4210e73a19c56a5bf7af136894fc4920baad076aa777dc215c7",
+  "originHash" : "1fe6a031deb79559e3a3d549a415a32d7b246295536ee17ad4696013a3a7cc64",
   "pins" : [
     {
       "identity" : "circuitefoundation",
@@ -55,7 +55,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/PEXEngine.git",
       "state" : {
-        "revision" : "92e14eb060e0f313fe4faabcb2bf8cba5fa82f75"
+        "revision" : "ea504ca629048114524298476e2129914ea8fcf9"
       }
     },
     {
