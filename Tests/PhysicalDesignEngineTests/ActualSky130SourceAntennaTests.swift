@@ -156,6 +156,51 @@ struct ActualSky130SourceAntennaTests {
         return (request, store, geometry)
     }
 
+    /// Verifies that saved wires and contacts join every terminal cap through overlapping metal.
+    ///
+    /// Wires and contacts conduct within their own layer. Only a contact joins two layers.
+    private func verifyConductorPath(joining terminals: [(pin: PhysicalDesignSnapshot.Pin, cap: Region)],
+                                     in saved: PhysicalDesignSnapshot, geometry: PhysicalDesignProcessGeometry) throws {
+        let start = try #require(terminals.first)
+        let netID = start.pin.netID
+        var conductors: [[Region]] = []
+        for segment in saved.routes.filter({ $0.netID == netID }).flatMap(\.segments) {
+            conductors.append([try PhysicalDesignSourceRouter.conductor(segment, width: #require(segment.widthDBU))])
+        }
+        for via in saved.vias where via.netID == netID {
+            let shapes = try geometry.viaShapes(master: #require(via.master), x: via.x, y: via.y)
+            conductors.append(try [via.lowerLayer, via.upperLayer].map { layer in
+                let native = try #require(Int16(exactly: layer))
+                let metal = Region(layer: native, polygons: shapes.filter { $0.layer == native })
+                try #require(!metal.isEmpty)
+                return metal
+            })
+        }
+        func touch(_ left: [Region], _ right: [Region]) throws -> Bool {
+            for a in left {
+                for b in right where a.layer == b.layer {
+                    if try !a.intersection(b).isEmpty { return true }
+                }
+            }
+            return false
+        }
+        var reached = [[start.cap]], pending = conductors, index = 0
+        while index < reached.count {
+            var remaining: [[Region]] = []
+            for conductor in pending {
+                if try touch(reached[index], conductor) { reached.append(conductor) } else { remaining.append(conductor) }
+            }
+            pending = remaining
+            index += 1
+        }
+        #expect(pending.isEmpty, "The saved net contains metal that no terminal reaches.")
+        for terminal in terminals.dropFirst() {
+            #expect(terminal.pin.netID == netID)
+            #expect(try reached.dropFirst().contains { try touch([terminal.cap], $0) },
+                "\(terminal.pin.id) is not joined to \(start.pin.id)")
+        }
+    }
+
     private func verify(_ result: PhysicalDesignResult, request: PhysicalDesignRequest,
                         store: any PhysicalDesignArtifactStore, geometry: PhysicalDesignProcessGeometry) async throws -> PhysicalDesignSourceAntennaMeasurementEvidence {
         let codec = PhysicalDesignJSONCodec()
@@ -177,6 +222,7 @@ struct ActualSky130SourceAntennaTests {
         #expect(saved.cells == initial.cells)
         #expect(saved.pins.count == initial.pins.count && Set(saved.pins.map(\.id)) == Set(initial.pins.map(\.id)))
         #expect(saved.implementationState?.tracks == initial.implementationState?.tracks)
+        var terminalCaps: [(pin: PhysicalDesignSnapshot.Pin, cap: Region)] = []
         for pin in saved.pins {
             let original = try #require(initial.pins.first { $0.id == pin.id })
             var identity = pin; identity.x = original.x; identity.y = original.y
@@ -197,29 +243,21 @@ struct ActualSky130SourceAntennaTests {
                 let offset = coordinate - track.origin
                 return offset >= 0 && offset.isMultiple(of: track.spacing) && offset / track.spacing < track.count
             })
-            let contact = try #require(saved.vias.first {
-                $0.netID == pin.netID && $0.x == pin.x && $0.y == pin.y && ($0.lowerLayer == layer || $0.upperLayer == layer)
-            })
-            let viaShapes = try geometry.viaShapes(master: #require(contact.master), x: contact.x, y: contact.y)
-            let terminalMetal = Region(layer: nativeLayer, polygons: viaShapes.filter { $0.layer == nativeLayer })
-            #expect(!terminalMetal.isEmpty)
-            #expect(try terminalMetal.subtracting(port).isEmpty)
-            let neighboringLayer = contact.lowerLayer == layer ? contact.upperLayer : contact.lowerLayer
-            let neighboringNative = try #require(Int16(exactly: neighboringLayer))
-            let neighboringMetal = Region(layer: neighboringNative, polygons: viaShapes.filter { $0.layer == neighboringNative })
-            var joined = false
-            for route in saved.routes where route.netID == pin.netID {
-                for segment in route.segments where segment.layer == neighboringLayer {
-                    let wire = try PhysicalDesignSourceRouter.conductor(segment, width: #require(segment.widthDBU))
-                    if try !neighboringMetal.intersection(wire).isEmpty { joined = true }
-                }
-            }
-            #expect(joined)
+            terminalCaps.append((pin, cap))
         }
+        try verifyConductorPath(joining: terminalCaps, in: saved, geometry: geometry)
         #expect(saved.pins.allSatisfy { $0.cellID != nil } && saved.nets.count == 1)
         #expect(saved.routes.flatMap(\.segments).contains { $0.layer == 3 })
         #expect(!saved.vias.isEmpty && saved.vias.allSatisfy { $0.master == "L1M1_PR" && $0.lowerLayer == 1 && $0.upperLayer == 3 })
-        for segment in saved.routes.flatMap(\.segments) where segment.layer == 1 { #expect(segment.x1 == segment.x2 && segment.widthDBU == 170) }
+        let localTracks = try #require(saved.implementationState?.tracks.first { $0.layer == 1 })
+        for segment in saved.routes.flatMap(\.segments) where segment.layer == 1 {
+            #expect(segment.widthDBU == 170)
+            guard segment.x1 != segment.x2 else { continue }
+            // Off the preferred axis, only a jog from a terminal to the adjacent declared track is allowed.
+            #expect(segment.y1 == segment.y2 && abs(segment.x1 - segment.x2) == localTracks.spacing)
+            #expect(saved.pins.contains { $0.y == segment.y1 && ($0.x == segment.x1 || $0.x == segment.x2) })
+            #expect([segment.x1, segment.x2].allSatisfy { ($0 - localTracks.origin).isMultiple(of: localTracks.spacing) })
+        }
         let check = try #require(evidence.checks.first)
         #expect(evidence.checks.count == 1 && check.phase == "candidate" && check.snapshotDigest == evidence.candidateSnapshotDigest)
         #expect(["pwell", "nwell"].allSatisfy { name in
