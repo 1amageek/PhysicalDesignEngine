@@ -44,8 +44,8 @@ memories. `floorplan`, `powerGrid` and `export` completed for all twelve, and ea
 
 | Largest design | Cells | `floorplan` | `powerGrid` |
 |---|---|---|---|
-| jpeg, IHP | 79,238 | 2.5 s, 446 MB | 4.9 s, 613 MB |
-| jpeg, sky130 | 32,635 | 2.0 s, 255 MB | 3.2 s, 376 MB |
+| jpeg, IHP | 79,238 | 2.0 s, 471 MB | 3.0 s, 648 MB |
+| jpeg, sky130 | 32,635 | 1.3 s, 288 MB | 2.1 s, 407 MB |
 
 Several runs shared the host, so the times are indicative. Other tools have checked
 design rules only on the gcd designs and on tinyRocket for IHP, as described below.
