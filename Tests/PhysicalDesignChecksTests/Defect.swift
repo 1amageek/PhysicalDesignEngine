@@ -61,6 +61,8 @@ struct Defect: Sendable, CustomTestStringConvertible {
         Defect("reference", []) { _ in },
         Defect("corner distance above the limit", [], fill(Rect(500, 300, 700, 500), Rect(775, 575, 975, 775))),
         Defect("width equal to the wide limit", [], fill(Rect(400, 200, 700, 600), Rect(800, 200, 900, 600))),
+        // The inner corners of the step are 60 and 80 apart, which is exactly the width.
+        Defect("step whose corners keep the width", [], out(Rect(1290, 420, 1490, 620))),
         Defect("wide metal at the wide distance", [], fill(Rect(400, 200, 800, 600), Rect(1000, 200, 1100, 600))),
         Defect("hole above the limit", [], out(Rect(1350, 0, 1600, 100), Rect(1350, 250, 1600, 350), Rect(1500, 0, 1600, 350))),
         Defect("buffer", [], insertBuffer(parent: "n1")),
@@ -80,6 +82,7 @@ struct Defect: Sendable, CustomTestStringConvertible {
         Defect("wide metal at the narrow distance", [.metalSpacing], fill(Rect(400, 200, 800, 600), Rect(950, 200, 1050, 600))),
         Defect("notch in one net", [.metalSpacing], out(Rect(1350, 0, 1550, 100), Rect(1350, 150, 1550, 250))),
         Defect("narrow metal", [.wireWidth], fill(Rect(500, 300, 590, 700))),
+        Defect("step whose corners are too close", [.wireWidth], out(Rect(1295, 420, 1495, 620))),
         Defect("neck between wide parts", [.wireWidth], out(Rect(1340, 490, 1540, 690))),
         Defect("small area", [.metalArea], fill(Rect(500, 300, 600, 400))),
         Defect("small hole", [.enclosedArea],

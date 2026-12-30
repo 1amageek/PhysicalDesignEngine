@@ -142,7 +142,11 @@ public struct PhysicalDesignEngine: Sendable {
         let stored = try JSONDecoder().decode(PhysicalState.self, from: store.object(stateID))
         try refuseUnsupportedStatements(governing: stored, checker)
         product.checks = try checker.check(stored, base: product.base, changed: Self.changedParts(by: request.operation.name))
-        try require(product.checks, request)
+        if let refusal = refusal(for: product.checks, request) {
+            var result = blocked(request, digest, refusal)
+            result.checks = product.checks
+            return result
+        }
         // The last point at which a limit or a cancellation stops the publication.
         try budget.observe()
         let revision = PhysicalRevision(
@@ -164,16 +168,17 @@ public struct PhysicalDesignEngine: Sendable {
     }
 
     /// A check that is violated, or requested and not evaluated, stops the publication.
-    private func require(_ checks: [CheckOutcome], _ request: PhysicalDesignRequest) throws {
+    private func refusal(for checks: [CheckOutcome], _ request: PhysicalDesignRequest) -> Refusal? {
         let requested = Set(request.requiredChecks)
         for check in checks {
             guard check.isRequired || requested.contains(check.name) else { continue }
             let isMissing = check.outcome == .notEvaluated
             guard isMissing || check.outcome == .violated else { continue }
             let first = check.violations.first.map { ": \($0.rule) \($0.objects.joined(separator: ", "))" } ?? ""
-            throw Refusal(.violatedCheck, code: isMissing ? "check_not_evaluated" : "violated_check", subject: check.name.rawValue,
+            return Refusal(.violatedCheck, code: isMissing ? "check_not_evaluated" : "violated_check", subject: check.name.rawValue,
                           "\(check.violationCount) violations in \(check.checkedObjects) objects\(first)")
         }
+        return nil
     }
 
     private func construct(_ request: PhysicalDesignRequest, _ inputs: InputLoader.Inputs, _ checker: RevisionChecker,

@@ -82,7 +82,12 @@ import Testing
             await expect(.inputContract, "report_limit", try project.request("r13", .export(base: base, .def)) { $0.reportLimit = 1 })
             await expect(.inputContract, "required_checks", try project.request("r14", .export(base: base, .def)) { $0.requiredChecks = [.shorts] })
             // Rails wider than a row touch each other. The checker rejects the constructed state.
-            await expect(.violatedCheck, "violated_check", try project.grid("r9", base: base, railWidth: 1100))
+            let wide = try project.grid("r9", base: base, railWidth: 1100)
+            await expect(.violatedCheck, "violated_check", wide)
+            // The blocked result holds the facts of every check.
+            let checks = await project.engine().execute(wide).checks
+            #expect(Set(checks.map(\.name)) == Set(CheckName.allCases))
+            #expect(checks.contains { $0.outcome == .violated && !$0.violations.isEmpty })
         }
     }
 
