@@ -36,8 +36,8 @@ public struct PhysicalState: Sendable, Hashable, Codable {
             self.count = count
         }
         public static func < (left: Self, right: Self) -> Bool {
-            (left.layer, left.axis.rawValue, left.start, left.step)
-                < (right.layer, right.axis.rawValue, right.start, right.step)
+            (left.layer, left.axis.rawValue, left.start, left.step, left.count)
+                < (right.layer, right.axis.rawValue, right.start, right.step, right.count)
         }
     }
 
@@ -59,7 +59,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         }
     }
 
-    /// A region that contains or excludes instances.
+    /// A region that contains its instances and excludes every other cell.
     public struct Region: Sendable, Hashable, Codable, Comparable {
         public var name: String
         public var rects: [Rect]
@@ -74,7 +74,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
 
     /// An area without placement, or without metal on one layer.
     public struct Blockage: Sendable, Hashable, Codable, Comparable {
-        /// The routing layer, or `nil` for placement.
+        /// The routing or cut layer, or `nil` for placement.
         public var layer: String?
         public var rect: Rect
         public init(layer: String?, rect: Rect) {
@@ -173,7 +173,8 @@ public struct PhysicalState: Sendable, Hashable, Codable {
                         from.x + width - half, max(from.y, to.y) + (forward ? toExtension : fromExtension))
         }
         public static func < (left: Self, right: Self) -> Bool {
-            (left.layer, left.from, left.to, left.width) < (right.layer, right.from, right.to, right.width)
+            (left.layer, left.from, left.to, left.width, left.fromExtension, left.toExtension)
+                < (right.layer, right.from, right.to, right.width, right.fromExtension, right.toExtension)
         }
     }
 
@@ -319,39 +320,50 @@ public struct PhysicalState: Sendable, Hashable, Codable {
     }
 
     /// Returns the state with every collection in identity order.
-    public func canonical() -> PhysicalState {
+    public func canonical() -> PhysicalState { canonical { _ in } }
+
+    /// Returns the state with every collection in identity order.
+    ///
+    /// - Parameter progress: Receives each comparison. Its errors end the operation.
+    public func canonical(_ progress: (_ work: Int) throws -> Void) rethrows -> PhysicalState {
+        func ordered<Element: Comparable>(_ elements: [Element]) throws -> [Element] {
+            try elements.sorted {
+                try progress(1)
+                return $0 < $1
+            }
+        }
+        func order<Element: Comparable>(_ elements: inout [Element]) throws { elements = try ordered(elements) }
         var state = self
-        state.rows.sort()
-        state.tracks.sort()
-        state.routingCells.sort()
-        state.regions = regions.map { Region(name: $0.name, rects: $0.rects.sorted(), instances: $0.instances.sorted()) }
-            .sorted()
-        state.blockages.sort()
-        state.instances.sort()
-        state.ports = ports.map { port in
+        try order(&state.rows)
+        try order(&state.tracks)
+        try order(&state.routingCells)
+        state.regions = try ordered(regions.map { Region(name: $0.name, rects: try ordered($0.rects), instances: try ordered($0.instances)) })
+        try order(&state.blockages)
+        try order(&state.instances)
+        state.ports = try ordered(ports.map { port in
             var port = port
-            port.shapes.sort()
+            try order(&port.shapes)
             return port
-        }.sorted()
-        state.nets = nets.map { net in
+        })
+        state.nets = try ordered(nets.map { net in
             var net = net
-            net.terminals.sort()
-            net.guides.sort()
-            net.wires.sort()
-            net.patches.sort()
-            net.vias.sort()
+            try order(&net.terminals)
+            try order(&net.guides)
+            try order(&net.wires)
+            try order(&net.patches)
+            try order(&net.vias)
             return net
-        }.sorted()
-        state.domains.sort()
-        state.supplyNets = supplyNets.map { net in
+        })
+        try order(&state.domains)
+        state.supplyNets = try ordered(supplyNets.map { net in
             var net = net
-            net.sources.sort()
-            net.shapes.sort()
-            net.vias.sort()
+            try order(&net.sources)
+            try order(&net.shapes)
+            try order(&net.vias)
             return net
-        }.sorted()
-        state.viaDefinitions.sort()
-        state.fill.sort()
+        })
+        try order(&state.viaDefinitions)
+        try order(&state.fill)
         return state
     }
 }

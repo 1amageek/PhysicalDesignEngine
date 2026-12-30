@@ -21,23 +21,24 @@ public struct RevisionStore: Sendable {
 
     /// Stores `data`, reads it back and returns its identity.
     ///
-    /// The bytes are durable when the method returns.
+    /// The bytes are durable when the method returns. An error of `progress` leaves no object behind
+    /// that a revision could name.
     @discardableResult
-    public func stage(_ data: Data) throws -> ObjectID {
-        let identity = ObjectID(of: data)
+    public func stage(_ data: Data, _ progress: RegularFile.Progress = { _ in }) throws -> ObjectID {
+        let identity = try ObjectID(of: data, progress)
         let file = objectURL(identity)
         try createDirectory(file.deletingLastPathComponent())
-        try publish(data, at: file)
-        _ = try object(identity)
+        try publish(data, at: file, progress)
+        _ = try object(identity, progress)
         return identity
     }
 
     /// Returns the bytes of an object after their digest was verified.
     ///
     /// - Throws: `PublicationError.oversizedObject` before reading more than `maximumByteCount` bytes.
-    public func object(_ identity: ObjectID, maximumByteCount: Int64 = .max) throws -> Data {
-        guard let data = try contents(of: objectURL(identity), maximumByteCount: maximumByteCount) else { throw PublicationError.missingObject(identity.hexadecimal) }
-        guard ObjectID(of: data) == identity else { throw PublicationError.corruptObject(identity.hexadecimal) }
+    public func object(_ identity: ObjectID, maximumByteCount: Int64 = .max, _ progress: RegularFile.Progress = { _ in }) throws -> Data {
+        guard let data = try contents(of: objectURL(identity), maximumByteCount: maximumByteCount, progress) else { throw PublicationError.missingObject(identity.hexadecimal) }
+        guard try ObjectID(of: data, progress) == identity else { throw PublicationError.corruptObject(identity.hexadecimal) }
         return data
     }
 
@@ -56,11 +57,11 @@ public struct RevisionStore: Sendable {
     /// Returns whether a recorded outcome satisfies `predicate`.
     ///
     /// - Complexity: O(n) in the number of runs.
-    public func containsOutcome(where predicate: (_ outcome: Data) throws -> Bool) throws -> Bool {
+    public func containsOutcome(_ progress: RegularFile.Progress = { _ in }, where predicate: (_ outcome: Data) throws -> Bool) throws -> Bool {
         let directory = root.appending(path: "runs")
         guard access(directory.path, F_OK) == 0 else { return false }
         for name in try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() where !name.hasPrefix(".") {
-            guard let data = try contents(of: directory.appending(path: name)) else { continue }
+            guard let data = try contents(of: directory.appending(path: name), progress) else { continue }
             if try predicate(data) { return true }
         }
         return false
@@ -94,10 +95,10 @@ public struct RevisionStore: Sendable {
     }
 
     /// Writes a temporary file, makes it durable and links it to its final name.
-    private func publish(_ data: Data, at file: URL) throws {
+    private func publish(_ data: Data, at file: URL, _ progress: RegularFile.Progress = { _ in }) throws {
         let temporary = file.deletingLastPathComponent().appending(path: ".\(UUID().uuidString)")
         do {
-            try write(data, to: temporary)
+            try write(data, to: temporary, progress)
             try observe(.link, file.path)
             if Darwin.link(temporary.path, file.path) != 0, errno != EEXIST { throw failure(.link, file) }
             try synchronizeDirectory(file.deletingLastPathComponent())
@@ -110,7 +111,7 @@ public struct RevisionStore: Sendable {
         guard unlink(temporary.path) == 0 else { throw failure(.removeTemporary, temporary) }
     }
 
-    private func write(_ data: Data, to file: URL) throws {
+    private func write(_ data: Data, to file: URL, _ progress: RegularFile.Progress) throws {
         try observe(.writeTemporary, file.path)
         let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
         guard descriptor >= 0 else { throw failure(.writeTemporary, file) }
@@ -124,6 +125,7 @@ public struct RevisionStore: Sendable {
                         throw failure(.writeTemporary, file)
                     }
                     offset += written
+                    try progress(written / 4096 + 1)
                 }
             }
             try observe(.synchronizeFile, file.path)
@@ -159,32 +161,15 @@ public struct RevisionStore: Sendable {
         guard status else { throw PublicationError.storage(step: .synchronizeDirectory, path: directory.path, code: error) }
     }
 
-    private func contents(of file: URL, maximumByteCount: Int64 = .max) throws -> Data? {
+    private func contents(of file: URL, maximumByteCount: Int64 = .max, _ progress: RegularFile.Progress = { _ in }) throws -> Data? {
         try observe(.read, file.path)
-        let descriptor = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-        guard descriptor >= 0 else {
-            if errno == ENOENT { return nil }
-            throw failure(.read, file)
+        do {
+            let source = try RegularFile(path: file.path, followsLink: false)
+            guard source.byteCount <= maximumByteCount else { throw PublicationError.oversizedObject(file.lastPathComponent, source.byteCount) }
+            return try source.contents(progress)
+        } catch PublicationError.storage(_, _, ENOENT) {
+            return nil
         }
-        defer { _ = close(descriptor) }
-        var status = stat()
-        guard fstat(descriptor, &status) == 0 else { throw failure(.read, file) }
-        guard status.st_size <= maximumByteCount else { throw PublicationError.oversizedObject(file.lastPathComponent, Int64(status.st_size)) }
-        var data = Data(count: Int(status.st_size))
-        let count = try data.withUnsafeMutableBytes { buffer in
-            var offset = 0
-            while offset < buffer.count {
-                let read = Darwin.read(descriptor, buffer.baseAddress! + offset, min(buffer.count - offset, 1 << 20))
-                if read < 0 {
-                    if errno == EINTR { continue }
-                    throw failure(.read, file)
-                }
-                if read == 0 { break }
-                offset += read
-            }
-            return offset
-        }
-        return data.prefix(count)
     }
 
     private func failure(_ step: StorageStep, _ file: URL) -> PublicationError {

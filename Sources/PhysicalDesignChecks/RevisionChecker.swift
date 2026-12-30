@@ -24,18 +24,33 @@ public struct RevisionChecker: Sendable {
     /// Returns the unsupported process statements that govern an object of the state.
     ///
     /// Rules that these statements hold are not part of any check, so a state that they govern cannot be published.
-    public func unsupportedStatements(governing state: PhysicalState) -> [ProcessStatement] {
-        let supplies = state.supplyNets, definitions = Dictionary(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let vias = Set(state.nets.flatMap(\.vias).map(\.definition) + supplies.flatMap(\.vias).map(\.definition))
-        var layers = Set(state.nets.flatMap(\.wires).map(\.layer) + supplies.flatMap(\.shapes).map(\.layer)
-            + state.nets.flatMap(\.patches).map(\.layer)
-            + state.fill.map(\.layer) + state.ports.flatMap(\.shapes).map(\.layer))
+    public func unsupportedStatements(governing state: PhysicalState) throws -> [ProcessStatement] {
+        let definitions = Dictionary(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        var vias: Set<String> = [], layers: Set<String> = [], masters: Set<String> = []
+        func add(_ names: some Sequence<String>, to set: inout Set<String>) throws {
+            for name in names {
+                try budget.spend()
+                set.insert(name)
+            }
+        }
+        for net in state.nets {
+            try add(net.vias.lazy.map(\.definition), to: &vias)
+            try add(net.wires.lazy.map(\.layer), to: &layers)
+            try add(net.patches.lazy.map(\.layer), to: &layers)
+        }
+        for net in state.supplyNets {
+            try add(net.vias.lazy.map(\.definition), to: &vias)
+            try add(net.shapes.lazy.map(\.layer), to: &layers)
+        }
+        for port in state.ports { try add(port.shapes.lazy.map(\.layer), to: &layers) }
+        try add(state.fill.lazy.map(\.layer), to: &layers)
+        try add(state.instances.lazy.map(\.master), to: &masters)
         for via in vias {
             guard let definition = definitions[via] ?? rules.vias[via] else { continue }
             layers.formUnion([definition.lower.layer, definition.cutLayer, definition.upper.layer])
         }
-        let masters = Set(state.instances.map(\.master))
-        return rules.statements.filter { statement in
+        return try rules.statements.filter { statement in
+            try budget.spend()
             guard statement.treatment == .unsupported else { return false }
             return switch statement.scope {
             case .library: true
@@ -54,12 +69,13 @@ public struct RevisionChecker: Sendable {
     public func check(_ state: PhysicalState, base: PhysicalState? = nil,
                       changed: Set<StatePart> = []) throws -> [CheckOutcome] {
         let states = StateChecks(state: state, design: design, rules: rules, bufferMasters: bufferMasters, limit: reportLimit, budget: budget)
+        if let range = try states.rangeOutcome() { return Self.unexamined(after: range) }
         var outcomes = try states.structureOutcomes()
         outcomes.append(try states.correspondenceOutcome())
         outcomes.append(try states.containmentOutcome())
         outcomes.append(try states.legalityOutcome())
         outcomes.append(try states.tapOutcome())
-        outcomes.append(states.preservationOutcome(base: base, changed: changed))
+        outcomes.append(try states.preservationOutcome(base: base, changed: changed))
 
         let conductors = try ConductorSet(state, rules: rules, budget: budget)
         let metal = try ConductorChecks(conductors, rules: rules, limit: reportLimit, budget: budget)
@@ -78,5 +94,14 @@ public struct RevisionChecker: Sendable {
         outcomes.append(try AntennaChecks(state: state, rules: rules, conductors: conductors, metal: metal,
                                           limit: reportLimit, budget: budget).outcome())
         return outcomes.sorted { $0.name < $1.name }
+    }
+
+    /// Returns the outcomes of a state with numbers that no check can compute with.
+    private static func unexamined(after range: CheckOutcome) -> [CheckOutcome] {
+        CheckName.allCases.map { name in
+            guard name != range.name else { return range }
+            return CheckOutcome(name: name, scope: "None", source: "none", isRequired: name != .antennaRatio && name != .wellSupply, checkedObjects: 0,
+                                outcome: .notEvaluated, reason: "A number of the state is outside the accepted range.")
+        }.sorted { $0.name < $1.name }
     }
 }

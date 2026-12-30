@@ -25,7 +25,7 @@ import Testing
     }
 
     @Test(arguments: [StreamWriter.Format.gdsii, .oasis]) func streamHoldsEveryShapeAndName(_ format: StreamWriter.Format) throws {
-        let writer = try StreamWriter(format: format, layers: Self.layers, rules: ReferenceDesign.rules)
+        let writer = try StreamWriter(format: format, layers: Self.layers, rules: ReferenceDesign.rules, budget: .ample)
         let data = try writer.write(ReferenceDesign.state, layouts: [try layouts()])
         let library = try format == .gdsii ? GDSLibraryReader.read(data) : OASISLibraryReader.read(data)
         #expect(Set(library.cells.map(\.name)) == ["INV", "SUB", "pair"])
@@ -67,7 +67,7 @@ import Testing
             var state = ReferenceDesign.state
             change(&state)
             do {
-                _ = try StreamWriter(format: .gdsii, layers: layers, rules: ReferenceDesign.rules)
+                _ = try StreamWriter(format: .gdsii, layers: layers, rules: ReferenceDesign.rules, budget: .ample)
                     .write(state, layouts: try layouts ?? [self.layouts()])
                 return nil
             } catch let refusal as Refusal { return refusal.code }
@@ -79,5 +79,18 @@ import Testing
         #expect(try code(layers: Self.layers + [Self.layers[0]]) == "repeated_layer_mapping")
         #expect(try code(layouts: []) == "missing_cell_layouts")
         #expect(try code(layouts: [Data("text".utf8)]) == "invalid_cell_layout")
+    }
+
+    /// A limit that ends any phase is reported as itself, never as a fault of the input.
+    @Test(arguments: [StreamWriter.Format.gdsii, .oasis]) func everyPhaseEndsAtTheLimit(_ format: StreamWriter.Format) throws {
+        func write(_ budget: ExecutionBudget) throws {
+            _ = try StreamWriter(format: format, layers: Self.layers, rules: ReferenceDesign.rules, budget: budget)
+                .write(ReferenceDesign.state, layouts: [try layouts()])
+        }
+        let complete = ExecutionBudget.ample
+        try write(complete)
+        for limit in 0..<complete.usedWork {
+            #expect(throws: ExecutionBudget.Exhausted.self) { try write(.init(.init(seconds: 300, work: limit, memoryBytes: 8_000_000_000))) }
+        }
     }
 }

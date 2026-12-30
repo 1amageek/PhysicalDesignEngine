@@ -11,7 +11,7 @@ import PhysicalDesignPublication
 /// that was decoded from its stored bytes.
 public struct PhysicalDesignEngine: Sendable {
     /// The version that revisions record.
-    public static let packageVersion = "2"
+    public static let packageVersion = "3"
 
     /// What an operation produced before publication.
     private struct Product {
@@ -21,12 +21,12 @@ public struct PhysicalDesignEngine: Sendable {
         var checks: [CheckOutcome] = []
     }
 
-    private let loader: InputLoader
+    private let root: URL
     private let store: RevisionStore
 
     /// - Parameter projectRoot: The directory that contains every input file.
     public init(projectRoot: URL, store: RevisionStore) {
-        loader = InputLoader(root: projectRoot)
+        root = projectRoot
         self.store = store
     }
 
@@ -72,7 +72,8 @@ public struct PhysicalDesignEngine: Sendable {
             result = PhysicalDesignResult(run: request.run, operation: request.operation.name, request: digest, status: .cancelled,
                                           publication: .none)
         } catch let error as PublicationError {
-            return storageOutcome(request, digest, error)
+            // The slot of the run is written later, so this execution published nothing.
+            return failure(request, digest, code: "storage_fault", error, .none)
         } catch {
             return failure(request, digest, code: "implementation_fault", error, .none)
         }
@@ -87,6 +88,12 @@ public struct PhysicalDesignEngine: Sendable {
 
     private func reply(_ recorded: Data, _ request: PhysicalDesignRequest, _ digest: ObjectID) throws -> PhysicalDesignResult {
         let result = try JSONDecoder().decode(PhysicalDesignResult.self, from: recorded)
+        // A file system can hold only one of two names that differ in case.
+        guard result.run == request.run else {
+            return blocked(request, digest, Refusal.input("run_identity_conflict", field: "run",
+                                                          "The store cannot tell \(request.run) from its run \(result.run).",
+                                                          correction: "Supply a run name that differs in more than case."))
+        }
         guard result.request == digest else {
             return blocked(request, digest, Refusal.input("run_identity_conflict", field: "run",
                                                           "The run \(request.run) belongs to another request.",
@@ -126,20 +133,21 @@ public struct PhysicalDesignEngine: Sendable {
         }
         try request.validate()
         let budget = ExecutionBudget(request.limits)
+        let loader = InputLoader(root: root, budget: budget)
         let inputs = try loader.load(request)
         try budget.observe()
         // FIXME(INCOMPLETE_IMPLEMENTATION): No cell library source proves a buffer master yet, so the checker
         // receives none and import refuses every inserted buffer. clockTree and eco must not be
         // reported as available before the proven masters are supplied here.
         let checker = RevisionChecker(rules: inputs.rules, design: inputs.design, reportLimit: request.reportLimit ?? 0, budget: budget)
-        var product = try construct(request, inputs, checker, budget)
+        var product = try construct(request, inputs, loader, checker, budget)
         try budget.observe()
         guard let candidate = product.candidate else {
             return PhysicalDesignResult(run: request.run, operation: request.operation.name, request: digest, status: .completed,
                                         publication: .none, output: product.output, checks: product.checks)
         }
-        let stateID = try store.stage(CanonicalJSON.encode(candidate.state.canonical()))
-        let stored = try JSONDecoder().decode(PhysicalState.self, from: store.object(stateID))
+        let stateID = try store.stage(CanonicalJSON.encode(candidate.state.canonical(budget.spend), budget), budget.spend)
+        let stored = try state(stateID, budget)
         try refuseUnsupportedStatements(governing: stored, checker)
         product.checks = try checker.check(stored, base: product.base, changed: Self.changedParts(by: request.operation.name))
         if let refusal = refusal(for: product.checks, request) {
@@ -147,12 +155,12 @@ public struct PhysicalDesignEngine: Sendable {
             result.checks = product.checks
             return result
         }
-        // The last point at which a limit or a cancellation stops the publication.
-        try budget.observe()
         let revision = PhysicalRevision(
             package: Self.packageVersion, operation: request.operation.name, request: digest, base: request.operation.base, state: stateID,
-            checks: try store.stage(CanonicalJSON.encode(product.checks)),
-            statements: try store.stage(CanonicalJSON.encode(inputs.rules.statements)), design: request.design, process: request.process)
+            checks: try store.stage(CanonicalJSON.encode(product.checks, budget), budget.spend),
+            statements: try store.stage(CanonicalJSON.encode(inputs.rules.statements, budget), budget.spend), design: request.design, process: request.process)
+        // The last point at which a limit or a cancellation stops the publication.
+        try budget.observe()
         let revisionID = try store.stage(CanonicalJSON.encode(revision))
         return PhysicalDesignResult(run: request.run, operation: request.operation.name, request: digest, status: .completed,
                                     publication: .committed, revision: revisionID, checks: product.checks,
@@ -161,7 +169,7 @@ public struct PhysicalDesignEngine: Sendable {
 
     /// An unsupported statement about an object of the candidate means that a rule is missing from the checks.
     private func refuseUnsupportedStatements(governing state: PhysicalState, _ checker: RevisionChecker) throws {
-        let statements = checker.unsupportedStatements(governing: state)
+        let statements = try checker.unsupportedStatements(governing: state)
         guard let first = statements.first else { return }
         throw Refusal(.unsupportedStatement, code: "unsupported_statement", subject: first.subject.isEmpty ? first.statement : first.subject,
                       "\(first.statement): \(first.reason) \(statements.count) unsupported statements govern the candidate.")
@@ -170,10 +178,9 @@ public struct PhysicalDesignEngine: Sendable {
     /// A check that is violated, or requested and not evaluated, stops the publication.
     private func refusal(for checks: [CheckOutcome], _ request: PhysicalDesignRequest) -> Refusal? {
         let requested = Set(request.requiredChecks)
-        for check in checks {
-            guard check.isRequired || requested.contains(check.name) else { continue }
-            let isMissing = check.outcome == .notEvaluated
-            guard isMissing || check.outcome == .violated else { continue }
+        // A violation is the reason why later checks were not evaluated.
+        for (outcome, isMissing) in [(CheckOutcome.Outcome.violated, false), (.notEvaluated, true)] {
+            guard let check = checks.first(where: { ($0.isRequired || requested.contains($0.name)) && $0.outcome == outcome }) else { continue }
             let first = check.violations.first.map { ": \($0.rule) \($0.objects.joined(separator: ", "))" } ?? ""
             return Refusal(.violatedCheck, code: isMissing ? "check_not_evaluated" : "violated_check", subject: check.name.rawValue,
                           "\(check.violationCount) violations in \(check.checkedObjects) objects\(first)")
@@ -181,13 +188,13 @@ public struct PhysicalDesignEngine: Sendable {
         return nil
     }
 
-    private func construct(_ request: PhysicalDesignRequest, _ inputs: InputLoader.Inputs, _ checker: RevisionChecker,
+    private func construct(_ request: PhysicalDesignRequest, _ inputs: InputLoader.Inputs, _ loader: InputLoader, _ checker: RevisionChecker,
                            _ budget: ExecutionBudget) throws -> Product {
         switch request.operation {
         case .floorplan(let parameters):
             return Product(candidate: try Floorplanner(rules: inputs.rules, design: inputs.design, budget: budget).floorplan(parameters))
         case .powerGrid(let base, let parameters):
-            let state = try self.state(of: revision(base, for: request))
+            let state = try self.state(revision(base, for: request, budget).state, budget)
             guard !state.nets.contains(where: \.isRouted) else {
                 throw Refusal(.inputContract, code: "routed_base", subject: base.hexadecimal,
                               "The base revision has signal wires, which a new power grid could touch.")
@@ -195,25 +202,29 @@ public struct PhysicalDesignEngine: Sendable {
             return Product(candidate: try PowerGridBuilder(rules: inputs.rules, budget: budget).build(parameters, on: state), base: state)
         case .check(let base, let parameters):
             // The comparison with the base of the revision repeats what its publication compared.
-            let revision = try self.revision(base, for: request)
-            let origin = try revision.base.map { try state(of: self.revision($0, for: request)) }
-            let state = try state(of: revision)
+            let revision = try self.revision(base, for: request, budget)
+            let origin = try revision.base.map { try self.state(self.revision($0, for: request, budget).state, budget) }
+            let state = try self.state(revision.state, budget)
             try refuseUnsupportedStatements(governing: state, checker)
             let outcomes = try checker.check(state, base: origin, changed: Self.changedParts(by: revision.operation))
             let requested = Set(parameters.checks)
             return Product(checks: outcomes.filter { requested.contains($0.name) })
         case .importDEF(let parameters):
+            // The size of the source is no length of the design.
+            var decisions = parameters
+            decisions.source.byteCount = 0
+            try AdmittedRange.require(in: decisions, field: "parameters")
             let source = try loader.bytes(parameters.source, field: "parameters.source")
-            return Product(candidate: Candidate(state: try DEFReader(rules: inputs.rules).read(
+            return Product(candidate: Candidate(state: try DEFReader(rules: inputs.rules, budget: budget).read(
                 source, core: parameters.core, tapRule: parameters.tapRule, domains: parameters.domains,
                 supplySources: parameters.supplySources ?? [])))
         case .export(let base, let parameters):
-            let state = try state(of: revision(base, for: request))
+            let state = try self.state(revision(base, for: request, budget).state, budget)
             let data: Data, format: String
             switch parameters {
             case .def:
                 format = "def"
-                data = try DEFWriter(rules: inputs.rules).write(state)
+                data = try DEFWriter(rules: inputs.rules, budget: budget).write(state)
             case .stream(let kind, let layers, let layouts):
                 format = kind.rawValue
                 let cells = try layouts.enumerated().map { index, name in
@@ -225,9 +236,9 @@ public struct PhysicalDesignEngine: Sendable {
                     }
                     return layout.data
                 }
-                data = try StreamWriter(format: kind, layers: layers, rules: inputs.rules).write(state, layouts: cells)
+                data = try StreamWriter(format: kind, layers: layers, rules: inputs.rules, budget: budget).write(state, layouts: cells)
             }
-            return Product(output: .init(format: format, object: try store.stage(data), byteCount: Int64(data.count)))
+            return Product(output: .init(format: format, object: try store.stage(data, budget.spend), byteCount: Int64(data.count)))
         case .unavailable(let name):
             throw Refusal(.unsupportedOperation, code: "unsupported_operation", subject: name.rawValue, "The operation is not available.")
         }
@@ -238,16 +249,16 @@ public struct PhysicalDesignEngine: Sendable {
         operation == .powerGrid ? [.supply, .viaDefinitions] : []
     }
 
-    private func state(of revision: PhysicalRevision) throws -> PhysicalState {
-        try JSONDecoder().decode(PhysicalState.self, from: store.object(revision.state))
+    private func state(_ identity: ObjectID, _ budget: ExecutionBudget) throws -> PhysicalState {
+        try CanonicalJSON.decode(PhysicalState.self, from: store.object(identity, budget.spend), budget)
     }
 
     /// Returns a published revision that has the same design and process as the request.
     ///
     /// The object of an interrupted run can exist. Only a recorded outcome makes it a revision.
-    private func revision(_ base: ObjectID, for request: PhysicalDesignRequest) throws -> PhysicalRevision {
+    private func revision(_ base: ObjectID, for request: PhysicalDesignRequest, _ budget: ExecutionBudget) throws -> PhysicalRevision {
         let name = Data(base.hexadecimal.utf8)
-        let isPublished = try store.containsOutcome { outcome in
+        let isPublished = try store.containsOutcome(budget.spend) { outcome in
             guard outcome.range(of: name) != nil else { return false }
             return try JSONDecoder().decode(PhysicalDesignResult.self, from: outcome).revision == base
         }

@@ -1,6 +1,9 @@
 # PhysicalDesignEngine Goal Status
 
-Assessed on 2026-12-30 with Swift 6.4.3 on macOS 27.
+Assessed on 2026-12-30 with Swift 6.4.3 on macOS 27. The results of KLayout, Magic, Netgen and
+OpenROAD below were obtained with streams of revision `cefee52`. The present code gives the same
+bytes for the grids of all twelve designs and for the routed and filled gcd and the filled
+tinyRocket on both processes.
 
 `floorplan`, `powerGrid`, `check`, `import` and `export` are implemented. Every other
 operation is refused. The package cannot complete a design. No requirement is accepted,
@@ -16,21 +19,23 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) awaits confirmation.
 |---|---|---|
 | PD-01, 02 sources and identity | Met here | `OperationTests`, also for a wrong role or format. Not repeated for every input of every operation |
 | PD-03 design join | Met here | `RevisionCheckerTests` |
-| PD-04, 06 request fields | Partial | Unknown and unused fields are refused. The effect of each single field is not tested |
+| PD-04, 06 request fields | Partial | Unknown, unused and repeated fields are refused. The effect of each single field is not tested |
 | PD-05 value origins | Partial | Tracks from the technology are recorded. Other operations have no such value yet |
-| PD-07, 08, 11 checks | Met here | The checker target depends on the model only. `RevisionCheckerTests` and `ConditionalRuleTests` place defects that their check must find |
-| PD-09 rule coverage | Partial | Every statement of the sky130 and IHP SG13G2 technology, cell and memory views used here is classified, none as unsupported. `AntennaTests`, `WellTests` and the comparisons below |
+| PD-07, 08, 11 checks | Met here | The checker target depends on the model only. `RevisionCheckerTests` and `ConditionalRuleTests` place defects that their check must find. `MergedMetalTests` compares 12,000 random unions with a full grid. `StateEnumerationTests` compares the enumeration of a state with its stored properties |
+| PD-09 rule coverage | Partial | Every statement of the sky130 and IHP SG13G2 technology, cell and memory views used here is classified, none as unsupported. A test fails for a property of the codec without a treatment. `AntennaTests`, `WellTests` and the comparisons below |
 | PD-10, 12 insertions | Partial | Contraction is checked. No source proves a buffer master yet |
-| PD-20 floorplan | Met here | `ConstructionTests`; twelve designs below |
-| PD-21 power grid | Met here | `ConstructionTests`; twelve designs below |
+| PD-13 number range | Met here | `StateEnumerationTests`, `ProcessCompilerTests`, `OperationTests` |
+| PD-20 floorplan | Met here | `ConstructionTests`, `TapArrangementTests`; twelve designs below |
+| PD-21 power grid | Met here | `ConstructionTests`, also for straps that no connection reaches; twelve designs below |
 | PD-22 to 30 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
 | PD-32 import | Partial | `DEFTests`; placed and routed DEF of OpenROAD for gcd on each process, placed DEF for tinyRocket on IHP |
 | PD-33 export | Partial | DEF, GDSII and OASIS are read back. The streams of imported routed designs passed the independent rule checks below |
-| PD-40 infeasible or exhausted | Met here | `OperationTests` |
+| PD-40 infeasible or exhausted | Met here | `OperationTests` ends every implemented operation at more than 100 work limits. Each one is reported as exhausted. `TapArrangementTests` covers infeasible rows |
 | PD-41, 42, 43 publication | Met here | A fault at every storage step, an interrupted run whose object is refused as a base, 16 concurrent attempts and process termination |
-| PD-44, 45 determinism | Partial | Repeated runs, equal GDSII bytes from two exports 61 seconds apart, and sorted declarations. Thread counts and renaming are not tested |
-| PD-46, 47 limits and scaling | Partial | Work limits are tested. No scaling set was run |
+| PD-44, 45 determinism | Partial | Repeated runs, equal GDSII bytes from two exports 61 seconds apart, and sorted declarations. Shuffled instances of a chain of 4,000 cells gave the same state. Thread counts and renaming are not tested |
+| PD-46 limits | Partial | Work limits and cancellation are observed in every phase, see below. The JSON library reads and writes its text without interruption, so this part grows with the state. Time and memory limits are tested only with a value that is exceeded from the start |
+| PD-47 scaling | Partial | Measured to 128,000 cells for the implemented operations, see below. The profile is not confirmed |
 | PD-50, 51, 52, 53 interfaces | Met here | `OperationTests`. API and command equality is tested for `floorplan` |
 | PD-60 clean host | Absent | Dependencies are public pinned revisions. No clean host was used |
 | PD-61 documented run | Partial | [Fixtures](Fixtures/README.md) ends at DEF |
@@ -53,6 +58,30 @@ The [memory wrappers](Acceptance/tinyRocket) of tinyRocket were verified with th
 macros: 5,136 random reads without a difference on each process, and a program on the core whose
 results equal those of a host build. Deliberately broken wrappers were found by both tests.
 The inputs are not in this repository. [Acceptance](Acceptance/README.md) reproduces them.
+
+### Scaling
+
+A chain of inverters on sky130, measured alone on an Apple M4 Max. Times are user time.
+
+| Cells | `floorplan` | `powerGrid` | `export` of DEF | `import` |
+|---|---|---|---|---|
+| 1,000 | 0.14 s, 31 MB | 0.15 s, 33 MB | 0.14 s, 29 MB | 0.17 s, 33 MB |
+| 16,000 | 0.43 s, 116 MB | 0.60 s, 138 MB | 0.38 s, 121 MB | 0.94 s, 121 MB |
+| 128,000 | 2.66 s, 829 MB | 4.12 s, 1,062 MB | 2.26 s, 861 MB | 6.90 s, 947 MB |
+
+The counted work per cell at 128,000 cells is at most 0.9 times that at 1,000 cells. The filled
+tinyRocket on IHP is the densest case. Its import takes 6.7 s and 588 MB.
+
+### Interruption
+
+`SIGTERM` was sent at times spread over whole runs with tinyRocket.
+
+| Run | Interrupted | Median time to the reply | Largest |
+|---|---|---|---|
+| `floorplan`, `powerGrid`, `export` on sky130 | 71 of 72 | 27 to 35 ms | 119 ms |
+| `import` of the filled design on IHP | 13 of 14 | 29 ms | 128 ms |
+
+Every interrupted run ended as `cancelled` without a publication. The others had completed.
 
 ## Exchange with OpenROAD
 

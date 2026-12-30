@@ -9,6 +9,26 @@ enum CanonicalJSON {
         return try encoder.encode(value)
     }
 
+    /// Encodes with the same bytes and reports the work to `budget`.
+    static func encode(_ value: some Encodable, _ budget: ExecutionBudget) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.userInfo[.executionBudget] = budget
+        let data = try encoder.encode(value)
+        try budget.spend(data.count / 4096 + 1)
+        try budget.observe()
+        return data
+    }
+
+    /// Decodes a stored document and reports the work to `budget`.
+    static func decode<Value: Decodable>(_ type: Value.Type, from data: Data, _ budget: ExecutionBudget) throws -> Value {
+        try budget.spend(data.count / 4096 + 1)
+        try budget.observe()
+        let decoder = JSONDecoder()
+        decoder.userInfo[.executionBudget] = budget
+        return try decoder.decode(type, from: data)
+    }
+
     /// Decodes a request document and refuses every key that its type does not define.
     ///
     /// - Parameter isExempt: Whether the keys of a decoded value are not examined.
@@ -19,6 +39,10 @@ enum CanonicalJSON {
         } catch let error as DecodingError {
             throw Refusal.input("invalid_request", field: path(of: error), describe(error),
                                 correction: "Supply the field as the interface reference defines it.")
+        }
+        if let key = JSONKeyScanner.firstRepeatedKey(in: data) {
+            throw Refusal.input("repeated_field", field: key, "The field \(key) appears twice in one object.",
+                                correction: "Supply each field once.")
         }
         if isExempt(value) { return value }
         let supplied = try JSONSerialization.jsonObject(with: data)

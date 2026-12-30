@@ -31,6 +31,8 @@ public struct PowerGridBuilder: Sendable {
     ///
     /// - Throws: `Refusal` when a decision contradicts the process or a grid part cannot exist.
     public func build(_ parameters: PowerGridParameters, on base: PhysicalState) throws -> Candidate {
+        try AdmittedRange.require(in: parameters, field: "parameters")
+        try budget.spend(base.nets.count)
         var nets: [String: Net] = [:]
         let signals = Set(base.nets.map(\.name))
         for supply in parameters.supplies {
@@ -49,6 +51,11 @@ public struct PowerGridBuilder: Sendable {
                                     correction: "Declare every supply net in parameters.supplies.")
             }
             let region = domain.region ?? base.core
+            guard base.die.contains(region) else {
+                throw Refusal.input("domain_outside_die", field: "\(field).region", "The region of \(domain.name) leaves the die.",
+                                    correction: "Supply a region inside the die.")
+            }
+            try budget.spend(base.instances.count)
             if let other = domains.first(where: { $0.region.overlaps(region) }) {
                 throw Refusal.input("domain_overlap", field: field, "Domains \(other.name) and \(domain.name) overlap.",
                                     correction: "Supply regions without a common area.")
@@ -68,7 +75,12 @@ public struct PowerGridBuilder: Sendable {
                 try connect(connection, field: field, pins: supplyPins(of: macros, on: connection.from, pinNets: domain.pinNets),
                             shapes: &shapes, vias: &vias, definitions: &definitions, loose: &loose)
             }
-            for (net, metal) in shapes { shapes[net] = metal.filter { !loose.contains($0) } }
+            // Without a via, the part would be floating metal. The grid would then have less metal than requested.
+            if let (net, part) = shapes.sorted(by: { $0.key < $1.key }).lazy.compactMap({ net, metal in
+                metal.first { loose.contains($0) }.map { (net, $0) } }).first {
+                throw Refusal(.infeasible, code: "strap_without_connection", subject: "\(net) \(part.layer) \(part.rect)",
+                              "A macro cuts the strap, and no requested connection joins this part to the grid.")
+            }
             for source in domain.sources {
                 let metal = (shapes[source.net] ?? []).filter { $0.layer == source.layer && $0.role == .strap }
                 guard !metal.isEmpty else {
@@ -87,7 +99,7 @@ public struct PowerGridBuilder: Sendable {
             .init(name: name, use: net.use, sources: net.sources, shapes: net.shapes, vias: net.vias)
         }
         state.viaDefinitions = Array(definitions.values)
-        return Candidate(state: state, measurements: measurements(state))
+        return Candidate(state: state, measurements: try measurements(state))
     }
 
     // MARK: Metal
@@ -100,6 +112,7 @@ public struct PowerGridBuilder: Sendable {
         for master in masters where master.kind != .block && master.kind != .pad {
             try budget.spend()
             // A cell without supply pins needs no rail and does not define the rail order.
+            try budget.spend(master.pins.reduce(0) { $0 + $1.shapes.count })
             guard master.pins.contains(where: { ($0.use == .power || $0.use == .ground) && !$0.isWellOnly }) else { continue }
             var bottom: String?, top: String?
             for pin in master.pins where pin.use == .power || pin.use == .ground {
@@ -292,7 +305,7 @@ public struct PowerGridBuilder: Sendable {
                     try budget.spend()
                     guard let crossing = shape.rect.intersection(upper[other].rect), crossing.width > 0, crossing.height > 0
                     else { continue }
-                    guard let arrays = arrays(stack, in: crossing, lower: shape.rect, upper: upper[other].rect) else {
+                    guard let arrays = try arrays(stack, in: crossing, lower: shape.rect, upper: upper[other].rect) else {
                         throw Refusal(.infeasible, code: "via_does_not_fit", subject: connection.rules.joined(separator: ", "),
                                       "A crossing of \(crossing.width) by \(crossing.height) has no room for one cut of each rule with its enclosure.")
                     }
@@ -308,7 +321,7 @@ public struct PowerGridBuilder: Sendable {
                     try budget.spend(1 + (used[other]?.count ?? 0))
                     guard let crossing = pin.intersection(upper[other].rect), crossing.width > 0, crossing.height > 0,
                           used[other]?.contains(where: { $0.touches(crossing) }) != true,
-                          let arrays = arrays(stack, in: crossing, lower: pin, upper: upper[other].rect) else { continue }
+                          let arrays = try arrays(stack, in: crossing, lower: pin, upper: upper[other].rect) else { continue }
                     used[other, default: []].append(crossing)
                     loose.remove(upper[other])
                     try place(arrays, at: crossing, net: net, shapes: &shapes, vias: &vias, definitions: &definitions)
@@ -344,10 +357,10 @@ public struct PowerGridBuilder: Sendable {
     ///
     /// The metal of the lowest and highest rule stays inside the shapes that cross. Layers between
     /// them have no other metal here, so theirs can be larger than the crossing.
-    private func arrays(_ stack: [ProcessRules.ViaRule], in crossing: Rect, lower: Rect, upper: Rect) -> [ViaDefinition]? {
+    private func arrays(_ stack: [ProcessRules.ViaRule], in crossing: Rect, lower: Rect, upper: Rect) throws -> [ViaDefinition]? {
         var arrays: [ViaDefinition] = []
         for (level, rule) in stack.enumerated() {
-            guard let array = array(rule, in: crossing, lower: level == 0 ? lower : nil,
+            guard let array = try array(rule, in: crossing, lower: level == 0 ? lower : nil,
                                     upper: level == stack.count - 1 ? upper : nil) else { return nil }
             arrays.append(array)
         }
@@ -356,7 +369,7 @@ public struct PowerGridBuilder: Sendable {
 
     /// Returns the largest array of the rule whose metal stays inside the crossing, or a single line of
     /// cuts when the crossing is narrower than that.
-    private func array(_ rule: ProcessRules.ViaRule, in crossing: Rect, lower: Rect?, upper: Rect?) -> ViaDefinition? {
+    private func array(_ rule: ProcessRules.ViaRule, in crossing: Rect, lower: Rect?, upper: Rect?) throws -> ViaDefinition? {
         let margin = Point(max(rule.lowerEnclosure.x, rule.upperEnclosure.x), max(rule.lowerEnclosure.y, rule.upperEnclosure.y))
         let cut = rule.cutRect
         func counts(_ pitch: Point) -> (columns: Int64, lines: Int64) {
@@ -387,6 +400,7 @@ public struct PowerGridBuilder: Sendable {
         var cuts: [Rect] = []
         for column in 0..<columns {
             for line in 0..<lines {
+                try budget.spend()
                 let left = x + column * pitch.x, bottom = y + line * pitch.y
                 cuts.append(Rect(left, bottom, left + cut.width, bottom + cut.height))
             }
@@ -414,15 +428,18 @@ public struct PowerGridBuilder: Sendable {
         return isClose && count >= rule.count
     }
 
-    private func measurements(_ state: PhysicalState) -> [Measurement] {
-        var area: [String: Int64] = [:]
-        for net in state.supplyNets { for shape in net.shapes where shape.role != .patch { area[shape.layer, default: 0] += shape.rect.area } }
+    private func measurements(_ state: PhysicalState) throws -> [Measurement] {
+        var area: [String: Double] = [:]
+        for net in state.supplyNets {
+            try budget.spend(net.shapes.count)
+            for shape in net.shapes where shape.role != .patch { area[shape.layer, default: 0] += Double(shape.rect.area) }
+        }
         return [
             Measurement(name: "supplyShapes", unit: "count", value: Int64(state.supplyNets.reduce(0) { $0 + $1.shapes.count })),
             Measurement(name: "supplyVias", unit: "count", value: Int64(state.supplyNets.reduce(0) { $0 + $1.vias.count })),
-        ] + area.keys.sorted().map {
+        ] + (try area.keys.sorted().map {
             Measurement(name: "supplyMetalShare", subject: $0, unit: "ppm of core",
-                        value: Int64(Double(area[$0] ?? 0) / Double(state.core.area) * 1_000_000))
-        }
+                        value: try Measurement.partsPerMillion(area[$0] ?? 0, of: state.core.area))
+        })
     }
 }

@@ -32,14 +32,14 @@ import Testing
     }
 
     private func read(_ data: Data, for state: PhysicalState, supplySources: [DEFReader.SupplySource] = []) throws -> PhysicalState {
-        try DEFReader(rules: rules).read(data, core: state.core, tapRule: state.tapRule, domains: state.domains, supplySources: supplySources)
+        try DEFReader(rules: rules, budget: .ample).read(data, core: state.core, tapRule: state.tapRule, domains: state.domains, supplySources: supplySources)
     }
 
     @Test func exportFollowedByImportKeepsTheState() throws {
-        let data = try DEFWriter(rules: rules).write(state)
+        let data = try DEFWriter(rules: rules, budget: .ample).write(state)
         let result = try read(data, for: state)
         #expect(result == state)
-        #expect(try DEFWriter(rules: rules).write(result) == data)
+        #expect(try DEFWriter(rules: rules, budget: .ample).write(result) == data)
     }
 
     /// Another tool states the single port of a pin and names its divider.
@@ -47,7 +47,7 @@ import Testing
         var state = state
         state.instances[state.instances.firstIndex { $0.name == "tap[0]/x" }!].name = "tap[0].x"
         state = state.canonical()
-        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+        let text = String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self)
             .replacingOccurrences(of: "DIVIDERCHAR \"/\"", with: "DIVIDERCHAR \"|\"")
             .replacingOccurrences(of: "+ DIRECTION INPUT + USE SIGNAL", with: "+ DIRECTION INPUT + USE SIGNAL + PORT")
             .replacingOccurrences(of: "+ USE POWER + SPECIAL", with: "+ USE POWER")
@@ -57,7 +57,7 @@ import Testing
 
     @Test func supplyPinsOfCellsAreConnectedInEveryDomain() throws {
         var state = state
-        func text() throws -> String { String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self) }
+        func text() throws -> String { String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self) }
         #expect(try text().contains("- VPWR ( PIN VPWR ) ( * VP )"))
 
         // The pin has another net in the second domain, so each cell is named.
@@ -75,7 +75,7 @@ import Testing
     }
 
     @Test func callerSuppliesOnlyTheSourcesThatTheDEFLacks() throws {
-        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+        let text = String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self)
         let sources = state.supplyNets.flatMap { net in net.sources.map { DEFReader.SupplySource(net: net.name, layer: $0.layer, rect: $0.rect) } }
         try #require(!sources.isEmpty)
         #expect { try read(Data(text.utf8), for: state, supplySources: sources) } throws: { ($0 as? Refusal)?.code == "repeated_supply" }
@@ -89,7 +89,7 @@ import Testing
 
     /// Other tools repeat a coordinate with an asterisk and put metal beside the end of a wire.
     @Test func shortRoutesOfAnotherToolGiveTheSameState() throws {
-        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+        let text = String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self)
         let short = text.replacingOccurrences(of: "( 500 450 0 ) ( 1100 450 0 )", with: "( 500 450 0 ) ( 1100 * 0 )")
         try #require(short != text)
         #expect(try read(Data(short.utf8), for: state) == state)
@@ -102,7 +102,7 @@ import Testing
     }
 
     @Test func omittedWireExtensionIsHalfTheWidth() throws {
-        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+        let text = String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self)
             .replacingOccurrences(of: "( 500 450 0 ) ( 1100 450 0 )", with: "( 500 450 ) ( 1100 450 )")
         let wire = try #require(try read(Data(text.utf8), for: state).nets.first { $0.name == "n1" }?.wires.first)
         #expect(wire.rect == Rect(450, 400, 1150, 500))
@@ -125,9 +125,16 @@ import Testing
         ("unsupported_names", "BUSBITCHARS \"[]\"", "BUSBITCHARS \"<>\""),
         ("unsupported_group", "- fence u1", "- other u1"),
         ("invalid_def", "( 500 450 0 )", "( 500 x 0 )"),
+        ("unsupported_tracks", " STEP 200 LAYER m1 ;", " STEP 200 ;"),
+        ("unknown_layer", " STEP 200 LAYER m1 ;", " STEP 200 MASK 1 LAYER m1 ;"),
+        ("unsupported_blockage", "- LAYER m2 RECT ( 1700 100 ) ( 1900 300 ) ;", "- LAYER m2 ;"),
+        ("unsupported_fill", "- LAYER m2 RECT ( 100 300 ) ( 300 500 ) ;", "- LAYER m2 ;"),
+        ("unsupported_row", "DO 20 BY 1", "DO -5 BY 1"),
+        ("unsupported_row", "DO 20 BY 1", "DO 0 BY 1"),
+        ("unsupported_via", "+ RECT m2 ( -120 -50 ) ( 120 50 )", "+ RECT v1 ( -120 -50 ) ( 120 50 )"),
     ])
     func unsupportedStatementsAreRefused(_ code: String, _ original: String, _ replacement: String) throws {
-        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+        let text = String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self)
         try #require(text.contains(original))
         let changed = Data(text.replacingOccurrences(of: original, with: replacement).utf8)
         #expect { try read(changed, for: state) } throws: { ($0 as? Refusal)?.code == code }
@@ -138,7 +145,7 @@ import Testing
             var state = state
             change(&state)
             do {
-                _ = try DEFWriter(rules: rules).write(state)
+                _ = try DEFWriter(rules: rules, budget: .ample).write(state)
                 return nil
             } catch let refusal as Refusal { return refusal.code }
         }
@@ -148,5 +155,14 @@ import Testing
         #expect(try code { $0.instances[0].name = "a b" } == "name_in_def")
         #expect(try code { $0.supplyNets[0].name = $0.ports[0].name } == "supply_port_name")
         #expect(try code { $0.supplyNets[0].shapes[0].rect.y1 += 5 } == "odd_width_in_def")
+    }
+
+    /// Each object is compared on its own, so a source with one more or one less differs.
+    @Test func repeatedObjectsAreKept() throws {
+        let text = String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self)
+        let line = "TRACKS Y 100 DO 5 STEP 200 LAYER m1 ;"
+        try #require(text.contains(line))
+        let result = try read(Data(text.replacingOccurrences(of: line, with: "\(line)\n\(line)").utf8), for: state)
+        #expect(result.tracks.count == state.tracks.count + 1)
     }
 }

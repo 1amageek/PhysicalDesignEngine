@@ -2,6 +2,7 @@ import Foundation
 import LEF
 import PhysicalDesignInterchange
 import PhysicalDesignModel
+import PhysicalDesignTestSupport
 import Testing
 
 /// Compiles unchanged views of the reference processes.
@@ -13,7 +14,7 @@ struct OpenProcessTests {
     private func compile(_ technology: String, _ cells: [String]) throws -> ProcessRules {
         let directory = URL(filePath: try #require(ProcessInfo.processInfo.environment["OPEN_PROCESS_DIRECTORY"]))
         func read(_ name: String) throws -> LEFDocument { try LEFLibraryReader.read(Data(contentsOf: directory.appending(path: name))) }
-        return try ProcessCompiler().compile(technology: read(technology), cells: cells.map(read))
+        return try ProcessCompiler().compile(technology: read(technology), cells: cells.map(read), budget: .ample)
     }
 
     @Test(arguments: [

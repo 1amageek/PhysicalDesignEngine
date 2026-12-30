@@ -64,6 +64,7 @@ public struct Rect: Sendable, Hashable, Comparable, Codable {
     }
 
     public init(from decoder: any Decoder) throws {
+        try decoder.spendWork()
         var values = try decoder.unkeyedContainer()
         x0 = try values.decode(Int64.self)
         y0 = try values.decode(Int64.self)
@@ -76,6 +77,7 @@ public struct Rect: Sendable, Hashable, Comparable, Codable {
     }
 
     public func encode(to encoder: any Encoder) throws {
+        try encoder.spendWork()
         var values = encoder.unkeyedContainer()
         for value in [x0, y0, x1, y1] { try values.encode(value) }
     }

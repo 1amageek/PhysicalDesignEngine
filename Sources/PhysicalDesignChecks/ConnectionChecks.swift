@@ -30,8 +30,11 @@ struct ConnectionChecks {
             guard let index = conductors.netIndices[net.name] else { continue }
             for source in net.sources {
                 guard let layer = rules.layerIndex(source.layer) else { continue }
-                for (shape, metal) in conductors.shapes[layer].enumerated()
-                where metal.net == index && metal.rect.overlaps(source.rect) {
+                let near = metal.indices[layer].indices(touching: source.rect)
+                try budget.spend(near.count + 1)
+                for shape in near {
+                    let piece = conductors.shapes[layer][shape]
+                    guard piece.net == index, piece.rect.overlaps(source.rect) else { continue }
                     supplied[index, default: []].insert(connectivity.components[connectivity.componentOf(layer, shape)])
                 }
             }
@@ -94,7 +97,7 @@ struct ConnectionChecks {
         }
         for instance in state.instances {
             guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
-            let center = ConductorSet.outline(of: master, at: pose).center
+            let center = master.outline(at: pose).center
             let domain = state.domain(at: center)
             for pin in master.pins where (pin.use == .power || pin.use == .ground) && !pin.isWellOnly {
                 try budget.spend()

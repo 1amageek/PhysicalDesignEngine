@@ -3,7 +3,7 @@ import Foundation
 import PDKCore
 import PhysicalDesignCLISupport
 import PhysicalDesignConstruction
-import PhysicalDesignEngine
+@testable import PhysicalDesignEngine
 import PhysicalDesignModel
 import PhysicalDesignPublication
 import Synchronization
@@ -224,5 +224,123 @@ import Testing
         let object = try #require(try JSONSerialization.jsonObject(with: outcome.output) as? [String: Any])
         #expect(outcome.exitCode == 1)
         #expect((object["refusal"] as? [String: Any])?["code"] as? String == code)
+    }
+
+    /// The limit is reported as itself in every phase, and no attempt before the last one publishes anything.
+    @Test func everyPhaseEndsAtTheLimit() async throws {
+        try await Project.with { project in
+            let base = try #require(await project.engine().execute(try project.floorplan("base")).revision)
+            let grid = try #require(await project.engine().execute(try project.grid("grid", base: base)).revision)
+            let export = await project.engine().execute(try project.request("def", .export(base: grid, .def)))
+            let source = try project.write("import.def", project.store.object(try #require(export.output).object))
+            let domain = PhysicalState.Domain(name: "core", region: Project.core, pinNets: Project.pinNets)
+            let requests: [PhysicalDesignRequest] = [
+                try project.floorplan("a"), try project.grid("b", base: base), try project.request("c", .check(base: grid, .init(checks: [.shorts]))),
+                try project.request("d", .export(base: grid, .def)),
+                try project.request("e", .importDEF(.init(source: source, core: Project.core, tapRule: .init(master: "TAP", distance: 1200), domains: [domain]))),
+            ]
+            for original in requests {
+                var limit: Int64 = 1, count = 0
+                while true {
+                    var request = original
+                    request.run += "-\(limit)"
+                    request.limits.work = limit
+                    let result = await project.engine().execute(request)
+                    if result.status == .completed { break }
+                    #expect(result.refusal?.code == "exhausted_limit" && result.refusal?.subject == "limits.work", "\(result)")
+                    #expect(result.publication == .none && result.revision == nil && result.output == nil)
+                    limit = max(limit + 1, limit * 21 / 20)
+                    count += 1
+                    try #require(count < 1000)
+                }
+                #expect(count > 100, "\(original.run) ended after \(count) limits")
+            }
+        }
+    }
+
+    /// The missing evaluation of later checks is a consequence of the violation.
+    @Test func violationIsReportedBeforeAMissingEvaluation() async throws {
+        try await Project.with { project in
+            let base = try #require(await project.engine().execute(try project.floorplan("base")).revision)
+            var request = try project.grid("wide", base: base, railWidth: 1100)
+            request.requiredChecks = [.wellSupply]
+            #expect(await project.engine().execute(request).refusal?.code == "violated_check")
+        }
+    }
+
+    @Test func damagedBasePublishesNothingAndCanBeRepaired() async throws {
+        try await Project.with { project in
+            let base = try #require(await project.engine().execute(try project.floorplan("base")).revision)
+            let file = project.root.appending(path: "store/objects/\(base.hexadecimal.prefix(2))/\(base.hexadecimal)")
+            let original = try Data(contentsOf: file)
+            var damaged = original
+            damaged[10] ^= 1
+            try damaged.write(to: file)
+            let request = try project.grid("grid", base: base)
+            let failed = await project.engine().execute(request)
+            #expect(failed.status == .failed && failed.publication == .none && failed.failure?.code == "storage_fault", "\(failed)")
+            try original.write(to: file)
+            #expect(await project.engine().execute(request).status == .completed)
+        }
+    }
+
+    /// Two runs keep their own outcomes, or the second one is refused where the file system holds one name.
+    @Test func runNamesThatDifferInCaseAreNeverMixed() async throws {
+        try await Project.with { project in
+            #expect(await project.engine().execute(try project.floorplan("Run")).run == "Run")
+            let other = await project.engine().execute(try project.floorplan("run"))
+            #expect(other.run == "run")
+            #expect(other.status == .completed || other.refusal?.code == "run_identity_conflict")
+        }
+    }
+
+    @Test func inputsThatAreNoRegularFilesAreRefused() async throws {
+        try await Project.with { project in
+            #expect(mkfifo(project.root.appending(path: "pipe").path, 0o600) == 0)
+            for path in ["pipe", "process", "absent"] {
+                let result = await project.engine().execute(try project.floorplan(path) { $0.design.netlist.path = path })
+                #expect(result.refusal?.code == "missing_input", "\(result)")
+            }
+        }
+    }
+
+    @Test func numbersOfAnImportOutsideTheRangeAreRefused() async throws {
+        try await Project.with { project in
+            let source = try project.write("x.def", Data())
+            let result = await project.engine().execute(try project.request("i", .importDEF(.init(
+                source: source, core: Rect(0, 0, .max, 10)))))
+            #expect(result.refusal?.code == "coordinate_range" && result.refusal?.subject == "parameters.core", "\(result)")
+        }
+    }
+
+    @Test(arguments: [
+        (#"{"run":"a","run":"b"}"#, "run"), (#"{"x":[1,{"y":{"z":1,"\u007a":2}}]}"#, "x[1].y.z"), (#"{"a":{"b":1},"c":{"b":"}\",\"b\":"}}"#, nil),
+        (#"[{"a":"a"},{"a":["a","a"]}]"#, nil),
+    ] as [(String, String?)])
+    func repeatedKeysAreFound(_ document: String, _ key: String?) throws {
+        _ = try JSONSerialization.jsonObject(with: Data(document.utf8), options: .fragmentsAllowed)
+        #expect(JSONKeyScanner.firstRepeatedKey(in: Data(document.utf8)) == key)
+    }
+
+    @Test func requestWithARepeatedFieldIsRefused() async throws {
+        try await Project.with { project in
+            let text = String(decoding: try JSONEncoder().encode(try project.floorplan("x")), as: UTF8.self)
+            #expect(throws: Refusal.self) { try PhysicalDesignEngine.request(from: Data(("{\"run\":\"y\"," + text.dropFirst()).utf8)) }
+        }
+    }
+
+    @Test func timeAndMemoryEndTheRunAsTheirLimit() async throws {
+        try await Project.with { project in
+            let result = await project.engine().execute(try project.floorplan("memory") { $0.limits.memoryBytes = 1 })
+            #expect(result.refusal?.code == "exhausted_limit" && result.refusal?.subject == "limits.memoryBytes", "\(result)")
+            #expect(result.publication == .none)
+        }
+        let budget = ExecutionBudget(.init(seconds: 0, work: 100, memoryBytes: 8_000_000_000))
+        do {
+            try budget.observe()
+            Issue.record("The elapsed time was accepted.")
+        } catch let error as ExecutionBudget.Exhausted {
+            #expect(error.limit == "seconds")
+        }
     }
 }

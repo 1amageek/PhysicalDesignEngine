@@ -13,6 +13,7 @@ public struct Point: Sendable, Hashable, Comparable, Codable {
     }
 
     public init(from decoder: any Decoder) throws {
+        try decoder.spendWork()
         var values = try decoder.unkeyedContainer()
         x = try values.decode(Int64.self)
         y = try values.decode(Int64.self)
@@ -22,6 +23,7 @@ public struct Point: Sendable, Hashable, Comparable, Codable {
     }
 
     public func encode(to encoder: any Encoder) throws {
+        try encoder.spendWork()
         var values = encoder.unkeyedContainer()
         try values.encode(x)
         try values.encode(y)

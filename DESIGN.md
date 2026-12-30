@@ -66,7 +66,11 @@ The slot is the only commit point. It records `completed`, `blocked` or
 `cancelled`. A reply is always read from the slot. If two processes execute the
 same run, both return the first recorded outcome. A slot that belongs to another
 request refuses the run. If storage fails, nothing definite is reported and the
-same request can be repeated.
+same request can be repeated. A storage fault before the slot is written is reported as
+`failed` without a publication.
+
+A file is read only when it is a regular file, so a pipe or a device cannot block a run. Two
+run names that differ only in case have one slot on some file systems; the second one is refused.
 
 A revision is a content object. It names the base revision, the state object, the
 check report, the inputs, the request digest and the package version. Its digest is
@@ -82,6 +86,17 @@ or a cancellation has no effect after the revision object is stored.
 
 One database unit is the integer unit of all coordinates. Layers are named as in the
 technology source.
+
+`AdmittedRange` is the only definition of the numbers of PD-13. The constructors and the
+import examine the parameters of the request, and the process compiler examines the sources.
+The checker examines the state again before it computes with it: when a
+number or a placed shape is outside, `structure` is violated and every other check is
+`notEvaluated`. With coordinates up to 10^9 a squared distance is at most 8 * 10^18.
+
+`PhysicalState.forEachNumber` and `forEachElement` are the only enumerations of what a state
+contains. Range, layer, grid and containment checks take their objects from them, so an
+object kind cannot be forgotten by one check. A test compares the first one with the stored
+properties of the state.
 
 | Part | Content |
 |---|---|
@@ -107,7 +122,19 @@ the database grid is refused. Every statement kind gets one class.
 | `irrelevant` | It has no effect on physical construction; the reason is recorded |
 | `unsupported` | An operation that uses the layer or master it governs is refused |
 
-A statement that the LEF codec does not know refuses the source.
+A statement that the LEF codec does not know refuses the source. Every stored property of the
+codec's LEF types has a declared treatment for the technology view and for a cell view, and a
+test fails when the codec gains a property without one.
+
+| Statement | Treatment |
+|---|---|
+| Shape in a cell on a layer that the technology does not declare | Unsupported for the master. A declared layer without metal, such as an implant, is irrelevant |
+| `LAYER`, `VIA`, `VIARULE`, `UNITS` or `MANUFACTURINGGRID` in a cell view | It has to repeat the technology view, otherwise it is unsupported or contradictory |
+| `MACRO` in the technology view | A master like one of a cell view |
+| `SITE` with two sizes | Refused |
+| Pin without `DIRECTION` | Input, which is the default of the standard |
+| `FOREIGN` with a point | The point is the lower left corner of the cell in layout coordinates, so the layout origin lies at its negative. Without `FOREIGN`, the layout has the coordinates of the macro |
+| Via that does not join a cut layer with the routing layers directly below and above it | Unsupported |
 
 Each statement has a scope: the library, one layer, one via or one master. An unsupported
 statement refuses an operation when the state uses an object in its scope. The engine
@@ -117,7 +144,8 @@ tests this before a revision is published and at the start of `check`.
 
 The netlist reader accepts flat structural Verilog: port and wire declarations with
 ranges, and instances with named connections to nets, part selects, whole vectors and
-concatenations. It names bits `name[index]`. The bit order of a vector pin comes only
+concatenations. It names bits `name[index]`. A module is read completely before a name is
+resolved, so a name has the same meaning before and after its declaration. The bit order of a vector pin comes only
 from a module in the same source that declares the ports of the cell; it is never
 guessed. Every other construct is refused with its line.
 
@@ -144,19 +172,29 @@ tree step has to supply it.
 
 ## Checks
 
-The checker builds a conductor set from the state and the cell abstracts. It joins
-touching shapes of one net on one layer into components and derives the maximal
-rectangles of each component. Width, spacing, area, holes and enclosure are
-evaluated on those, so a rule sees the merged metal and not the drawn pieces.
+The checker builds a conductor set from the state and the cell abstracts. It joins shapes of
+one net on one layer that share an edge or an area into components and derives the maximal
+rectangles of each component, also when all shapes belong to cell pins. Width, spacing, area,
+holes and enclosure are evaluated on those, so a rule sees the merged metal and not the drawn
+pieces. Obstructions keep their drawn shapes, because the standard gives each one its own
+spacing width.
+
+A sweep over the component derives the rectangles, area, edges and holes. It visits only the
+part of the cross-section that a shape changes. Where metal ends, it visits each run of
+adjacent metal once, however many pieces of it end. Its work therefore follows the shapes that
+lie next to each other and not the extent of the component. A test compares it with a full grid.
 
 | Subject | Rule |
 |---|---|
 | Spacing between shapes of cell abstracts only | Not evaluated. The scope of the check says so |
 | Corner to corner spacing | Euclidean distance |
 | Width | Distance between opposite edges of merged metal. Edges that do not face each other are measured between their corners |
-| Same-net gaps | Violation unless metal of that net fills the gap |
-| Shorts | Any touch between two nets, or between constructed metal and an obstruction |
+| Same-net gaps | Violation where two edges of the metal face each other or two convex corners are too close. Edges that meet in a concave corner are no gap |
+| Shorts | Any touch between two nets, also in one point, or between constructed metal and an obstruction |
+| Contact in one point | Two shapes of one net that share only a corner are not connected. Their distance is zero, so spacing is violated |
 | Connectivity | Components joined by via cuts and by the shapes of one pin |
+| Cuts in cell abstracts | A cut of a pin belongs to its net. A cut of an obstruction belongs to another net than every pin. Constructed cuts keep the distance of the layer, or the one that the obstruction states |
+| Manufacturing grid | Constructed objects and the used vias of the technology. Shapes inside cells belong to the library |
 
 ### Wells
 
@@ -189,8 +227,23 @@ the square of the object count.
 ## Limits
 
 One `ExecutionBudget` counts work and observes time, memory and cancellation. Every
-loop over design objects reports to it. A limit ends the operation with its name,
-value and the amount used.
+loop over design objects reports to it: reading and verifying files, the codecs of
+swift-mask-data, compilation, construction, checks, encoding, decoding and storage. A limit
+ends the operation with its name, value and the amount used.
+
+| Unit of work | Counted by |
+|---|---|
+| One visited object, shape pair or elementary step | Constructors, checks, conversions |
+| 4096 bytes | File access, digests, compressed stream data |
+| 16 characters | Tokenizers of LEF and DEF |
+| One token, record or element | Codecs |
+| One encoded or decoded point, rectangle or object | JSON |
+
+The JSON library makes one pass over the text itself that cannot be interrupted. The size of
+the text is counted before it, and the budget is observed on both sides.
+
+`SIGINT` and `SIGTERM` cancel the running operation. It then ends as `cancelled` when it has
+not committed.
 
 ## Formal models
 

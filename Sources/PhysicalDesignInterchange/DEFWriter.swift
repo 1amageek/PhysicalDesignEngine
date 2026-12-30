@@ -10,15 +10,19 @@ import PhysicalDesignModel
 /// cell. An import receives these values from its request.
 public struct DEFWriter: Sendable {
     let rules: ProcessRules
+    let budget: ExecutionBudget
 
-    public init(rules: ProcessRules) { self.rules = rules }
+    public init(rules: ProcessRules, budget: ExecutionBudget) {
+        self.rules = rules
+        self.budget = budget
+    }
 
     /// - Throws: `Refusal` when DEF cannot express a part of the state.
     public func write(_ state: PhysicalState) throws -> Data {
-        let document = try document(state.canonical())
-        let data = try DEFLibraryWriter.write(document)
-        let stored = try DEFLibraryReader.read(data)
-        guard try DEFLibraryWriter.write(stored) == data else { throw StreamMismatch(cell: "\(state.designName) bytes") }
+        let document = try document(state.canonical(budget.spend))
+        let data = try DEFLibraryWriter.write(document, progress: budget.spend)
+        let stored = try DEFLibraryReader.read(data, progress: budget.spend)
+        guard try DEFLibraryWriter.write(stored, progress: budget.spend) == data else { throw StreamMismatch(cell: "\(state.designName) bytes") }
         let parts: [(String, Bool)] = [
             ("rows", stored.rows == document.rows), ("tracks", stored.tracks == document.tracks), ("routing cells", stored.gcellGrids == document.gcellGrids),
             ("vias", stored.viaDefs == document.viaDefs), ("regions", stored.regions == document.regions),
@@ -51,7 +55,8 @@ public struct DEFWriter: Sendable {
                      step: try value($0.step), layerNames: [$0.layer])
         }
         document.viaDefs = try state.viaDefinitions.map { via in
-            DEFViaDef(name: via.name, layers: [
+            try budget.spend(via.cuts.count + 1)
+            return DEFViaDef(name: via.name, layers: [
                 DEFViaLayer(layerName: via.lower.layer, rects: [try rect(via.lower.rect)]),
                 DEFViaLayer(layerName: via.cutLayer, rects: try via.cuts.map(rect)),
                 DEFViaLayer(layerName: via.upper.layer, rects: [try rect(via.upper.rect)]),
@@ -64,6 +69,7 @@ public struct DEFWriter: Sendable {
                         rects: [try rect($0.rect)], polygons: [])
         }
         document.components = try state.instances.map { instance in
+            try budget.spend()
             let source = switch instance.origin {
             case .mapped: "NETLIST"
             case .buffer: "TIMING"
@@ -78,8 +84,12 @@ public struct DEFWriter: Sendable {
                                 source: source)
         }
         var netOfPort: [String: String] = [:]
-        for net in state.nets { for case .port(let name) in net.terminals { netOfPort[name] = net.name } }
+        for net in state.nets {
+            try budget.spend(net.terminals.count + 1)
+            for case .port(let name) in net.terminals { netOfPort[name] = net.name }
+        }
         document.pins = try state.ports.map { port in
+            try budget.spend(port.shapes.count + 1)
             guard let net = netOfPort[port.name], let first = port.shapes.first else {
                 throw inexpressible("port_without_net", port.name, "DEF needs a net and metal for each port.")
             }
@@ -113,7 +123,10 @@ public struct DEFWriter: Sendable {
         document.nets = try state.nets.map { try net($0, vias: vias) }
         let supplied = try suppliedPins(state)
         document.specialNets = try state.supplyNets.map { try supplyNet($0, connections: supplied[$0.name] ?? [], vias: vias) }
-        document.fills = try state.fill.map { DEFFill(layerName: $0.layer, rects: [try rect($0.rect)], polygons: [], opc: false) }
+        document.fills = try state.fill.map {
+            try budget.spend()
+            return DEFFill(layerName: $0.layer, rects: [try rect($0.rect)], polygons: [], opc: false)
+        }
         return document
     }
 
@@ -132,6 +145,7 @@ public struct DEFWriter: Sendable {
         guard net.guides.isEmpty else {
             throw inexpressible("guides_in_def", net.name, "DEF has no statement for routing guides.")
         }
+        try budget.spend(net.wires.count + net.patches.count + net.vias.count + net.terminals.count + 1)
         var routing: [DEFRouteWire] = []
         func status() -> DEFRouteWire.RouteStatus { routing.isEmpty ? .routed : .new_ }
         for wire in net.wires {
@@ -171,6 +185,7 @@ public struct DEFWriter: Sendable {
         }
         guard nets.values.contains(where: { $0.count > 1 }) else { return result }
         for instance in state.instances {
+            try budget.spend(state.domains.count)
             guard let pose = instance.pose, let master = rules.masters[instance.master],
                   let domain = state.domain(at: master.outline(at: pose).center) else { continue }
             for pin in master.pins where nets[pin.name, default: []].count > 1 {
@@ -182,6 +197,7 @@ public struct DEFWriter: Sendable {
     }
 
     private func supplyNet(_ net: PhysicalState.SupplyNet, connections: [DEFConnection], vias: [String: String]) throws -> DEFSpecialNet {
+        try budget.spend(net.shapes.count + net.vias.count + connections.count + 1)
         var routing: [DEFRouteSegment] = []
         func status() -> DEFRouteSegment.RouteStatus { routing.isEmpty ? .routed : .new_ }
         for metal in net.shapes {

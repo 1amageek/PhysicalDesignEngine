@@ -12,4 +12,13 @@ public struct Measurement: Sendable, Hashable, Codable {
         self.unit = unit
         self.value = value
     }
+
+    /// Returns the ratio of two areas in parts per million.
+    public static func partsPerMillion(_ part: Double, of whole: Int64) throws -> Int64 {
+        let ratio = part / Double(whole) * 1_000_000
+        guard ratio.isFinite, abs(ratio) < 1e18 else {
+            throw Refusal(.unsupportedStatement, code: "area_range", subject: "measurements", "A ratio of areas exceeds the integer range.")
+        }
+        return Int64(ratio)
+    }
 }

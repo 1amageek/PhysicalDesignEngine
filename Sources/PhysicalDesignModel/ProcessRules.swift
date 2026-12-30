@@ -320,4 +320,10 @@ public struct ProcessRules: Sendable {
               let above = layers[(index + 1)...].firstIndex(where: { $0.kind == .routing }) else { return nil }
         return (below, above)
     }
+
+    /// Returns whether a via joins the routing layers directly below and above its cut layer.
+    public func joinsNeighbors(_ via: ViaDefinition) -> Bool {
+        guard let cut = layerIndex(via.cutLayer), layers[cut].kind == .cut, let neighbors = neighbors(ofCut: cut) else { return false }
+        return layers[neighbors.below].name == via.lower.layer && layers[neighbors.above].name == via.upper.layer
+    }
 }

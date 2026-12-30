@@ -91,11 +91,11 @@ import Testing
         (ProcessStatement.Scope.layer, "v1", true), (.layer, "v2", false), (.layer, "", true),
         (.via, "V", true), (.via, "W", false), (.master, "INV", true), (.master, "INV2", false), (.library, "", true),
     ])
-    func onlyStatementsAboutUsedObjectsGovernTheState(_ scope: ProcessStatement.Scope, _ subject: String, _ governs: Bool) {
+    func onlyStatementsAboutUsedObjectsGovernTheState(_ scope: ProcessStatement.Scope, _ subject: String, _ governs: Bool) throws {
         var rules = ReferenceDesign.rules
         rules.statements = [ProcessStatement("RULE", scope: scope, subject: subject, .unsupported, "Test."),
                             ProcessStatement("OTHER", scope: .library, .irrelevant, "Test.")]
         let checker = RevisionChecker(rules: rules, design: ReferenceDesign.design, reportLimit: 0, budget: budget())
-        #expect(checker.unsupportedStatements(governing: ReferenceDesign.state).map(\.statement) == (governs ? ["RULE"] : []))
+        #expect(try checker.unsupportedStatements(governing: ReferenceDesign.state).map(\.statement) == (governs ? ["RULE"] : []))
     }
 }

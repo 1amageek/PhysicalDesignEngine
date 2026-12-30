@@ -9,7 +9,7 @@ public struct ProcessCompiler: Sendable {
     /// Compiles one technology view with the cell views that belong to it.
     ///
     /// - Throws: `Refusal` when a value is not on the database grid or a required rule is absent.
-    public func compile(technology: LEFDocument, cells: [LEFDocument]) throws -> ProcessRules {
+    public func compile(technology: LEFDocument, cells: [LEFDocument], budget: ExecutionBudget) throws -> ProcessRules {
         guard technology.hasDatabaseUnitsDeclaration else {
             throw missing("UNITS DATABASE MICRONS", "The technology source declares no database unit.")
         }
@@ -25,9 +25,12 @@ public struct ProcessCompiler: Sendable {
         guard grid > 0 else { throw missing("MANUFACTURINGGRID", "The manufacturing grid is zero.") }
         var statements = Statements()
         statements.library(technology)
+        for cell in cells { try repeated(cell, technology, &statements) }
+        try requireUnique(technology)
 
         var layers: [ProcessRules.Layer] = []
         for source in technology.layers {
+            try budget.spend()
             let cutSize = source.type == .cut && source.width == nil ? try viaCutSize(on: source.name, technology, scale) : nil
             switch source.type {
             case .routing: layers.append(try routing(source, scale, &statements))
@@ -47,7 +50,7 @@ public struct ProcessCompiler: Sendable {
             }
         }
         // Only layers that take part in the metal stack are constructed on.
-        let known = Set(layers.map(\.name))
+        let known = Set(layers.map(\.name)), declared = Set(technology.layers.map(\.name))
         let wells = Dictionary(uniqueKeysWithValues: technology.layers.compactMap { source -> (String, ProcessRules.Master.Well.Kind)? in
             switch source.subtype {
             case .nwell: (source.name, .n)
@@ -57,6 +60,7 @@ public struct ProcessCompiler: Sendable {
         })
         var vias: [String: ViaDefinition] = [:]
         for source in technology.vias {
+            try budget.spend(source.layers.reduce(1) { $0 + $1.rects.count })
             if let via = try fixedVia(source, known, layers, scale, &statements) { vias[via.name] = via }
         }
         var rules: [String: ProcessRules.ViaRule] = [:]
@@ -66,6 +70,10 @@ public struct ProcessCompiler: Sendable {
                 continue
             }
             let order = source.routingLayers.sorted { index($0.layerName, layers) < index($1.layerName, layers) }
+            guard isStack([order[0].layerName, source.cutLayerName, order[1].layerName], layers) else {
+                statements.add("VIARULE", scope: .via, subject: source.name, .unsupported, Self.stackReason)
+                continue
+            }
             rules[source.name] = ProcessRules.ViaRule(
                 name: source.name, lower: order[0].layerName, cut: source.cutLayerName, upper: order[1].layerName,
                 lowerEnclosure: Point(try scale.length(order[0].enclosure.overhang1, "VIARULE ENCLOSURE"),
@@ -82,21 +90,27 @@ public struct ProcessCompiler: Sendable {
         }
         var sites: [String: ProcessRules.Site] = [:]
         for site in technology.sites + cells.flatMap(\.sites) {
-            guard let width = site.width, let height = site.height else { throw missing("SITE SIZE", "Site \(site.name) has no size.") }
-            sites[site.name] = ProcessRules.Site(name: site.name, width: try scale.length(width, "SITE SIZE"),
-                                                 height: try scale.length(height, "SITE SIZE"))
+            guard let width = site.width, let height = site.height, width > 0, height > 0 else {
+                throw missing("SITE SIZE", "Site \(site.name) has no size.")
+            }
+            let size = ProcessRules.Site(name: site.name, width: try scale.length(width, "SITE SIZE"), height: try scale.length(height, "SITE SIZE"))
+            guard sites[site.name].map({ $0 == size }) ?? true else {
+                throw conflicting("SITE \(site.name)", "The process views give the site two sizes.")
+            }
+            sites[site.name] = size
             statements.add("SITE", scope: .library, .evaluated, "Rows and cell legality use its size.")
         }
         let obstructionCondition = try obstructionCondition([technology] + cells, &statements)
         var masters: [String: ProcessRules.Master] = [:]
-        for document in cells {
+        for document in [technology] + cells {
             statements.library(document)
             for source in document.macros {
+                try budget.spend((source.pins.flatMap(\.ports) + source.obs).reduce(source.pins.count + 1) { $0 + $1.rects.count + 1 })
                 guard masters[source.name] == nil else {
                     throw Refusal(.unsupportedStatement, code: "repeated_master", subject: source.name,
-                                  "Two cell views define the master.")
+                                  "Two statements define the master.")
                 }
-                masters[source.name] = try master(source, known, wells, obstructionCondition, scale, &statements)
+                masters[source.name] = try master(source, known, declared, wells, obstructionCondition, scale, &statements)
             }
         }
         return ProcessRules(databaseUnitsPerMicron: units, manufacturingGrid: grid, layers: layers, sites: sites,
@@ -131,6 +145,9 @@ public struct ProcessCompiler: Sendable {
         }
         if !source.enclosures.isEmpty {
             statements.add("LAYER ENCLOSURE", scope: .layer, subject: source.name, .unsupported, "An enclosure on a routing layer is not evaluated.")
+        }
+        if !source.adjacentCutSpacings.isEmpty || !source.preferredEnclosures.isEmpty {
+            statements.add("LAYER ADJACENTCUTS, PREFERENCLOSURE", scope: .layer, subject: source.name, .unsupported, "A cut rule on a routing layer is not evaluated.")
         }
         let wideMetalCuts = try source.minimumCuts.map { rule in
             ProcessRules.Layer.WideMetalCuts(side: rule.connection.map { $0 == .above ? .above : .below }, count: rule.minimumCount,
@@ -186,6 +203,16 @@ public struct ProcessCompiler: Sendable {
                              within: try scale.length(rule.within, "SPACING ADJACENTCUTS"))
             statements.add("LAYER SPACING ADJACENTCUTS", scope: .layer, .evaluated, "Distance of a cut with several cuts nearby.")
         }
+        if source.adjacentCutSpacings.count > 1 {
+            statements.add("LAYER SPACING ADJACENTCUTS, repeated", scope: .layer, subject: source.name, .unsupported, "Only one rule of a layer is evaluated.")
+        }
+        for (name, isPresent) in [
+            ("AREA", source.area != nil), ("MINENCLOSEDAREA", !source.minimumEnclosedAreas.isEmpty), ("MINWIDTH", source.minwidth != nil),
+            ("MAXWIDTH", source.maxwidth != nil), ("MINIMUMCUT", !source.minimumCuts.isEmpty),
+            ("DENSITY", source.minimumDensity != nil || source.maximumDensity != nil),
+        ] where isPresent {
+            statements.add("LAYER \(name)", scope: .layer, subject: source.name, .unsupported, "The rule is not evaluated on a cut layer.")
+        }
         let width: Int64
         if let declared = source.width {
             width = try scale.length(declared, "WIDTH")
@@ -222,6 +249,15 @@ public struct ProcessCompiler: Sendable {
         layers.firstIndex { $0.name == name } ?? -1
     }
 
+    private static let stackReason = "The via does not join a cut layer with the routing layers directly below and above it."
+
+    /// Returns whether three layers in ascending order are a cut layer between its two routing layers.
+    private func isStack(_ names: [String], _ layers: [ProcessRules.Layer]) -> Bool {
+        let first = index(names[0], layers)
+        guard first >= 0, index(names[1], layers) == first + 1, index(names[2], layers) == first + 2 else { return false }
+        return layers[first].kind == .routing && layers[first + 1].kind == .cut && layers[first + 2].kind == .routing
+    }
+
     private func fixedVia(_ source: LEFViaDef, _ known: Set<String>, _ layers: [ProcessRules.Layer], _ scale: Scale,
                           _ statements: inout Statements) throws -> ViaDefinition? {
         // A via can name one layer several times, for example once for each cut.
@@ -234,6 +270,10 @@ public struct ProcessCompiler: Sendable {
         let order = names.sorted { index($0, layers) < index($1, layers) }
         func rects(_ layer: String) throws -> [Rect] {
             try source.layers.filter { $0.layerName == layer }.flatMap(\.rects).map { try scale.rect($0, "VIA RECT") }
+        }
+        guard isStack(order, layers) else {
+            statements.add("VIA", scope: .via, subject: source.name, .unsupported, Self.stackReason)
+            return nil
         }
         let lower = try rects(order[0]), cuts = try rects(order[1]), upper = try rects(order[2])
         guard lower.count == 1, upper.count == 1, !cuts.isEmpty else {
@@ -251,7 +291,7 @@ public struct ProcessCompiler: Sendable {
 
     // MARK: Masters
 
-    private func master(_ source: LEFMacroDef, _ known: Set<String>, _ wellLayers: [String: ProcessRules.Master.Well.Kind],
+    private func master(_ source: LEFMacroDef, _ known: Set<String>, _ declared: Set<String>, _ wellLayers: [String: ProcessRules.Master.Well.Kind],
                         _ obstructionCondition: ProcessRules.Master.SpacingCondition?, _ scale: Scale,
                         _ statements: inout Statements) throws -> ProcessRules.Master {
         guard let width = source.width, let height = source.height else {
@@ -267,10 +307,15 @@ public struct ProcessCompiler: Sendable {
                                    "Only rectangles are used from cell abstracts.")
                     continue
                 }
+                guard declared.contains(port.layerName) else {
+                    statements.add("MACRO LAYER \(port.layerName)", scope: .master, subject: source.name, .unsupported,
+                                   "The technology view does not declare the layer of the shape.")
+                    continue
+                }
                 guard known.contains(port.layerName) else {
                     other = true
                     if let kind = wellLayers[port.layerName] {
-                        wells += try port.rects.map { .init(kind: kind, rect: try scale.rect($0, "RECT").offset(by: origin), pin: pin) }
+                        wells += try port.rects.map { .init(kind: kind, rect: try scale.rect($0, "RECT", offset: origin), pin: pin) }
                     }
                     continue
                 }
@@ -284,7 +329,7 @@ public struct ProcessCompiler: Sendable {
                 case nil: nil
                 }
                 metal += try port.rects.map {
-                    .init(LayerRect(port.layerName, try scale.rect($0, "RECT").offset(by: origin)), condition: condition)
+                    .init(LayerRect(port.layerName, try scale.rect($0, "RECT", offset: origin)), condition: condition)
                 }
             }
             return (metal, other)
@@ -299,11 +344,12 @@ public struct ProcessCompiler: Sendable {
             case .analog: .analog
             case .signal, nil: .signal
             }
+            // The standard gives a pin without a direction the direction of an input.
             let direction: PortDirection = switch pin.direction {
-            case .input: .input
+            case .input, nil: .input
             case .output: .output
             case .feedthru: .feedthrough
-            case .inout_, nil: .bidirectional
+            case .inout_: .bidirectional
             }
             if found.metal.contains(where: { $0.condition != nil }) {
                 statements.add("PIN LAYER SPACING, DESIGNRULEWIDTH", scope: .master, subject: source.name, .unsupported,
@@ -357,7 +403,12 @@ public struct ProcessCompiler: Sendable {
                            holdsRule ? "The property can hold a rule that this package does not evaluate."
                                : "A note of the source tool; the standard gives it no meaning.")
         }
-        let foreign = source.foreign?.point
+        // A point of FOREIGN is the lower left corner of the cell in the coordinates of its layout.
+        let foreign = try source.foreign?.point.map { Point(try scale.length($0.x, "FOREIGN"), try scale.length($0.y, "FOREIGN")) }
+        if let foreign, foreign != Point(0, 0), origin != Point(0, 0) {
+            statements.add("MACRO FOREIGN with ORIGIN", scope: .master, subject: source.name, .unsupported,
+                           "Both statements move the layout, and the standard does not define their combination.")
+        }
         let obstructions = try shapes(source.obs).metal
         return ProcessRules.Master(
             name: source.name, kind: kind, width: try scale.length(width, "SIZE"), height: try scale.length(height, "SIZE"),
@@ -365,8 +416,7 @@ public struct ProcessCompiler: Sendable {
             isSymmetricUnderRotation: source.symmetry.contains(.r90), pins: pins.sorted { $0.name < $1.name },
             obstructions: obstructions.map { .init($0.shape, condition: $0.condition ?? obstructionCondition) }.sorted(),
             wells: wells.sorted(), layoutCell: source.foreign?.cellName ?? source.name,
-            layoutOrigin: Point(try scale.length(foreign?.x ?? 0, "FOREIGN") + origin.x,
-                                try scale.length(foreign?.y ?? 0, "FOREIGN") + origin.y))
+            layoutOrigin: foreign.map { Point(origin.x - $0.x, origin.y - $0.y) } ?? origin)
     }
 
     /// Returns the spacing condition of obstructions that state none themselves.
@@ -392,6 +442,44 @@ public struct ProcessCompiler: Sendable {
         Refusal(.unsupportedStatement, code: "missing_process_rule", subject: statement, message)
     }
 
+    private func conflicting(_ statement: String, _ message: String) -> Refusal {
+        Refusal(.unsupportedStatement, code: "conflicting_statements", subject: statement, message)
+    }
+
+    // MARK: Views
+
+    /// Refuses a technology view that defines one object twice.
+    private func requireUnique(_ technology: LEFDocument) throws {
+        for (kind, names) in [("LAYER", technology.layers.map(\.name)), ("VIA", technology.vias.map(\.name)),
+                              ("VIARULE", technology.viaGenerationRules.map(\.name))] {
+            var seen: Set<String> = []
+            for name in names where !seen.insert(name).inserted { throw conflicting("\(kind) \(name)", "The technology view defines it twice.") }
+        }
+    }
+
+    /// Compares the technology statements of a cell view with the technology view, which alone defines the process.
+    private func repeated(_ cell: LEFDocument, _ technology: LEFDocument, _ statements: inout Statements) throws {
+        if cell.hasDatabaseUnitsDeclaration, cell.dbuPerMicron != technology.dbuPerMicron {
+            throw conflicting("UNITS DATABASE MICRONS", "A cell view states \(cell.dbuPerMicron), the technology view \(technology.dbuPerMicron).")
+        }
+        if let grid = cell.manufacturingGrid, grid != technology.manufacturingGrid {
+            throw conflicting("MANUFACTURINGGRID", "A cell view and the technology view state different grids.")
+        }
+        func compare<Value: Equatable>(_ kind: String, _ scope: ProcessStatement.Scope, _ values: [Value], _ defined: [Value],
+                                       _ name: (Value) -> String) throws {
+            for value in values {
+                guard let known = defined.first(where: { name($0) == name(value) }) else {
+                    statements.add("\(kind) in a cell view", scope: scope, subject: name(value), .unsupported, "The technology view does not define it.")
+                    continue
+                }
+                guard value == known else { throw conflicting("\(kind) \(name(value))", "A cell view and the technology view define it differently.") }
+            }
+        }
+        try compare("LAYER", .layer, cell.layers, technology.layers, \.name)
+        try compare("VIA", .via, cell.vias, technology.vias, \.name)
+        try compare("VIARULE", .via, cell.viaGenerationRules, technology.viaGenerationRules, \.name)
+    }
+
     // MARK: Conversion
 
     /// Converts microns to exact database units.
@@ -404,7 +492,14 @@ public struct ProcessCompiler: Sendable {
                 throw Refusal(.unsupportedStatement, code: "value_off_database_grid", subject: statement,
                               "The value \(value) micrometers is not a whole number of database units.")
             }
-            return Int64(rounded)
+            let result = Int64(rounded)
+            guard AdmittedRange.contains(result) else { throw outOfRange(statement, value) }
+            return result
+        }
+
+        private func outOfRange(_ statement: String, _ value: Double) -> Refusal {
+            Refusal(.unsupportedStatement, code: "coordinate_range", subject: statement,
+                    "The value \(value) micrometers lies outside \(AdmittedRange.limit) database units.")
         }
 
         /// Rounds a minimum area up, so that a passing shape also meets the exact value.
@@ -417,9 +512,11 @@ public struct ProcessCompiler: Sendable {
             return Int64(abs(scaled - rounded) < 1e-3 ? rounded : scaled.rounded(.up))
         }
 
-        func rect(_ rect: LEFRect, _ statement: String) throws -> Rect {
-            Rect(try length(rect.x1, statement), try length(rect.y1, statement),
-                 try length(rect.x2, statement), try length(rect.y2, statement))
+        func rect(_ rect: LEFRect, _ statement: String, offset: Point = Point(0, 0)) throws -> Rect {
+            let result = Rect(try length(rect.x1, statement), try length(rect.y1, statement),
+                              try length(rect.x2, statement), try length(rect.y2, statement)).offset(by: offset)
+            guard AdmittedRange.contains(result) else { throw outOfRange(statement, rect.x1) }
+            return result
         }
     }
 

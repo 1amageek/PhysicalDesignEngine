@@ -18,9 +18,11 @@ public struct DEFReader: Sendable {
     }
 
     private let rules: ProcessRules
+    private let budget: ExecutionBudget
 
-    public init(rules: ProcessRules) {
+    public init(rules: ProcessRules, budget: ExecutionBudget) {
         self.rules = rules
+        self.budget = budget
     }
 
     /// - Throws: `Refusal` when the source has a syntax error or a statement that the state cannot hold.
@@ -28,8 +30,8 @@ public struct DEFReader: Sendable {
                      supplySources: [SupplySource]) throws -> PhysicalState {
         let document: DEFDocument
         do {
-            document = try DEFLibraryReader.read(data)
-        } catch {
+            document = try DEFLibraryReader.read(data, progress: budget.spend)
+        } catch where !ExecutionBudget.isEnd(error) {
             throw Refusal.input("invalid_def", field: "parameters.source", "The DEF source cannot be read: \(error)",
                                 correction: "Supply a DEF source without syntax errors.")
         }
@@ -48,9 +50,16 @@ public struct DEFReader: Sendable {
         state.tapRule = tapRule
         state.domains = domains
         state.rows = try document.rows.map(row)
-        state.tracks = document.tracks.flatMap { track in
-            track.layerNames.map {
-                PhysicalState.Tracks(layer: $0, axis: track.direction == .x ? .x : .y, start: Int64(track.start),
+        state.tracks = try document.tracks.flatMap { track in
+            try budget.spend()
+            guard !track.layerNames.isEmpty else {
+                throw unsupported("unsupported_tracks", "TRACKS", "Tracks need the layers that they belong to.")
+            }
+            return try track.layerNames.map {
+                guard rules.layer($0) != nil else {
+                    throw unsupported("unknown_layer", "TRACKS", "The process has no layer \($0). Masks of tracks are not supported.")
+                }
+                return PhysicalState.Tracks(layer: $0, axis: track.direction == .x ? .x : .y, start: Int64(track.start),
                                      step: Int64(track.step), count: Int64(track.numTracks))
             }
         }
@@ -60,7 +69,8 @@ public struct DEFReader: Sendable {
         state.viaDefinitions = try document.viaDefs.map(via)
         state.regions = try regions(document)
         state.blockages = try document.blockages.flatMap { blockage in
-            guard blockage.component == nil, !blockage.pushdown, blockage.polygons.isEmpty,
+            try budget.spend(blockage.rects.count + 1)
+            guard blockage.component == nil, !blockage.pushdown, blockage.polygons.isEmpty, !blockage.rects.isEmpty,
                   (blockage.blockageType == .routing) == (blockage.layerName != nil) else {
                 throw unsupported("unsupported_blockage", "BLOCKAGES", "Only rectangles for placement or one layer are supported.")
             }
@@ -72,22 +82,22 @@ public struct DEFReader: Sendable {
         try setParents(&state)
         try setSupply(&state, document.specialNets, pins: document.pins.filter(Self.isSupply), supplySources)
         state.fill = try document.fills.flatMap { fill in
-            guard fill.polygons.isEmpty, !fill.opc else {
+            try budget.spend(fill.rects.count + 1)
+            guard fill.polygons.isEmpty, !fill.opc, !fill.rects.isEmpty else {
                 throw unsupported("unsupported_fill", "FILLS", "Only rectangles without OPC are supported.")
             }
             return fill.rects.map { LayerRect(fill.layerName, Self.rect($0)) }
         }
         try requireEveryAttribute(of: document, in: state)
-        return state.canonical()
+        return try state.canonical(budget.spend)
     }
 
     // MARK: Completeness
 
     /// Compares the source with the document that the state gives.
     ///
-    /// The methods below examine rows, tracks, vias, regions, blockages, routes and fill
-    /// completely. This comparison finds every other value that the state does not hold,
-    /// also a value that a later version of the codec adds.
+    /// The methods below examine routes completely. This comparison finds every other object and
+    /// value that the state does not hold, also a value that a later version of the codec adds.
     private func requireEveryAttribute(of source: DEFDocument, in state: PhysicalState) throws {
         guard source.busbitChars ?? "[]" == "[]" else {
             throw unsupported("unsupported_names", "BUSBITCHARS", "Only [] is supported.")
@@ -99,47 +109,105 @@ public struct DEFReader: Sendable {
                 throw unsupported("unsupported_names", name, "The name contains / or the divider \(divider) of the source.")
             }
         }
-        var restored = try DEFWriter(rules: rules).document(state)
+        var restored = try DEFWriter(rules: rules, budget: budget).document(state)
         // The caller supplied the sources of the other supply nets.
         let stated = Set(source.pins.filter(Self.isSupply).compactMap(\.netName))
         restored.pins.removeAll { Self.isSupply($0) && !stated.contains($0.netName ?? "") }
-        func compare<Object: Equatable>(_ section: String, _ path: KeyPath<DEFDocument, [Object]>, _ name: KeyPath<Object, String>,
-                                        _ normalize: (inout Object) -> Void) throws {
-            func objects(_ document: DEFDocument) -> [Object] {
-                document[keyPath: path].map { object in
-                    var object = object
-                    normalize(&object)
-                    return object
-                }.sorted { $0[keyPath: name] < $1[keyPath: name] }
+        /// Both documents have to state the same objects. Their order has no meaning.
+        func compare<Object: Hashable>(_ section: String, _ name: (Object) -> String, _ objects: (DEFDocument) throws -> [Object]) throws {
+            var counts: [Object: Int] = [:]
+            for object in try objects(source) {
+                try budget.spend()
+                counts[object, default: 0] += 1
             }
-            if let (object, _) = zip(objects(source), objects(restored)).first(where: { $0 != $1 }) {
-                throw unsupported("unsupported_attribute", "\(section) \(object[keyPath: name])", "The state cannot hold an attribute of the object.")
+            for object in try objects(restored) {
+                try budget.spend()
+                counts[object, default: 0] -= 1
+            }
+            if let name = counts.filter({ $0.value != 0 }).map({ name($0.key) }).min() {
+                throw unsupported("unsupported_attribute", "\(section) \(name)", "The state cannot hold an attribute of the object.")
             }
         }
-        try compare("NETS", \.nets, \.name) { net in
-            net.connections.sort { ($0.componentName, $0.pinName) < ($1.componentName, $1.pinName) }
-            net.use = net.use ?? .signal
-            net.routing = []
+        /// Applies the defaults of the standard to an object.
+        func normalized<Object>(_ objects: [Object], _ change: (inout Object) -> Void) throws -> [Object] {
+            try objects.map { object in
+                try budget.spend()
+                var object = object
+                change(&object)
+                return object
+            }
         }
-        try compare("PINS", \.pins, \.name) { pin in
-            // The rectangles were converted to die coordinates.
-            (pin.x, pin.y, pin.orientation, pin.layerRects, pin.layerName) = (0, 0, .n, [], nil)
-            pin.use = pin.use ?? .signal
-            // The position of a supply source has no state.
-            if Self.isSupply(pin) { (pin.special, pin.placementStatus) = (true, .fixed) }
+        try compare("NETS", \.name) { document in
+            try normalized(document.nets) { net in
+                net.connections.sort { ($0.componentName, $0.pinName) < ($1.componentName, $1.pinName) }
+                net.use = net.use ?? .signal
+                net.routing = []
+            }
         }
-        try compare("COMPONENTS", \.components, \.name) { component in
-            component.region = nil
-            component.source = component.source ?? "NETLIST"
-            component.placementStatus = component.placementStatus ?? .unplaced
+        try compare("PINS", \.name) { document in
+            try normalized(document.pins) { pin in
+                // The rectangles were converted to die coordinates.
+                (pin.x, pin.y, pin.orientation, pin.layerRects, pin.layerName) = (0, 0, .n, [], nil)
+                pin.use = pin.use ?? .signal
+                // The position of a supply source has no state.
+                if Self.isSupply(pin) { (pin.special, pin.placementStatus) = (true, .fixed) }
+            }
+        }
+        try compare("COMPONENTS", \.name) { document in
+            try normalized(document.components) { component in
+                component.region = nil
+                component.source = component.source ?? "NETLIST"
+                component.placementStatus = component.placementStatus ?? .unplaced
+            }
+        }
+        try compare("ROWS", \.rowName) { document in
+            // A step has a meaning only between two sites.
+            try normalized(document.rows) { row in (row.stepX, row.stepY) = (row.numX == 1 ? 0 : row.stepX, 0) }
+        }
+        try compare("TRACKS", { $0.layerNames.joined(separator: " ") }) { document in
+            document.tracks.flatMap { track in
+                track.layerNames.map { DEFTrack(direction: track.direction, start: track.start, numTracks: track.numTracks, step: track.step, layerNames: [$0]) }
+            }
+        }
+        try compare("GCELLGRID", \.direction.rawValue, \.gcellGrids)
+        try compare("VIAS", \.name) { document in
+            try normalized(document.viaDefs) { via in
+                via.layers.sort { $0.layerName < $1.layerName }
+                for index in via.layers.indices { via.layers[index].rects.sort { ($0.x1, $0.y1, $0.x2, $0.y2) < ($1.x1, $1.y1, $1.x2, $1.y2) } }
+            }
+        }
+        try compare("REGIONS", \.name) { document in
+            try normalized(document.regions) { region in region.rects.sort { ($0.x1, $0.y1, $0.x2, $0.y2) < ($1.x1, $1.y1, $1.x2, $1.y2) } }
+        }
+        try compare("BLOCKAGES", { $0.layerName ?? "PLACEMENT" }) { document in
+            document.blockages.flatMap { blockage in
+                blockage.rects.map { rect in
+                    var single = blockage
+                    single.rects = [rect]
+                    return single
+                }
+            }
+        }
+        try compare("FILLS", \.layerName) { document in
+            document.fills.flatMap { fill in
+                fill.rects.map { rect in
+                    var single = fill
+                    single.rects = [rect]
+                    return single
+                }
+            }
         }
     }
 
     /// The codec skips tokens that it does not know. A second encoding shows which ones it lost.
     private func requireEveryToken(of data: Data, in document: DEFDocument) throws {
-        func census(_ data: Data) -> [String: Int] {
-            let tokens = Self.expandingCoordinates(DEFTokenizer.tokenize(String(decoding: data, as: UTF8.self)))
-            var counts = tokens.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        func census(_ data: Data) throws -> [String: Int] {
+            let tokens = try expandingCoordinates(DEFTokenizer.tokenize(String(decoding: data, as: UTF8.self), progress: budget.spend))
+            var counts: [String: Int] = [:]
+            for token in tokens {
+                try budget.spend()
+                counts[token, default: 0] += 1
+            }
             // One PORT is the port that a pin without the word has. The codec refuses a second one.
             for (sign, word) in zip(tokens, tokens.dropFirst()) where sign == "+" && word == "PORT" {
                 counts["+", default: 0] -= 1
@@ -149,11 +217,11 @@ public struct DEFReader: Sendable {
         }
         let written: Data
         do {
-            written = try DEFLibraryWriter.write(document)
-        } catch {
+            written = try DEFLibraryWriter.write(document, progress: budget.spend)
+        } catch where !ExecutionBudget.isEnd(error) {
             throw unsupported("unsupported_statement", "DEF", "A statement cannot be represented: \(error)")
         }
-        let source = census(data), known = census(written)
+        let source = try census(data), known = try census(written)
         let lost = source.keys.filter { source[$0, default: 0] > known[$0, default: 0] }.sorted()
         // Punctuation only accompanies the word that says what was lost.
         if let name = lost.first(where: { $0.first?.isLetter == true }) ?? lost.first {
@@ -164,10 +232,11 @@ public struct DEFReader: Sendable {
     /// Replaces each `*` in a route by the coordinate of the point before it, which the standard gives it.
     ///
     /// An asterisk without such a point stays, so the comparison finds it.
-    private static func expandingCoordinates(_ tokens: [String]) -> [String] {
+    private func expandingCoordinates(_ tokens: [String]) throws -> [String] {
         var tokens = tokens
         var last: (x: String, y: String)?
         for index in tokens.indices {
+            try budget.spend()
             switch tokens[index] {
             case "NEW", "ROUTED", "FIXED", "COVER", "NOSHIELD", "SHIELD", ";": last = nil
             case "(":
@@ -195,7 +264,7 @@ public struct DEFReader: Sendable {
         guard let site = rules.sites[row.siteName] else {
             throw unsupported("unknown_site", row.rowName, "The process has no site \(row.siteName).")
         }
-        guard row.numY == 1, row.numX == 1 || Int64(row.stepX) == site.width else {
+        guard row.numY == 1, row.numX > 0, row.numX == 1 || Int64(row.stepX) == site.width else {
             throw unsupported("unsupported_row", row.rowName, "Only horizontal rows with abutted sites are supported.")
         }
         return .init(name: row.rowName, site: row.siteName, origin: Point(Int64(row.originX), Int64(row.originY)),
@@ -208,9 +277,13 @@ public struct DEFReader: Sendable {
               rules.layers[layers[1].0].kind == .cut, !layers[1].1.rects.isEmpty else {
             throw unsupported("unsupported_via", via.name, "Only fixed vias with one rectangle on each routing layer are supported.")
         }
-        return ViaDefinition(name: via.name, lower: LayerRect(layers[0].1.layerName, Self.rect(layers[0].1.rects[0])),
+        let definition = ViaDefinition(name: via.name, lower: LayerRect(layers[0].1.layerName, Self.rect(layers[0].1.rects[0])),
                              cutLayer: layers[1].1.layerName, cuts: layers[1].1.rects.map(Self.rect),
                              upper: LayerRect(layers[2].1.layerName, Self.rect(layers[2].1.rects[0])))
+        guard rules.joinsNeighbors(definition) else {
+            throw unsupported("unsupported_via", via.name, "The via does not join the routing layers directly below and above its cut layer.")
+        }
+        return definition
     }
 
     private func regions(_ document: DEFDocument) throws -> [PhysicalState.Region] {
@@ -236,6 +309,7 @@ public struct DEFReader: Sendable {
     // MARK: Objects
 
     private func instance(_ component: DEFComponent) throws -> PhysicalState.Instance {
+        try budget.spend()
         guard component.properties.isEmpty, component.weight == nil, component.placementStatus != .cover else {
             throw unsupported("unsupported_component", component.name, "Weights, properties and COVER are not supported.")
         }
@@ -288,7 +362,9 @@ public struct DEFReader: Sendable {
     private func net(_ net: DEFNet) throws -> PhysicalState.Net {
         guard net.properties.isEmpty else { throw unsupported("unsupported_net", net.name, "Net properties are not supported.") }
         var wires: [PhysicalState.Wire] = [], patches: [LayerRect] = [], vias: [PhysicalState.Via] = []
+        try budget.spend(net.connections.count + 1)
         for route in net.routing {
+            try budget.spend(route.points.count)
             guard !route.taper, route.style == nil, route.status == .routed || route.status == .new_, route.viaOrientation == .n,
                   let width = rules.layer(route.layerName)?.width, route.points.count > 1 || route.points.count == 1 && (route.viaName != nil || route.patch != nil) else {
                 throw unsupported("unsupported_route", net.name, "Only ROUTED wires of the default width with unrotated vias are supported.")
@@ -321,6 +397,7 @@ public struct DEFReader: Sendable {
         guard !buffers.isEmpty else { return }
         var inputs: [String: String] = [:], outputs: [String: String] = [:]
         for net in state.nets {
+            try budget.spend(net.terminals.count + 1)
             for case .pin(let instance, let pin) in net.terminals {
                 guard let master = buffers[instance] else { continue }
                 switch rules.masters[master]?.pins.first(where: { $0.name == pin })?.direction {
@@ -357,6 +434,7 @@ public struct DEFReader: Sendable {
         var domains: [String: PhysicalState.Domain] = [:]
         if nets.contains(where: { $0.connections.contains { !["PIN", "*"].contains($0.componentName) } }) {
             for instance in state.instances {
+                try budget.spend(state.domains.count)
                 guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
                 domains[instance.name] = state.domain(at: master.outline(at: pose).center)
             }
@@ -367,6 +445,7 @@ public struct DEFReader: Sendable {
             }
             var shapes: [PhysicalState.SupplyNet.Shape] = [], vias: [PhysicalState.Via] = []
             for segment in net.routing {
+                try budget.spend(segment.points.count)
                 guard segment.status == .routed || segment.status == .new_, segment.width % 2 == 0, segment.points.count > 1 else {
                     throw unsupported("unsupported_route", net.name, "Only ROUTED segments of even width with a wire or a via are supported.")
                 }
@@ -400,10 +479,13 @@ public struct DEFReader: Sendable {
                     previous = next
                 }
             }
+            // One answer for each pin name, because a name can stand for every cell.
+            var netsOfPin: [String: Bool] = [:]
             for connection in net.connections {
+                try budget.spend()
                 let isKnown = switch connection.componentName {
                 case "PIN": connection.pinName == net.name && stated[net.name] != nil
-                case "*": Set(state.domains.compactMap { $0.pinNets[connection.pinName] }) == [net.name]
+                case "*": isSupplied(connection.pinName, by: net.name, in: state, &netsOfPin)
                 default: domains[connection.componentName]?.pinNets[connection.pinName] == net.name
                 }
                 guard isKnown else {
@@ -414,6 +496,14 @@ public struct DEFReader: Sendable {
             return .init(name: net.name, use: net.use == .power ? .power : .ground,
                          sources: stated[net.name] ?? sources.filter { $0.net == net.name }.map { LayerRect($0.layer, $0.rect) }, shapes: shapes, vias: vias)
         }
+    }
+
+    /// Returns whether a pin name has the net in every domain that has the pin.
+    private func isSupplied(_ pin: String, by net: String, in state: PhysicalState, _ known: inout [String: Bool]) -> Bool {
+        if let result = known[pin] { return result }
+        let result = Set(state.domains.compactMap { $0.pinNets[pin] }) == [net]
+        known[pin] = result
+        return result
     }
 
     // MARK: Values

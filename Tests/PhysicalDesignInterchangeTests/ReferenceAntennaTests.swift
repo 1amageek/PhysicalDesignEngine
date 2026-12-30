@@ -3,6 +3,7 @@ import LEF
 @testable import PhysicalDesignChecks
 import PhysicalDesignInterchange
 import PhysicalDesignModel
+import PhysicalDesignTestSupport
 import Testing
 
 /// Compares antenna ratios with the report of an independent tool on the same routed design.
@@ -40,8 +41,8 @@ struct ReferenceAntennaTests {
         let process = URL(filePath: try #require(environment["OPEN_PROCESS_DIRECTORY"]))
         let routed = URL(filePath: try #require(environment["REFERENCE_ROUTING_DIRECTORY"])).appending(path: design.name)
         func view(_ name: String) throws -> LEFDocument { try LEFLibraryReader.read(Data(contentsOf: process.appending(path: name))) }
-        let rules = try ProcessCompiler().compile(technology: view(design.technology), cells: design.cells.map(view))
-        var state = try DEFReader(rules: rules).read(Data(contentsOf: routed.appending(path: "routed.def")), core: design.core, tapRule: nil,
+        let rules = try ProcessCompiler().compile(technology: view(design.technology), cells: design.cells.map(view), budget: .ample)
+        var state = try DEFReader(rules: rules, budget: .ample).read(Data(contentsOf: routed.appending(path: "routed.def")), core: design.core, tapRule: nil,
                                                      domains: [.init(name: "CORE", region: design.core, pinNets: design.pinNets)], supplySources: [])
         // The reference does not count the metal of the ports. The standard counts all connected metal,
         // so the package does. Without the port shapes, both see the same conductors.

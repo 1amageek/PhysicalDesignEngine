@@ -33,6 +33,8 @@ struct ConductorSet {
     private(set) var netIndices: [String: Int] = [:]
     /// Shapes of each process layer.
     private(set) var shapes: [[Shape]]
+    /// The spacing conditions of obstructions on each process layer.
+    private(set) var conditions: [Set<ProcessRules.Master.SpacingCondition>]
     private(set) var cuts: [Cut] = []
     private(set) var viaCount = 0
     /// Terminal of each signal net and supply pin, with the net it belongs to.
@@ -40,12 +42,14 @@ struct ConductorSet {
 
     init(_ state: PhysicalState, rules: ProcessRules, budget: ExecutionBudget) throws {
         shapes = Array(repeating: [], count: rules.layers.count)
+        conditions = Array(repeating: [], count: rules.layers.count)
         for name in state.nets.map(\.name) + state.supplyNets.map(\.name) where netIndices[name] == nil {
             netIndices[name] = netNames.count
             netNames.append(name)
         }
         var owner: [Terminal: Int] = [:]
         for net in state.nets {
+            try budget.spend(net.terminals.count + 1)
             for terminal in net.terminals { owner[terminal] = netIndices[net.name] }
         }
         // Without a supply domain, supply pins of one name are one net and can abut.
@@ -53,6 +57,7 @@ struct ConductorSet {
         let definitions = Dictionary(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
 
         for port in state.ports {
+            try budget.spend(port.shapes.count)
             let net = owner[.port(port.name)] ?? Self.noNet
             let terminal = addTerminal(.port(port.name), net: net)
             for shape in port.shapes {
@@ -61,8 +66,8 @@ struct ConductorSet {
         }
         for (index, instance) in state.instances.enumerated() {
             guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
-            try budget.spend(master.pins.count + master.obstructions.count)
-            let center = Self.outline(of: master, at: pose).center
+            try budget.spend(master.pins.reduce(master.obstructions.count + 1) { $0 + $1.shapes.count + 1 })
+            let center = master.outline(at: pose).center
             let domain = state.domain(at: center)
             for pin in master.pins where !pin.shapes.isEmpty {
                 let name = Terminal.pin(instance: instance.name, pin: pin.name)
@@ -85,15 +90,16 @@ struct ConductorSet {
                 }
                 let terminal = addTerminal(name, net: net)
                 for shape in pin.shapes {
-                    add(LayerRect(shape.layer, Self.place(shape.rect, of: master, at: pose)), rules: rules, net: net,
+                    add(LayerRect(shape.layer, master.place(shape.rect, at: pose)), rules: rules, net: net,
                         source: .pin, instance: index, terminal: terminal)
                 }
             }
             for obstruction in master.obstructions {
-                add(LayerRect(obstruction.shape.layer, Self.place(obstruction.shape.rect, of: master, at: pose)), rules: rules,
+                add(LayerRect(obstruction.shape.layer, master.place(obstruction.shape.rect, at: pose)), rules: rules,
                     net: Self.noNet, source: .obstruction, instance: index, terminal: -1, condition: obstruction.condition)
             }
         }
+        try budget.spend(state.blockages.count + state.fill.count)
         for blockage in state.blockages {
             guard let layer = blockage.layer else { continue }
             add(LayerRect(layer, blockage.rect), rules: rules, net: Self.noNet, source: .obstruction, instance: -1, terminal: -1)
@@ -103,26 +109,18 @@ struct ConductorSet {
             let index = netIndices[net.name] ?? Self.noNet
             for wire in net.wires { addMetal(LayerRect(wire.layer, wire.rect), rules: rules, net: index) }
             for patch in net.patches { addMetal(patch, rules: rules, net: index) }
-            for via in net.vias { addVia(via, definitions: definitions, rules: rules, net: index) }
+            for via in net.vias { try addVia(via, definitions: definitions, rules: rules, net: index, budget: budget) }
         }
         for net in state.supplyNets {
             try budget.spend(net.shapes.count + net.vias.count)
             let index = netIndices[net.name] ?? Self.noNet
             for shape in net.shapes { addMetal(LayerRect(shape.layer, shape.rect), rules: rules, net: index) }
-            for via in net.vias { addVia(via, definitions: definitions, rules: rules, net: index) }
+            for via in net.vias { try addVia(via, definitions: definitions, rules: rules, net: index, budget: budget) }
         }
         for (index, shape) in state.fill.enumerated() {
             netNames.append("fill \(index)")
             addMetal(shape, rules: rules, net: netNames.count - 1)
         }
-    }
-
-    static func outline(of master: ProcessRules.Master, at pose: PhysicalState.Instance.Pose) -> Rect {
-        master.outline(at: pose)
-    }
-
-    static func place(_ rect: Rect, of master: ProcessRules.Master, at pose: PhysicalState.Instance.Pose) -> Rect {
-        master.place(rect, at: pose)
     }
 
     func name(of net: Int) -> String { net == Self.noNet ? "obstruction" : netNames[net] }
@@ -140,18 +138,20 @@ struct ConductorSet {
                               terminal: Int, condition: ProcessRules.Master.SpacingCondition? = nil) {
         // The structure check reports unknown layers.
         guard let layer = rules.layerIndex(shape.layer) else { return }
+        if let condition { conditions[layer].insert(condition) }
         shapes[layer].append(Shape(rect: shape.rect, net: net, source: source, instance: instance, terminal: terminal,
                                    condition: condition))
     }
 
     private mutating func addVia(_ via: PhysicalState.Via, definitions: [String: ViaDefinition], rules: ProcessRules,
-                                 net: Int) {
+                                 net: Int, budget: ExecutionBudget) throws {
         guard let definition = definitions[via.definition] ?? rules.vias[via.definition],
               let layer = rules.layerIndex(definition.cutLayer),
               let lower = rules.layerIndex(definition.lower.layer),
               let upper = rules.layerIndex(definition.upper.layer) else { return }
         addMetal(LayerRect(definition.lower.layer, definition.lower.rect.offset(by: via.at)), rules: rules, net: net)
         addMetal(LayerRect(definition.upper.layer, definition.upper.rect.offset(by: via.at)), rules: rules, net: net)
+        try budget.spend(definition.cuts.count)
         for cut in definition.cuts {
             cuts.append(Cut(layer: layer, rect: cut.offset(by: via.at), net: net, lower: lower, upper: upper, via: viaCount))
         }

@@ -1,9 +1,10 @@
 import PhysicalDesignInterchange
 import PhysicalDesignModel
+import PhysicalDesignTestSupport
 import Testing
 
 @Suite struct NetlistReaderTests {
-    private func read(_ text: String) throws -> MappedDesign { try NetlistReader().read(Array(text.utf8), top: "m") }
+    private func read(_ text: String) throws -> MappedDesign { try NetlistReader(budget: .ample).read(Array(text.utf8), top: "m") }
 
     @Test func vectorPortsKeepEveryBit() throws {
         let design = try read("""
@@ -78,6 +79,9 @@ import Testing
         ("undeclared_bit", "module m (y); output [1:0] y; INV u (.Y(y[2])); endmodule"),
         ("undeclared_bit", "module m (y); output y; INV u (.Y(y[0])); endmodule"),
         ("ambiguous_name", "module m (y); output [1:0] y; INV u (.Y(\\y[0] )); endmodule"),
+        ("ambiguous_name", "module m (y); output y; INV v (.A(y), .Y(\\a[0] )); wire [1:0] a; INV u (.A(a[0]), .Y(y)); endmodule"),
+        ("ambiguous_name", "module m (y); output y; wire \\a[0] ; wire [1:0] a; INV u (.A(a[0]), .Y(y)); endmodule"),
+        ("undeclared_bit_order", "module m (y); output y; INV u (.A(a), .Y(y)); wire [1:0] a; endmodule"),
         ("repeated_pin", "module m (y); output y; INV u (.Y(y), .Y(y)); endmodule"),
         ("repeated_instance", "module m (y); output y; INV u (.Y(y)); INV u (.A(y)); endmodule"),
         ("repeated_declaration", "module m (y); output y; input y; endmodule"),
@@ -89,5 +93,27 @@ import Testing
     ])
     func unsupportedSourcesAreRefused(_ code: String, _ text: String) {
         #expect { try read(text) } throws: { ($0 as? Refusal)?.code == code }
+    }
+
+    /// A name has the same meaning before and after its declaration.
+    @Test func declarationsCanFollowTheirUse() throws {
+        let interface = " module C (A); input [1:0] A; endmodule"
+        let before = try read("module m (y); output y; C u (.A(a)); INV v (.A(a[0]), .Y(y)); wire [1:0] a; endmodule" + interface)
+        let after = try read("module m (y); output y; wire [1:0] a; C u (.A(a)); INV v (.A(a[0]), .Y(y)); endmodule" + interface)
+        #expect(before == after)
+        #expect(before.instances.first?.connections == ["A[1]": "a[1]", "A[0]": "a[0]"])
+        // An index outside the range, or with another spelling, is no bit of the vector.
+        #expect(try read("module m (y); output y; wire [1:0] a; INV u (.A(\\a[2] ), .B(\\a[00] ), .Y(y)); endmodule").instances[0].connections["A"] == "a[2]")
+    }
+
+    /// A declaration costs nothing until its bits are used, and their use counts.
+    @Test func wideVectorsAreCounted() throws {
+        let budget = ExecutionBudget(.init(seconds: 10, work: 100_000, memoryBytes: 4_000_000_000))
+        let unused = "module m (y); output y; wire [9223372036854775807:0] a; INV u (.A(a[7]), .Y(y)); endmodule"
+        #expect(try NetlistReader(budget: budget).read(Array(unused.utf8), top: "m").instances.count == 1)
+        for text in ["module m (a); input [9223372036854775807:0] a; endmodule",
+                     "module m (y); output y; wire [9223372036854775807:0] a; INV u (.A(a), .Y(y)); endmodule"] {
+            #expect(throws: ExecutionBudget.Exhausted.self) { try NetlistReader(budget: budget).read(Array(text.utf8), top: "m") }
+        }
     }
 }

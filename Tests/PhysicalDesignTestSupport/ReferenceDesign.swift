@@ -12,9 +12,9 @@ public enum ReferenceDesign {
                                      enclosures: [.init(side: .below, first: 10, second: 20),
                                                   .init(side: .above, first: 10, second: 20)])
         func master(_ name: String, _ kind: ProcessRules.Master.Class, width: Int64,
-                    pins: [ProcessRules.Master.Pin]) -> ProcessRules.Master {
+                    pins: [ProcessRules.Master.Pin], obstructions: [ProcessRules.Master.Obstruction] = []) -> ProcessRules.Master {
             .init(name: name, kind: kind, width: width, height: 1000, site: "unit", isSymmetricAboutX: true,
-                  isSymmetricAboutY: true, isSymmetricUnderRotation: false, pins: pins, obstructions: [],
+                  isSymmetricAboutY: true, isSymmetricUnderRotation: false, pins: pins, obstructions: obstructions,
                   layoutCell: name, layoutOrigin: Point(0, 0))
         }
         let pins: [ProcessRules.Master.Pin] = [
@@ -24,7 +24,17 @@ public enum ReferenceDesign {
             .init(name: "VP", direction: .bidirectional, use: .power, shapes: [LayerRect("m1", Rect(0, 950, 400, 1050))]),
         ]
         let masters = [master("INV", .core, width: 400, pins: pins), master("INV2", .core, width: 400, pins: pins),
-                       master("BUF", .core, width: 400, pins: pins), master("GAP", .spacer, width: 100, pins: []), master("TAP", .wellTap, width: 100, pins: [])]
+                       master("BUF", .core, width: 400, pins: pins), master("GAP", .spacer, width: 100, pins: []), master("TAP", .wellTap, width: 100, pins: []),
+                       // Cells with cuts at different distances from their left edge, and a wide pin drawn in narrow pieces.
+                       master("CUT_NEAR", .spacer, width: 100, pins: [], obstructions: [.init(LayerRect("v1", Rect(-35, 425, 15, 475)))]),
+                       master("CUT_FAR", .spacer, width: 100, pins: [], obstructions: [.init(LayerRect("v1", Rect(0, 425, 50, 475)))]),
+                       master("CUT_STATED", .spacer, width: 100, pins: [],
+                              obstructions: [.init(LayerRect("v1", Rect(0, 425, 50, 475)), condition: .minimumSpacing(80))]),
+                       master("CUT_PIN", .spacer, width: 100, pins: [
+                           .init(name: "P", direction: .input, use: .signal, shapes: [LayerRect("v1", Rect(-35, 425, 15, 475))])]),
+                       master("WIDE", .spacer, width: 400, pins: [
+                           .init(name: "P", direction: .input, use: .signal,
+                                 shapes: (0..<4).map { LayerRect("m2", Rect($0 * 100, 300, $0 * 100 + 100, 700)) })])]
         return ProcessRules(
             databaseUnitsPerMicron: 1000, manufacturingGrid: 5, layers: [metal("m1", .horizontal), cut, metal("m2", .vertical)],
             sites: ["unit": .init(name: "unit", width: 100, height: 1000)], vias: ["V": via("V", cuts: [Rect(-25, -25, 25, 25)])],

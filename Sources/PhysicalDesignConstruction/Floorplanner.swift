@@ -16,6 +16,7 @@ public struct Floorplanner: Sendable {
     ///
     /// - Throws: `Refusal` when a decision contradicts the process or cannot be met.
     public func floorplan(_ parameters: FloorplanParameters) throws -> Candidate {
+        try AdmittedRange.require(in: parameters, field: "parameters")
         guard let site = rules.sites[parameters.site] else {
             throw Refusal.input("unknown_site", field: "parameters.site", "The process has no site \(parameters.site).",
                                 correction: "Name a site of the process.")
@@ -56,25 +57,26 @@ public struct Floorplanner: Sendable {
                                           isFixed: macros[instance.name] != nil)
         }
         let reserved = Set(instances.map(\.name))
-        let added = try physicalOnly(parameters, rows: rows, site: site)
+        let (added, regions) = try physicalOnly(parameters, rows: rows, site: site)
         for cell in added where reserved.contains(cell.name) {
             throw Refusal(.inputContract, code: "reserved_instance_name", subject: cell.name,
                           "The mapped design already uses the name of an inserted cell.")
         }
         instances += added
-        let nets = design.terminals().map { name, terminals in
-            PhysicalState.Net(name: name, terminals: terminals.sorted(), state: terminals.count < 2 ? .connected : .unrouted)
+        let nets = try design.terminals().map { name, terminals in
+            try budget.spend(terminals.count + 1)
+            return PhysicalState.Net(name: name, terminals: terminals.sorted(), state: terminals.count < 2 ? .connected : .unrouted)
         }
         let state = PhysicalState(
             designName: design.name, databaseUnitsPerMicron: rules.databaseUnitsPerMicron, die: die, core: core,
-            rows: rows, tracks: tracks, regions: parameters.regions, blockages: parameters.blockages,
+            rows: rows, tracks: tracks, regions: regions, blockages: parameters.blockages,
             tapRule: parameters.taps.map { .init(master: $0.master, distance: $0.distance) }, instances: instances,
             ports: try ports(parameters, die: die, tracks: tracks), nets: nets)
         let cellArea = try mappedArea()
         return Candidate(state: state, origins: origins, measurements: [
             .init(name: "coreArea", unit: "dbu2", value: core.area),
             .init(name: "mappedCellArea", unit: "dbu2", value: cellArea),
-            .init(name: "utilization", unit: "ppm", value: Int64(Double(cellArea) / Double(core.area) * 1_000_000)),
+            .init(name: "utilization", unit: "ppm", value: try Measurement.partsPerMillion(Double(cellArea), of: core.area)),
             .init(name: "rows", unit: "count", value: Int64(rows.count)),
             .init(name: "physicalOnlyCells", unit: "count", value: Int64(added.count)),
         ])
@@ -86,7 +88,12 @@ public struct Floorplanner: Sendable {
         var area: Int64 = 0
         for instance in design.instances {
             try budget.spend()
-            if let master = rules.masters[instance.master] { area += master.width * master.height }
+            guard let master = rules.masters[instance.master] else { continue }
+            let (sum, isOutside) = area.addingReportingOverflow(master.width * master.height)
+            guard !isOutside else {
+                throw Refusal(.unsupportedStatement, code: "area_range", subject: "inputs.design", "The area of the mapped cells exceeds the integer range.")
+            }
+            area = sum
         }
         return area
     }
@@ -106,11 +113,20 @@ public struct Floorplanner: Sendable {
                                     correction: "Supply a utilization from 1 to 1000000, a positive ratio and four margins.")
             }
             let area = Double(try mappedArea()) * 1_000_000 / Double(utilization)
+            guard area > 0 else {
+                throw Refusal.input("outline_value", field: "parameters.outline", "The mapped cells have no area that could define the core.",
+                                    correction: "Supply an explicit die and core.")
+            }
             let width = (area * 1_000_000 / Double(aspect)).squareRoot()
             let sites = Int64((width / Double(site.width)).rounded(.up))
             let rows = Int64((area / Double(sites * site.width) / Double(site.height)).rounded(.up))
             let core = Rect(margins[0], margins[1], margins[0] + sites * site.width, margins[1] + rows * site.height)
-            return (Rect(0, 0, core.x1 + margins[2], core.y1 + margins[3]), core)
+            let die = Rect(0, 0, core.x1 + margins[2], core.y1 + margins[3])
+            guard AdmittedRange.contains(die) else {
+                throw Refusal(.infeasible, code: "coordinate_range", subject: "parameters.outline",
+                              "The die would measure \(die.width) by \(die.height) database units; \(AdmittedRange.limit) is the largest coordinate.")
+            }
+            return (die, core)
         }
     }
 
@@ -124,6 +140,8 @@ public struct Floorplanner: Sendable {
             }
             for (axis, low, high, step, start) in [
                 (PhysicalState.Tracks.Axis.x, die.x0, die.x1, pitch.x, offset.x), (.y, die.y0, die.y1, pitch.y, offset.y)] {
+                // A negative offset has the same tracks as the first one that is not negative.
+                let start = start < 0 ? (start % step + step) % step : start
                 guard high - low > start else { continue }
                 tracks.append(.init(layer: layer.name, axis: axis, start: low + start, step: step,
                                     count: (high - low - start) / step + 1))
@@ -192,11 +210,12 @@ public struct Floorplanner: Sendable {
         return rows
     }
 
+    /// Returns the end caps and taps of all rows, and the regions with the inserted cells that lie in them.
     private func physicalOnly(_ parameters: FloorplanParameters, rows: [PhysicalState.Row],
-                              site: ProcessRules.Site) throws -> [PhysicalState.Instance] {
+                              site: ProcessRules.Site) throws -> ([PhysicalState.Instance], [PhysicalState.Region]) {
         func sites(_ name: String, field: String) throws -> Int64 {
             guard let master = rules.masters[name], master.site == site.name, master.height == site.height,
-                  master.width % site.width == 0 else {
+                  master.width > 0, master.width % site.width == 0 else {
                 throw Refusal.input("row_cell_master", field: field, "\(name) is not a cell of site \(site.name).",
                                     correction: "Name a cell with the size of the row site.")
             }
@@ -205,40 +224,49 @@ public struct Floorplanner: Sendable {
         let left = try parameters.endCaps.map { try sites($0.left, field: "parameters.endCaps.left") } ?? 0
         let right = try parameters.endCaps.map { try sites($0.right, field: "parameters.endCaps.right") } ?? 0
         let tapSites = try parameters.taps.map { try sites($0.master, field: "parameters.taps.master") } ?? 0
-        var cells: [PhysicalState.Instance] = []
+        if let taps = parameters.taps, taps.distance < 0 {
+            throw Refusal.input("tap_distance_value", field: "parameters.taps.distance", "The distance is negative.",
+                                correction: "Supply a distance of zero or more.")
+        }
+        let blockages = SpatialIndex(parameters.blockages.filter { $0.layer == nil }.map(\.rect))
+        var cells: [PhysicalState.Instance] = [], regions = parameters.regions
         for row in rows {
-            try budget.spend()
-            func place(_ kind: String, _ master: String, _ column: Int64, _ reason: String) {
-                cells.append(.init(name: "\(kind)_\(row.name)_\(column)", master: master,
+            guard let extent = row.extent(rules) else { continue }
+            let blocking = blockages.indices(touching: extent).map { blockages.rects[$0] }
+            let near = regions.indices.filter { regions[$0].rects.contains { $0.overlaps(extent) } }
+            try budget.spend(blocking.count + parameters.regions.reduce(1) { $0 + $1.rects.count })
+            let columns = RowColumns(extent: extent, siteWidth: site.width, blockages: blocking,
+                                     regions: near.map { number in (number, regions[number].rects.filter { $0.overlaps(extent) }) })
+            func place(_ kind: String, _ master: String, _ column: Int64, _ region: Int?, _ reason: String) {
+                let name = "\(kind)_\(row.name)_\(column)"
+                cells.append(.init(name: name, master: master,
                                    pose: .init(at: Point(row.origin.x + column * site.width, row.origin.y), orientation: row.orientation),
                                    isFixed: true, origin: .physicalOnly, reason: reason))
-            }
-            guard row.count >= left + right + tapSites else {
-                throw Refusal(.infeasible, code: "row_too_short", subject: row.name,
-                              "The row has \(row.count) sites; its end caps and one tap need \(left + right + tapSites).")
+                if let region { regions[region].instances.append(name) }
             }
             if let caps = parameters.endCaps {
-                place("ENDCAP_L", caps.left, 0, "row end")
-                place("ENDCAP_R", caps.right, row.count - right, "row end")
+                guard row.count >= left + right else {
+                    throw Refusal(.infeasible, code: "row_too_short", subject: row.name,
+                                  "The row has \(row.count) sites; its end caps need \(left + right).")
+                }
+                for (kind, master, column, width) in [("ENDCAP_L", caps.left, 0, left), ("ENDCAP_R", caps.right, row.count - right, right)] {
+                    guard case .free(let region) = columns.placement(at: column, width: width) else {
+                        throw Refusal(.infeasible, code: "end_cap_blocked", subject: row.name,
+                                      "A placement blockage or the boundary of a region lies on the sites of \(master).")
+                    }
+                    place(kind, master, column, region, "row end")
+                }
             }
             guard let taps = parameters.taps else { continue }
-            // Each tap is as far right as the first uncovered point of the row permits.
-            let last = row.count - right - tapSites
-            let end = row.count * site.width
-            var covered: Int64 = 0, previous = left - tapSites
-            while covered < end {
-                let column = min((covered + taps.distance) / site.width, last)
-                guard column >= previous + tapSites, taps.distance >= 0 else {
-                    throw Refusal(.infeasible, code: "tap_distance", subject: row.name,
-                                  "No arrangement of \(taps.master) keeps every point of the row within \(taps.distance) of a tap.")
-                }
-                place("TAP", taps.master, column, "well tap distance")
-                previous = column
-                covered = (column + tapSites) * site.width + taps.distance
-                try budget.spend()
+            let arrangement = TapArrangement(columns: columns, siteWidth: site.width, tapSites: tapSites, distance: taps.distance,
+                                             first: left, last: row.count - right - tapSites)
+            guard let chosen = try arrangement.columns(budget) else {
+                throw Refusal(.infeasible, code: "tap_distance", subject: row.name,
+                              "No arrangement of \(taps.master) keeps every point of the row within \(taps.distance) of a tap.")
             }
+            for (column, region) in chosen { place("TAP", taps.master, column, region, "well tap distance") }
         }
-        return cells
+        return (cells, regions)
     }
 
     // MARK: Ports
@@ -258,7 +286,11 @@ public struct Floorplanner: Sendable {
             for track in tracks where track.layer == group.layer && track.axis == (isVertical ? .y : .x) && track.step > 0 {
                 let first = max(0, (group.from - track.start + track.step - 1) / track.step)
                 let end = min(track.count, group.to < track.start ? 0 : (group.to - track.start) / track.step + 1)
-                if first < end { for index in first..<end { centers.insert(track.start + index * track.step) } }
+                guard first < end else { continue }
+                for index in first..<end {
+                    try budget.spend()
+                    centers.insert(track.start + index * track.step)
+                }
             }
             let available = centers.sorted()
             guard available.count >= group.ports.count else {

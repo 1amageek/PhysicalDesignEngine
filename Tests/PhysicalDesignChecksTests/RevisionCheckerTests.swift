@@ -50,4 +50,50 @@ import Testing
         let checker = RevisionChecker(rules: ReferenceDesign.rules, design: ReferenceDesign.design, reportLimit: 1, budget: budget)
         #expect(throws: ExecutionBudget.Exhausted.self) { try checker.check(ReferenceDesign.state) }
     }
+
+    private func violated(_ state: PhysicalState, _ change: (inout ProcessRules) -> Void) throws -> [CheckName] {
+        var rules = ReferenceDesign.rules
+        change(&rules)
+        let budget = ExecutionBudget(.init(seconds: 30, work: 10_000_000, memoryBytes: 4_000_000_000))
+        return try RevisionChecker(rules: rules, design: ReferenceDesign.design, reportLimit: 5, budget: budget).check(state)
+            .filter { $0.outcome == .violated }.map(\.name)
+    }
+
+    /// A wire can use every part of its pin, also where the pin is drawn in pieces below one obstruction.
+    @Test func wireOnAPinInPiecesIsNoShort() throws {
+        let found = try violated(ReferenceDesign.state) { rules in
+            let pin = Rect(50, 400, 150, 500), index = rules.masters["INV"]!.pins.firstIndex { $0.name == "A" }!
+            rules.masters["INV"]!.pins[index].shapes = [LayerRect("m1", Rect(50, 400, 100, 500)), LayerRect("m1", Rect(100, 400, 150, 500))]
+            rules.masters["INV"]!.obstructions = [.init(LayerRect("m1", pin))]
+        }
+        #expect(found == [])
+    }
+
+    @Test func viaOfTheTechnologyLiesOnTheGrid() throws {
+        #expect(try violated(ReferenceDesign.state) { $0.vias["V"]!.lower.rect.x1 += 1 } == [.manufacturingGrid])
+    }
+
+    @Test(arguments: [Int64.min, Int64.max, AdmittedRange.limit + 1])
+    func numbersOutsideTheRangeEndTheExamination(_ value: Int64) throws {
+        let changes: [(inout PhysicalState) -> Void] = [
+            { $0.die.x0 = min($0.die.x0, value) }, { $0.die.x1 = max($0.die.x1, value) }, { $0.instances[0].pose!.at.x = value },
+            { $0.nets[0].wires[0].to.x = value }, { $0.nets[0].wires[0].width = value }, { $0.rows[0].count = value },
+            { $0.nets[2].vias[0].at.y = value }, { $0.fill = [LayerRect("m1", Rect(0, 0, 100, value))] },
+        ]
+        for change in changes {
+            var state = ReferenceDesign.state
+            change(&state)
+            guard state != ReferenceDesign.state else { continue }
+            let found = try outcomes(state)
+            #expect(Set(found.map(\.name)) == Set(CheckName.allCases))
+            #expect(found.allSatisfy { $0.outcome == ($0.name == .structure ? .violated : .notEvaluated) })
+        }
+    }
+
+    /// A cell at the end of the range reaches beyond it.
+    @Test func placedShapesOutsideTheRangeEndTheExamination() throws {
+        var state = ReferenceDesign.state
+        state.instances[0].pose!.at.x = AdmittedRange.limit
+        #expect(try outcomes(state).first { $0.name == .structure }?.violations.first?.rule == "coordinateRange")
+    }
 }

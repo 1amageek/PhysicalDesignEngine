@@ -56,6 +56,14 @@ struct Defect: Sendable, CustomTestStringConvertible {
         }
     }
 
+    private static func add(_ master: String, _ x: Int64) -> @Sendable (inout PhysicalState) -> Void {
+        { $0.instances.append(cell(master, x)) }
+    }
+
+    private static func region(_ name: String, _ rect: Rect, _ instances: String...) -> PhysicalState.Region {
+        .init(name: name, rects: [rect], instances: instances)
+    }
+
     /// Legal states next to each rule limit.
     static let legal: [Defect] = [
         Defect("reference", []) { _ in },
@@ -70,6 +78,19 @@ struct Defect: Sendable, CustomTestStringConvertible {
             state.tapRule = .init(master: "TAP", distance: 1700)
             state.instances.append(cell("TAP", 1700))
         },
+        Defect("tap that covers every site without a blockage", []) { state in
+            state.tapRule = .init(master: "TAP", distance: 1600)
+            state.blockages = [.init(layer: nil, rect: Rect(-100, 500, 1, 600))]
+            state.instances.append(cell("TAP", 1700))
+        },
+        // The space at (1600, 200) lies in the concave corner of the wire.
+        Defect("wire with two bends", [], out(Rect(1300, 100, 1600, 200), Rect(1500, 100, 1600, 350), Rect(1500, 250, 1750, 350), Rect(1650, 250, 1750, 800))),
+        Defect("cut in a cell at the distance of the layer", [], add("CUT_FAR", 1400)),
+        Defect("wide pin at the wide distance", []) { state in
+            state.instances.append(cell("WIDE", 600))
+            state.fill = [LayerRect("m2", Rect(300, 300, 400, 700))]
+        },
+        Defect("region with its cell", []) { $0.regions = [region("A", Rect(1000, 0, 1400, 1000), "u2")] },
     ]
 
     static let defective: [Defect] = [
@@ -111,6 +132,39 @@ struct Defect: Sendable, CustomTestStringConvertible {
         Defect("tap too far from a row end", [.tapDistance]) { state in
             state.tapRule = .init(master: "TAP", distance: 1600)
             state.instances.append(cell("TAP", 1700))
+        },
+        Defect("shapes that share one corner", [.metalSpacing, .netState], out(Rect(1350, 500, 1550, 600))),
+        Defect("wire that meets itself in one corner", [.metalSpacing],
+               out(Rect(1350, 200, 1550, 300), Rect(1450, 200, 1550, 600), Rect(1350, 500, 1550, 600))),
+        Defect("wide pin at the narrow distance", [.metalSpacing]) { state in
+            state.instances.append(cell("WIDE", 600))
+            state.fill = [LayerRect("m2", Rect(350, 300, 450, 700))]
+        },
+        Defect("cut close to a cut of an obstruction", [.cutSpacing], add("CUT_NEAR", 1400)),
+        Defect("cut close to a cut of a pin", [.cutSpacing], add("CUT_PIN", 1400)),
+        Defect("cut closer than the obstruction states", [.cutSpacing], add("CUT_STATED", 1400)),
+        Defect("cut close to a blockage of its layer", [.cutSpacing]) { $0.blockages = [.init(layer: "v1", rect: Rect(1340, 425, 1390, 475))] },
+        Defect("via with exchanged layers", [.structure]) { state in
+            let metal = Rect(-50, -50, 50, 50)
+            state.viaDefinitions = [.init(name: "X", lower: LayerRect("m2", metal), cutLayer: "v1", cuts: [Rect(-25, -25, 25, 25)],
+                                          upper: LayerRect("m1", metal))]
+            state.nets[state.nets.firstIndex { $0.name == "out" }!].vias[0].definition = "X"
+        },
+        Defect("via outside the die", [.containment, .metalArea]) { state in
+            state.nets[state.nets.firstIndex { $0.name == "out" }!].vias.append(.init(definition: "V", at: Point(1300, -200)))
+        },
+        Defect("guide outside the die", [.containment]) { $0.nets[0].guides = [LayerRect("m1", Rect(0, 0, 2300, 100))] },
+        Defect("supply source outside the die", [.containment]) { $0.supplyNets[0].sources.append(LayerRect("m1", Rect(-300, -50, 100, 50))) },
+        Defect("tracks outside the die", [.containment]) { $0.tracks = [.init(layer: "m1", axis: .y, start: 0, step: 200, count: 100)] },
+        Defect("tracks without a step", [.structure]) { $0.tracks = [.init(layer: "m1", axis: .y, start: 0, step: 0, count: 2)] },
+        Defect("blockage outside the die", [.containment]) { $0.blockages = [.init(layer: nil, rect: Rect(1500, 0, 2300, 1000))] },
+        Defect("domain outside the die", [.containment]) { $0.domains[0].region = Rect(0, 0, 2000, 1300) },
+        Defect("cell outside the first of its regions", [.containment]) { state in
+            state.regions = [region("A", Rect(700, 0, 800, 1000), "u1"), region("B", Rect(200, 0, 600, 1000), "u1")]
+        },
+        Defect("cell inside the region of others", [.containment]) { $0.regions = [region("A", Rect(1300, 0, 1500, 1000))] },
+        Defect("net without terminals that the design does not have", [.designCorrespondence]) { state in
+            state.nets.append(.init(name: "extra", terminals: [], state: .connected))
         },
     ]
 }

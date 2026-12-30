@@ -29,18 +29,19 @@ The command stores revisions in `.physical-design` below the project root.
 
 ## Request
 
-All lengths are integers in database units. A rectangle is `[x0, y0, x1, y1]` and a
+All lengths are integers in database units. Every number in `parameters`, except
+the `byteCount` of a file, lies between -10^9 and 10^9. A rectangle is `[x0, y0, x1, y1]` and a
 point is `[x, y]`. Orientations are `N`, `S`, `E`, `W`, `FN`, `FS`, `FE` and `FW`.
-Unknown fields are refused.
+Unknown and repeated fields are refused.
 
 | Field | Meaning | Present for |
 |---|---|---|
 | `schemaVersion` | `1` | All |
-| `run` | Name of the attempt: 1 to 128 letters, digits, dots, hyphens and underscores. It is not part of a revision | All |
+| `run` | Name of the attempt: 1 to 128 letters, digits, dots, hyphens and underscores. It is not part of a revision. Two names of one store cannot differ only in case | All |
 | `design.netlist`, `design.top` | File reference of the mapped Verilog netlist and its top module | All |
 | `process.manifest` | File reference of the PDKKit manifest | All |
 | `process.technology`, `process.cells` | Asset identifiers of the technology LEF and of the cell LEF views | All |
-| `limits.seconds`, `limits.work`, `limits.memoryBytes` | Positive limits. One unit of work is one visited object | All |
+| `limits.seconds`, `limits.work`, `limits.memoryBytes` | Positive limits. One unit of work is one visited object, 16 characters of LEF or DEF text, or 4096 bytes of a file | All |
 | `reportLimit` | Largest number of violations that a check lists. The count is always exact | All except `export` |
 | `requiredChecks` | Measured checks that must also hold | Operations that publish a revision |
 | `operation` | The operation name | All |
@@ -48,7 +49,7 @@ Unknown fields are refused.
 | `parameters` | The values of the operation | See below |
 
 A file reference has `path`, `sha256` and `byteCount`. The path is relative to the
-project root and cannot leave it. A manifest asset needs `sha256` and `byteCount`, and
+project root and cannot leave it. It names a regular file. A manifest asset needs `sha256` and `byteCount`, and
 its role and format must both name the view that is read: `lef`, `gdsii` or `oasis`.
 
 The netlist file can contain, besides the top module, modules that only declare the
@@ -66,10 +67,10 @@ refused with `undeclared_bit_order`.
 | `portEdges` | `edge`, `layer`, `from`, `to`, `width`, `depth`, `ports`: the ports are spread over the range in the given order |
 | `portShapes` | `port`, `layer`, `rect`: exact metal of a port |
 | `macros` | `instance`, `at`, `orientation` and `halo`, the distance around the macro that rows leave free |
-| `regions` | `name`, `rects`, `instances` |
+| `regions` | `name`, `rects`, `instances`. The instances lie inside the rectangles and no other cell does. The operation adds the taps and end caps that it places inside to `instances` |
 | `blockages` | `rect` and optional `layer`. Without a layer it blocks placement |
-| `taps` | Optional `master` and largest `distance` from a point of a row to a tap |
-| `endCaps` | Optional `left` and `right` masters |
+| `taps` | Optional `master` and largest `distance` from a point of a row to a tap. Points under a placement blockage need none. Each tap is as far right as the distance and the following taps permit |
+| `endCaps` | Optional `left` and `right` masters. A blocked row end refuses the operation |
 
 ### `powerGrid`
 
@@ -79,7 +80,7 @@ refused with `undeclared_bit_order`.
 | `domains[].name`, `region` | The region, or the core when absent |
 | `domains[].pinNets` | Supply net for each supply pin name |
 | `domains[].rails` | `layer`, `width` |
-| `domains[].straps` | `layer`, `nets`, `width`, `spacing`, `pitch`, `offset` |
+| `domains[].straps` | `layer`, `nets`, `width`, `spacing`, `pitch`, `offset`. A strap that no connection joins to the grid of its net refuses the operation |
 | `domains[].macroHalo` | Distance between straps and a macro with metal on their layer. Required when the domain contains one |
 | `domains[].connections` | `from`, `to` and one generate rule for each cut layer. Supply pins of macros on `from` are connected too |
 | `domains[].sources` | `net`, `layer`: the straps at which the net is supplied from outside |
@@ -145,13 +146,16 @@ lose their orientation in that format only.
 | `inputContract` | A field or input file is absent, different or contradictory |
 | `unsupportedStatement` | A source contains a statement that cannot be represented or evaluated |
 | `unsupportedOperation` | The operation has no conforming implementation |
-| `violatedCheck` | A required check is violated or was not evaluated |
+| `violatedCheck` | A required check is violated or was not evaluated. A violation is named first, because it can be the cause of a missing evaluation |
 | `infeasible` | No solution exists for the supplied values |
 | `exhaustedLimit` | A limit ended the work |
 
-`failed` with `unknown` publication can be repeated with the same request. It returns
-the recorded outcome when there is one. A run name that belongs to another request is
-refused with `run_identity_conflict`.
+`failed` can be repeated with the same request. With `unknown` publication the repetition
+returns the recorded outcome when there is one. With `none` nothing was published. A run name
+that belongs to another request, or that differs from a recorded one only in case, is refused
+with `run_identity_conflict`.
+
+`SIGINT` and `SIGTERM` cancel the command. A second signal ends the process.
 
 ## Checks
 
@@ -159,15 +163,15 @@ refused with `run_identity_conflict`.
 |---|---|
 | `structure` | Identities, references, coordinate range |
 | `designCorrespondence` | Agreement with the mapped netlist after contraction of inserted buffers |
-| `containment` | Objects inside the die, the core or their region |
+| `containment` | Every object inside the die or the core; the cells of a region inside it and no other cell |
 | `cellLegality` | Site, row, orientation, overlap, blockage |
 | `tapDistance` | Distance from every point of a row to a tap |
-| `manufacturingGrid` | Coordinates on the manufacturing grid |
+| `manufacturingGrid` | Constructed objects and used vias on the manufacturing grid |
 | `wireWidth`, `metalSpacing`, `metalArea`, `enclosedArea` | Merged metal |
-| `cutSize`, `cutSpacing`, `cutEnclosure` | Size, distance and surrounding metal of each cut |
+| `cutSize`, `cutSpacing`, `cutEnclosure` | Size, distance and surrounding metal of each constructed cut. The distance includes the cuts in cell abstracts |
 | `cutCount` | Number of cuts of each via on wide metal |
 | `shorts` | Metal shared by two nets |
-| `netState` | Recorded state of each signal net, isolated metal |
+| `netState` | Recorded state of each signal net, isolated metal. Shapes that share only a corner are not connected |
 | `supplyConnection` | Connection of grid shapes and supply pins to their source |
 | `preservation` | Objects outside the scope of the operation are unchanged |
 | `wellSupply` | Measured. Each n well, and the p wells as one substrate, reach a supplied contact and have one net. Not evaluated when a placed cell describes no well |

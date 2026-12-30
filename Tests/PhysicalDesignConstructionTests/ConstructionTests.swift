@@ -92,7 +92,7 @@ import Testing
     }
 
     /// A macro with supply pins and signal metal on the strap layer, at one of the straps of each net.
-    private func memory(halo: Int64?, pin: Rect = Rect(100, 100, 300, 1400)) throws -> (PhysicalState, [CheckOutcome]) {
+    private func memory(halo: Int64?, pin: Rect = Rect(100, 100, 300, 1400), at position: Point = Point(2300, 1500)) throws -> (PhysicalState, [CheckOutcome]) {
         var rules = rules
         rules.layers += [.init(name: "v2", kind: .cut, width: 50, spacingRows: [.init(width: 0, spacings: [60])]),
                          .init(name: "m3", kind: .routing, direction: .horizontal, pitch: Point(200, 200), offset: Point(100, 100),
@@ -108,7 +108,7 @@ import Testing
         let design = MappedDesign(name: "pair", ports: design.ports,
                                   instances: design.instances + [.init(name: "ram", master: "RAM", connections: [:])])
         var plan = Self.plan, grid = Self.grid
-        plan.macros = [.init(instance: "ram", at: Point(2300, 1500), orientation: .n, halo: 300)]
+        plan.macros = [.init(instance: "ram", at: position, orientation: .n, halo: 300)]
         grid.domains[0].straps.append(.init(layer: "m3", nets: ["VPWR", "VGND"], width: 200, spacing: 200, pitch: 1000, offset: 300))
         grid.domains[0].connections.append(.init(from: "m2", to: "m3", rules: ["VS"]))
         grid.domains[0].macroHalo = halo
@@ -213,5 +213,37 @@ import Testing
         expectRefusal("strap_outside_domain") { try build({ $0.domains[0].straps[0].offset = 5000 }, on: base) }
         expectRefusal("source_without_strap") { try build({ $0.domains[0].sources[0].layer = "m1" }, on: base) }
         expectRefusal("domain_cuts_row") { try build({ $0.domains[0].region = Rect(500, 500, 3000, 4700) }, on: base) }
+    }
+
+    private func taps(_ state: PhysicalState) -> [Int64] { state.instances.filter { $0.master == "TAP" }.compactMap { $0.pose?.at.x }.sorted() }
+
+    /// Placement blockages and regions lie on the positions that taps would take in an empty row.
+    @Test func tapsAvoidBlockagesAndRegionBoundaries() throws {
+        let blocked = [Rect(1500, 500, 1950, 4700), Rect(3040, 1500, 3060, 2500)]
+        let state = try floorplan { parameters in
+            parameters.blockages = blocked.map { .init(layer: nil, rect: $0) }
+            parameters.regions = [.init(name: "A", rects: [Rect(2550, 500, 4950, 2500)], instances: [])]
+        }
+        #expect(try violations(state) == [])
+        let region = try #require(state.regions.first)
+        #expect(!region.instances.isEmpty && region.instances.allSatisfy { $0.hasPrefix("TAP") })
+    }
+
+    @Test func blockedEndCapsAreRefused() {
+        expectRefusal("end_cap_blocked") { try floorplan { $0.blockages = [.init(layer: nil, rect: Rect(550, 600, 560, 700))] } }
+        expectRefusal("end_cap_blocked") { try floorplan { $0.regions = [.init(name: "A", rects: [Rect(550, 500, 900, 1500)], instances: [])] } }
+    }
+
+    @Test func partOfAStrapWithoutAConnectionIsRefused() throws {
+        // The macro leaves a part of each strap that no rail crosses.
+        #expect { try memory(halo: 100, at: Point(2300, 2700)) } throws: { ($0 as? Refusal)?.code == "strap_without_connection" }
+    }
+
+    @Test func numbersOutsideTheRangeAreRefused() throws {
+        expectRefusal("coordinate_range") { try floorplan { $0.outline = .explicit(die: Rect(0, 0, .max, 5000), core: Rect(0, 0, 5000, 4000)) } }
+        expectRefusal("coordinate_range") { try floorplan { $0.taps?.distance = .max } }
+        expectRefusal("coordinate_range") { try floorplan { $0.outline = .utilization(partsPerMillion: 1, heightPerWidthPartsPerMillion: 1, margins: [AdmittedRange.limit, 0, 0, 0]) } }
+        let base = try floorplan()
+        expectRefusal("coordinate_range") { try build({ $0.domains[0].straps[0].pitch = .max }, on: base) }
     }
 }

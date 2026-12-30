@@ -85,6 +85,7 @@ field that asks for one. Those decisions use this package's evidence elsewhere.
 | PD-04 | Each operation has its own request type. A field that the operation does not consume cannot be expressed, and an unknown encoded field is refused. Each accepted field can change the result, a check or a limit. |
 | PD-05 | The package has no default that affects a result. A missing value is taken from a process source when that source defines it, and is otherwise refused by name. The result records the origin of every such value. |
 | PD-06 | A value that cannot be honored is refused. It is never replaced, clamped, reordered or downgraded to a warning. |
+| PD-13 | Every coordinate, length and count of a request, a process source, a design source and a revision lies between -10^9 and 10^9 database units, also after placement. A number outside is refused where it enters. The bound keeps every squared distance and every area inside the integer type, so no value can end the process or wrap around. |
 
 ### Rules and checks
 
@@ -113,9 +114,9 @@ Checks common to every published revision, all required:
 |---|---|
 | Structure | Identities, references, units, coordinate range, manufacturing grid |
 | Design correspondence | PD-03 and PD-10 |
-| Containment | Every object inside its declared region |
+| Containment | Every object of the state inside its declared outline: rows and cells in the core; every other object, including the metal and cuts of vias, guides, supply sources, tracks, regions and blockages, in the die. A cell that a region names lies inside it, and no other cell overlaps the region |
 | Cell legality | Placed cells: site, row, orientation, symmetry, overlap, blockage, fixed state |
-| Conductor rules | Present wires, vias, power shapes and fill: width, spacing, area, enclosure, cut, step and direction rules of the process sources, against all other metal, pins and obstructions |
+| Conductor rules | Present wires, vias, power shapes and fill: width, spacing, area, enclosure, cut, step and direction rules of the process sources, against all other metal, pins, obstructions and the cuts that cell abstracts state. Shapes conduct into each other only through a common edge or area |
 | Shorts | No two nets share or touch metal, including supply nets, pins, obstructions and fill |
 | Net state | The recorded state of every signal net equals the state computed from its shapes and guides: `unrouted`, `guided`, `partial` or `connected`. Any state can be published unless the operation requires a specific one |
 | Supply connection | Where a domain has a grid, every grid shape and every supply pin of a placed cell is connected through metal to the declared source of its net |
@@ -127,7 +128,7 @@ Each operation adds these checks. "Measured" values are always reported.
 
 | ID | Operation | Caller supplies | Required result | Measured |
 |---|---|---|---|---|
-| PD-20 | `floorplan` | Die and core shape or utilization with aspect ratio, sites, tracks when the technology does not define them, macro poses, regions for macros and hierarchy, port positions or edge regions, blockages, tap and end-cap masters with their distance rule | All mapped instances exist; rows, tracks, ports, macros and physical-only cells are legal; tap distance holds | Core area, utilization |
+| PD-20 | `floorplan` | Die and core shape or utilization with aspect ratio, sites, tracks when the technology does not define them, macro poses, regions for macros and hierarchy, port positions or edge regions, blockages, tap and end-cap masters with their distance rule | All mapped instances exist; rows, tracks, ports, macros and physical-only cells are legal, also next to blockages and regions; tap distance holds for every point of a row that a cell can cover | Core area, utilization |
 | PD-21 | `powerGrid` | Domains, supply nets and their sources, and for each grid part its layers, width, pitch, offset and via arrays | Every requested grid part exists and is connected to its declared source; domains are isolated | Shape and via counts, metal use per layer |
 | PD-22 | `placement` | Movable cells and macros, density limit, objective weights for wirelength, congestion and timing, timing corners when timing is weighted | Global optimization followed by legalization and detailed improvement; every movable object is placed legally | Half-perimeter wirelength, overflow by layer and tile, setup slack by corner with the named wire model |
 | PD-23 | `clockTree` | Clock roots, buffer masters, routing rules, corners, limits for skew, latency, transition and load | Every sink is reached by exactly one path from its root; every limit holds at every corner on the constructed wires. Any tree topology is allowed. An existing tree can be measured again or rebuilt | Arrival, transition and load at each sink and corner; buffers; wire length |

@@ -96,7 +96,7 @@ struct AntennaChecks {
                 }
                 // Addition in a fixed order keeps the last digits of the sums.
                 for piece in pieces.sorted() {
-                    let size = try metal.size(of: piece), root = sets.find(piece)
+                    let size = metal.size(of: piece), root = sets.find(piece)
                     areas[root, default: 0] += Double(size.area) / squareMicron
                     sides[root, default: 0] += Double(size.perimeter) / Double(rules.databaseUnitsPerMicron) * (layer.thickness ?? 0)
                 }

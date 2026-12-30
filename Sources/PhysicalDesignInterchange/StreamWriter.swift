@@ -37,9 +37,10 @@ public struct StreamWriter: Sendable {
     private let format: Format
     private let layers: [String: LayerMapping]
     private let rules: ProcessRules
+    private let budget: ExecutionBudget
 
     /// - Throws: `Refusal` when a process layer is mapped twice.
-    public init(format: Format, layers: [LayerMapping], rules: ProcessRules) throws {
+    public init(format: Format, layers: [LayerMapping], rules: ProcessRules, budget: ExecutionBudget) throws {
         var byName: [String: LayerMapping] = [:]
         for mapping in layers where byName.updateValue(mapping, forKey: mapping.layer) != nil {
             throw Refusal.input("repeated_layer_mapping", field: "parameters.layers", "Layer \(mapping.layer) is mapped twice.",
@@ -48,13 +49,14 @@ public struct StreamWriter: Sendable {
         self.format = format
         self.layers = byName
         self.rules = rules
+        self.budget = budget
     }
 
     /// Returns the stream bytes after they were read back and compared.
     ///
     /// - Parameter layouts: Streams that contain the layout cells of the placed masters.
     public func write(_ state: PhysicalState, layouts: [Data]) throws -> Data {
-        let state = state.canonical()
+        let state = try state.canonical(budget.spend)
         if let instance = state.instances.first(where: { $0.pose == nil }) {
             throw Refusal(.inputContract, code: "unplaced_instance", subject: instance.name,
                           "A layout stream cannot represent an instance without a position.")
@@ -76,14 +78,14 @@ public struct StreamWriter: Sendable {
             throw Refusal(.inputContract, code: "design_name_is_a_cell", subject: state.designName,
                           "A cell layout has the name of the design.")
         }
-        if format == .oasis { cells = cells.map(Self.withoutTextOrientation) }
+        if format == .oasis { cells = try cells.map(withoutTextOrientation) }
         cells.append(try topCell(state))
         // The codec would write the current time where a cell states none.
         if format == .gdsii { cells = cells.map(Self.withStatedTime) }
         let library = IRLibrary(name: state.designName, databaseUnitScale: scale, cells: cells,
                                 createdAt: libraries[0].createdAt ?? Self.unstatedTime, modifiedAt: libraries[0].modifiedAt ?? Self.unstatedTime)
-        let data = try format == .gdsii ? GDSLibraryWriter.write(library) : OASISLibraryWriter.write(library)
-        let stored = try format == .gdsii ? GDSLibraryReader.read(data) : OASISLibraryReader.read(data)
+        let data = try format == .gdsii ? GDSLibraryWriter.write(library, progress: budget.spend) : OASISLibraryWriter.write(library, progress: budget.spend)
+        let stored = try format == .gdsii ? GDSLibraryReader.read(data, progress: budget.spend) : OASISLibraryReader.read(data, progress: budget.spend)
         try compare(library, stored)
         return data
     }
@@ -97,8 +99,8 @@ public struct StreamWriter: Sendable {
 
     private func read(_ data: Data, _ field: String) throws -> IRLibrary {
         do {
-            return try Self.format(of: data) == .oasis ? OASISLibraryReader.read(data) : GDSLibraryReader.read(data)
-        } catch {
+            return try Self.format(of: data) == .oasis ? OASISLibraryReader.read(data, progress: budget.spend) : GDSLibraryReader.read(data, progress: budget.spend)
+        } catch where !ExecutionBudget.isEnd(error) {
             throw Refusal.input("invalid_cell_layout", field: field, "The cell layout cannot be read: \(error)",
                                 correction: "Supply a GDSII or OASIS stream.")
         }
@@ -108,6 +110,7 @@ public struct StreamWriter: Sendable {
         var known: [String: IRCell] = [:]
         for library in libraries {
             for cell in library.cells {
+                try budget.spend(cell.elements.count + 1)
                 if let existing = known[cell.name], existing.elements != cell.elements {
                     throw Refusal.input("repeated_cell_layout", field: "parameters.layouts",
                                         "Two different layouts define \(cell.name).",
@@ -125,6 +128,7 @@ public struct StreamWriter: Sendable {
                                     correction: "Supply the layout of every placed cell.")
             }
             for element in cell.elements {
+                try budget.spend()
                 switch element {
                 case .cellRef(let reference): pending.append(reference.cellName)
                 case .arrayRef(let reference): pending.append(reference.cellName)
@@ -146,9 +150,10 @@ public struct StreamWriter: Sendable {
     }
 
     /// OASIS defines no orientation for names. Their strings, layers and positions stay.
-    private static func withoutTextOrientation(_ cell: IRCell) -> IRCell {
+    private func withoutTextOrientation(_ cell: IRCell) throws -> IRCell {
         var cell = cell
-        cell.elements = cell.elements.map { element in
+        cell.elements = try cell.elements.map { element in
+            try budget.spend()
             guard case .text(var text) = element else { return element }
             text.transform = IRTransform()
             return .text(text)
@@ -161,6 +166,7 @@ public struct StreamWriter: Sendable {
     private func topCell(_ state: PhysicalState) throws -> IRCell {
         var elements: [IRElement] = []
         for instance in state.instances {
+            try budget.spend()
             guard let pose = instance.pose, let master = rules.masters[instance.master] else {
                 throw Refusal(.inputContract, code: "unknown_master", subject: instance.name,
                               "The process defines no master \(instance.master).")
@@ -172,6 +178,7 @@ public struct StreamWriter: Sendable {
                                      uniquingKeysWith: { first, _ in first })
         func add(_ vias: [PhysicalState.Via]) throws {
             for via in vias {
+                try budget.spend()
                 guard let definition = definitions[via.definition] else {
                     throw Refusal(.inputContract, code: "unknown_via", subject: via.definition, "The via has no definition.")
                 }
@@ -184,25 +191,27 @@ public struct StreamWriter: Sendable {
             }
         }
         for net in state.nets {
-            for wire in net.wires { elements.append(try shape(wire.rect, try mapping(wire.layer).drawing)) }
-            for patch in net.patches { elements.append(try shape(patch.rect, try mapping(patch.layer).drawing)) }
+            try budget.spend()
+            for wire in net.wires { try budget.spend(); elements.append(try shape(wire.rect, try mapping(wire.layer).drawing)) }
+            for patch in net.patches { try budget.spend(); elements.append(try shape(patch.rect, try mapping(patch.layer).drawing)) }
             try add(net.vias)
             if let wire = net.wires.first, !net.terminals.contains(where: { if case .port = $0 { true } else { false } }) {
                 try label(net.name, wire.layer, wire.rect, isRequired: false, to: &elements)
             }
         }
         for net in state.supplyNets {
-            for metal in net.shapes { elements.append(try shape(metal.rect, try mapping(metal.layer).drawing)) }
+            for metal in net.shapes { try budget.spend(); elements.append(try shape(metal.rect, try mapping(metal.layer).drawing)) }
             try add(net.vias)
             for source in net.sources { try pin(net.name, source, to: &elements) }
         }
         for port in state.ports {
             for metal in port.shapes {
+                try budget.spend()
                 elements.append(try shape(metal.rect, try mapping(metal.layer).drawing))
                 try pin(port.name, metal, to: &elements)
             }
         }
-        for metal in state.fill { elements.append(try shape(metal.rect, try mapping(metal.layer).drawing)) }
+        for metal in state.fill { try budget.spend(); elements.append(try shape(metal.rect, try mapping(metal.layer).drawing)) }
         return IRCell(name: state.designName, elements: elements)
     }
 
@@ -272,14 +281,15 @@ public struct StreamWriter: Sendable {
         }
         let cells = Dictionary(stored.cells.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         for cell in written.cells {
-            guard let other = cells[cell.name], Self.census(cell) == Self.census(other) else { throw mismatch(cell.name) }
+            guard let other = cells[cell.name], try census(cell) == census(other) else { throw mismatch(cell.name) }
         }
     }
 
     private func mismatch(_ cell: String) -> StreamMismatch { StreamMismatch(cell: cell) }
 
-    private static func census(_ cell: IRCell) -> [IRElement: Int] {
-        cell.elements.reduce(into: [:]) { counts, element in
+    private func census(_ cell: IRCell) throws -> [IRElement: Int] {
+        try cell.elements.reduce(into: [:]) { counts, element in
+            try budget.spend()
             var element = element
             // A closed boundary can start at any of its corners.
             if case .boundary(var boundary) = element {

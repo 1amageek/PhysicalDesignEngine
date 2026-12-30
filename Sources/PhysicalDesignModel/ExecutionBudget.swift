@@ -60,6 +60,11 @@ public final class ExecutionBudget: Sendable {
         }
     }
 
+    /// Returns whether an error ended an execution at a limit or by cancellation.
+    ///
+    /// Such an error says nothing about the input that was processed.
+    public static func isEnd(_ error: any Error) -> Bool { error is Exhausted || error is CancellationError }
+
     /// The memory of the process as the kernel accounts it.
     public static func memoryFootprint() throws -> Int64 {
         var info = task_vm_info_data_t()

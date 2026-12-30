@@ -15,6 +15,7 @@ public enum Terminal: Sendable, Hashable, Codable, Comparable {
     private enum CodingKeys: String, CodingKey { case port, instance, pin }
 
     public init(from decoder: any Decoder) throws {
+        try decoder.spendWork()
         let values = try decoder.container(keyedBy: CodingKeys.self)
         if let port = try values.decodeIfPresent(String.self, forKey: .port) {
             self = .port(port)
@@ -25,6 +26,7 @@ public enum Terminal: Sendable, Hashable, Codable, Comparable {
     }
 
     public func encode(to encoder: any Encoder) throws {
+        try encoder.spendWork()
         var values = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .port(let name): try values.encode(name, forKey: .port)

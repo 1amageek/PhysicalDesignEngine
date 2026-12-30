@@ -73,11 +73,10 @@ source-bound geometry/view validation. Electrical composition is owned by the
 
 ## Exact LogicEngine Retirement Adoption
 
-Package.swift adopts LogicEngine `57615d4`, which retires metadata execution APIs
-and their discovery fields. This module consumes the unchanged current Runtime
+Package.swift pins the adopted LogicEngine revision. LogicEngine has no metadata execution APIs
+and no discovery fields since `57615d4`. This module consumes the unchanged current Runtime
 checked-synthesis owner; the fixture exercises the unchanged Core artifact store.
-No retired graph DTO or engine participates in the selected path. Physical production and test Swift sources
-remain unchanged from `2af4aa9`.
+No retired graph DTO or engine participates in the selected path.
 
 The exact normal dependency graph is exercised through the existing
 `checkedSourceNetlistAdmitsExactPhysicalConnectivityAndRejectsMutations` test:

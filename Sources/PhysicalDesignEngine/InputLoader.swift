@@ -10,6 +10,7 @@ import PhysicalDesignPublication
 /// Reads exact input files below one project root.
 struct InputLoader {
     let root: URL
+    let budget: ExecutionBudget
 
     /// The verified sources of one request.
     struct Inputs {
@@ -39,8 +40,8 @@ struct InputLoader {
         let cells = try request.process.cells.enumerated().map { index, asset in
             try lef(self.asset(asset, manifest, directory, formats: [.lef], field: "process.cells[\(index)]").data, "process.cells[\(index)]")
         }
-        let rules = try ProcessCompiler().compile(technology: technology, cells: cells)
-        let design = try NetlistReader().read(netlist, top: request.design.top)
+        let rules = try ProcessCompiler().compile(technology: technology, cells: cells, budget: budget)
+        let design = try NetlistReader(budget: budget).read(netlist, top: request.design.top)
         return Inputs(rules: rules, design: design, manifest: manifest, manifestDirectory: directory)
     }
 
@@ -80,23 +81,24 @@ struct InputLoader {
             throw Refusal.input("input_path", field: field, "\(file.path) leads outside the project root.",
                                 correction: "Supply a file below the project root.")
         }
-        let data: Data
         do {
-            data = try Data(contentsOf: resolved)
-        } catch {
-            throw Refusal.input("missing_input", field: field, "\(file.path) cannot be read.", correction: "Supply an existing file.")
+            let source = try RegularFile(path: resolved.path, followsLink: false)
+            // Another size decides without reading the file.
+            if source.byteCount == file.byteCount {
+                let data = try source.contents(budget.spend)
+                if Int64(data.count) == file.byteCount, try ObjectID(of: data, budget.spend) == file.sha256 { return data }
+            }
+        } catch is PublicationError {
+            throw Refusal.input("missing_input", field: field, "\(file.path) cannot be read as a file.", correction: "Supply an existing file.")
         }
-        guard Int64(data.count) == file.byteCount, ObjectID(of: data) == file.sha256 else {
-            throw Refusal.input("input_identity", field: field, "\(file.path) has other bytes than the reference states.",
-                                correction: "Supply the size and SHA-256 digest of the current file.")
-        }
-        return data
+        throw Refusal.input("input_identity", field: field, "\(file.path) has other bytes than the reference states.",
+                            correction: "Supply the size and SHA-256 digest of the current file.")
     }
 
     private func lef(_ data: Data, _ field: String) throws -> LEFDocument {
         do {
-            return try LEFLibraryReader.read(data)
-        } catch {
+            return try LEFLibraryReader.read(data, progress: budget.spend)
+        } catch where !ExecutionBudget.isEnd(error) {
             throw Refusal(.unsupportedStatement, code: "unreadable_process_view", subject: field, "The LEF view cannot be read: \(error)")
         }
     }
