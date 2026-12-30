@@ -1,0 +1,314 @@
+import DEF
+import Foundation
+import LayoutIR
+import PhysicalDesignModel
+
+/// Reads a DEF source into a state without dropping a statement.
+public struct DEFReader: Sendable {
+    /// A shape at which a supply net is supplied from outside. DEF does not state it.
+    public struct SupplySource: Sendable, Hashable, Codable {
+        public var net: String
+        public var layer: String
+        public var rect: Rect
+        public init(net: String, layer: String, rect: Rect) {
+            self.net = net
+            self.layer = layer
+            self.rect = rect
+        }
+    }
+
+    private let rules: ProcessRules
+
+    public init(rules: ProcessRules) {
+        self.rules = rules
+    }
+
+    /// - Throws: `Refusal` when the source has a syntax error or a statement that the state cannot hold.
+    public func read(_ data: Data, core: Rect, tapRule: PhysicalState.TapRule?, domains: [PhysicalState.Domain],
+                     supplySources: [SupplySource]) throws -> PhysicalState {
+        let document: DEFDocument
+        do {
+            document = try DEFLibraryReader.read(data)
+        } catch {
+            throw Refusal.input("invalid_def", field: "parameters.source", "The DEF source cannot be read: \(error)",
+                                correction: "Supply a DEF source without syntax errors.")
+        }
+        try requireEveryToken(of: data, in: document)
+        guard document.dbuPerMicron == Double(rules.databaseUnitsPerMicron) else {
+            throw unsupported("database_units", "UNITS", "The DEF source and the technology view have different database units.")
+        }
+        guard document.properties.isEmpty, document.propertyDefinitions.isEmpty, document.gcellGrids.isEmpty else {
+            throw unsupported("unsupported_statement", "PROPERTY, GCELLGRID", "The state cannot hold properties or global routing cells.")
+        }
+        guard let area = document.dieArea, area.isRectangular, let box = area.boundingBox else {
+            throw unsupported("die_area", "DIEAREA", "The die must be a rectangle.")
+        }
+        var state = PhysicalState(designName: document.designName, databaseUnitsPerMicron: rules.databaseUnitsPerMicron,
+                                  die: Rect(Int64(box.x1), Int64(box.y1), Int64(box.x2), Int64(box.y2)), core: core)
+        state.tapRule = tapRule
+        state.domains = domains
+        state.rows = try document.rows.map(row)
+        state.tracks = document.tracks.flatMap { track in
+            track.layerNames.map {
+                PhysicalState.Tracks(layer: $0, axis: track.direction == .x ? .x : .y, start: Int64(track.start),
+                                     step: Int64(track.step), count: Int64(track.numTracks))
+            }
+        }
+        state.viaDefinitions = try document.viaDefs.map(via)
+        state.regions = try regions(document)
+        state.blockages = try document.blockages.flatMap { blockage in
+            guard blockage.component == nil, !blockage.pushdown, blockage.polygons.isEmpty,
+                  (blockage.blockageType == .routing) == (blockage.layerName != nil) else {
+                throw unsupported("unsupported_blockage", "BLOCKAGES", "Only rectangles for placement or one layer are supported.")
+            }
+            return blockage.rects.map { PhysicalState.Blockage(layer: blockage.layerName, rect: Self.rect($0)) }
+        }
+        state.instances = try document.components.map(instance)
+        state.ports = try document.pins.map(port)
+        state.nets = try document.nets.map(net)
+        try setParents(&state)
+        try setSupply(&state, document.specialNets, supplySources)
+        state.fill = try document.fills.flatMap { fill in
+            guard fill.polygons.isEmpty, !fill.opc else {
+                throw unsupported("unsupported_fill", "FILLS", "Only rectangles without OPC are supported.")
+            }
+            return fill.rects.map { LayerRect(fill.layerName, Self.rect($0)) }
+        }
+        return state.canonical()
+    }
+
+    // MARK: Completeness
+
+    /// The codec skips tokens that it does not know. A second encoding shows which ones it lost.
+    private func requireEveryToken(of data: Data, in document: DEFDocument) throws {
+        func census(_ data: Data) -> [String: Int] {
+            DEFTokenizer.tokenize(String(decoding: data, as: UTF8.self)).reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        }
+        let written: Data
+        do {
+            written = try DEFLibraryWriter.write(document)
+        } catch {
+            throw unsupported("unsupported_statement", "DEF", "A statement cannot be represented: \(error)")
+        }
+        let source = census(data), known = census(written)
+        if let lost = source.keys.sorted().first(where: { source[$0, default: 0] > known[$0, default: 0] }) {
+            throw unsupported("unsupported_statement", lost, "The DEF source contains \(lost) in a place that is not supported.")
+        }
+    }
+
+    private func unsupported(_ code: String, _ subject: String, _ message: String) -> Refusal {
+        Refusal(.unsupportedStatement, code: code, subject: subject, message)
+    }
+
+    // MARK: Frame
+
+    private func row(_ row: DEFRow) throws -> PhysicalState.Row {
+        guard let site = rules.sites[row.siteName] else {
+            throw unsupported("unknown_site", row.rowName, "The process has no site \(row.siteName).")
+        }
+        guard row.numY == 1, row.numX == 1 || Int64(row.stepX) == site.width else {
+            throw unsupported("unsupported_row", row.rowName, "Only horizontal rows with abutted sites are supported.")
+        }
+        return .init(name: row.rowName, site: row.siteName, origin: Point(Int64(row.originX), Int64(row.originY)),
+                     orientation: Self.orientation(row.orientation), count: Int64(row.numX))
+    }
+
+    private func via(_ via: DEFViaDef) throws -> ViaDefinition {
+        let layers = via.layers.compactMap { layer in rules.layerIndex(layer.layerName).map { ($0, layer) } }.sorted { $0.0 < $1.0 }
+        guard via.viaRule == nil, layers.count == 3, via.layers.count == 3, layers[0].1.rects.count == 1, layers[2].1.rects.count == 1,
+              rules.layers[layers[1].0].kind == .cut, !layers[1].1.rects.isEmpty else {
+            throw unsupported("unsupported_via", via.name, "Only fixed vias with one rectangle on each routing layer are supported.")
+        }
+        return ViaDefinition(name: via.name, lower: LayerRect(layers[0].1.layerName, Self.rect(layers[0].1.rects[0])),
+                             cutLayer: layers[1].1.layerName, cuts: layers[1].1.rects.map(Self.rect),
+                             upper: LayerRect(layers[2].1.layerName, Self.rect(layers[2].1.rects[0])))
+    }
+
+    private func regions(_ document: DEFDocument) throws -> [PhysicalState.Region] {
+        var instances: [String: [String]] = [:]
+        for group in document.groups {
+            guard let region = group.region, group.properties.isEmpty, !group.components.contains(where: { $0.contains("*") }) else {
+                throw unsupported("unsupported_group", group.name, "Only groups of named components in a region are supported.")
+            }
+            instances[region, default: []] += group.components
+        }
+        for component in document.components { if let region = component.region { instances[region, default: []].append(component.name) } }
+        let regions = try document.regions.map { region in
+            guard region.regionType == .fence else {
+                throw unsupported("unsupported_region", region.name, "Only regions of type FENCE are supported.")
+            }
+            return PhysicalState.Region(name: region.name, rects: region.rects.map(Self.rect),
+                                        instances: Set(instances.removeValue(forKey: region.name) ?? []).sorted())
+        }
+        if let unknown = instances.keys.min() { throw unsupported("unknown_region", unknown, "The region is not defined.") }
+        return regions
+    }
+
+    // MARK: Objects
+
+    private func instance(_ component: DEFComponent) throws -> PhysicalState.Instance {
+        guard component.properties.isEmpty, component.weight == nil, component.placementStatus != .cover else {
+            throw unsupported("unsupported_component", component.name, "Weights, properties and COVER are not supported.")
+        }
+        let origin: PhysicalState.Instance.Origin
+        switch component.source {
+        case nil, "NETLIST": origin = .mapped
+        case "TIMING": origin = .buffer
+        case "DIST": origin = .physicalOnly
+        case let source?: throw unsupported("unsupported_component", component.name, "SOURCE \(source) is not supported.")
+        }
+        let isPlaced = component.placementStatus == .placed || component.placementStatus == .fixed
+        return .init(name: component.name, master: component.macro,
+                     pose: isPlaced ? .init(at: Point(Int64(component.x), Int64(component.y)),
+                                            orientation: Self.orientation(component.orientation)) : nil,
+                     isFixed: component.placementStatus == .fixed, origin: origin,
+                     reason: origin == .mapped ? "" : "DEF SOURCE \(component.source ?? "")")
+    }
+
+    private func port(_ pin: DEFPin) throws -> PhysicalState.Port {
+        guard pin.properties.isEmpty, !pin.special, !pin.layerRects.isEmpty,
+              pin.layerRects.allSatisfy({ !$0.rects.isEmpty }),
+              pin.placementStatus == .placed || pin.placementStatus == .fixed else {
+            throw unsupported("unsupported_pin", pin.name, "Only placed signal pins with rectangles are supported.")
+        }
+        let direction: PortDirection = switch pin.direction {
+        case .input: .input
+        case .output: .output
+        case .feedthru: .feedthrough
+        case .inout_: .bidirectional
+        case nil: throw unsupported("unsupported_pin", pin.name, "The pin has no direction.")
+        }
+        // Pin rectangles turn about the pin position, not about an outline.
+        let orientation = Self.orientation(pin.orientation)
+        let center = orientation.apply(Point(0, 0), width: 0, height: 0)
+        let shapes = pin.layerRects.flatMap { layer in
+            layer.rects.map { rect in
+                LayerRect(layer.layerName, orientation.apply(Self.rect(rect), width: 0, height: 0)
+                    .offset(by: Point(Int64(pin.x) - center.x, Int64(pin.y) - center.y)))
+            }
+        }
+        return .init(name: pin.name, direction: direction, shapes: shapes)
+    }
+
+    private func net(_ net: DEFNet) throws -> PhysicalState.Net {
+        guard net.properties.isEmpty else { throw unsupported("unsupported_net", net.name, "Net properties are not supported.") }
+        var wires: [PhysicalState.Wire] = [], vias: [PhysicalState.Via] = []
+        for route in net.routing {
+            guard !route.taper, route.style == nil, route.status == .routed || route.status == .new_, route.viaOrientation == .n,
+                  let width = rules.layer(route.layerName)?.width, !route.points.isEmpty else {
+                throw unsupported("unsupported_route", net.name, "Only ROUTED wires of the default width with unrotated vias are supported.")
+            }
+            // An omitted extension is half the wire width.
+            func end(_ index: Int) -> Int64 {
+                route.pointExtensions.indices.contains(index) ? route.pointExtensions[index].map(Int64.init) ?? width / 2 : width / 2
+            }
+            for index in route.points.indices.dropFirst() {
+                wires.append(.init(layer: route.layerName, from: Self.point(route.points[index - 1]), to: Self.point(route.points[index]),
+                                   width: width, fromExtension: end(index - 1), toExtension: end(index)))
+            }
+            if let via = route.viaName, let last = route.points.last { vias.append(.init(definition: via, at: Self.point(last))) }
+        }
+        let terminals = net.connections.map { connection -> Terminal in
+            connection.componentName == "PIN" ? .port(connection.pinName)
+                : .pin(instance: connection.componentName, pin: connection.pinName)
+        }
+        // The checker compares the recorded state with the shapes.
+        let state: PhysicalState.Net.State = terminals.count < 2 ? .connected : wires.isEmpty && vias.isEmpty ? .unrouted : .connected
+        return .init(name: net.name, terminals: terminals.sorted(), state: state, wires: wires, vias: vias)
+    }
+
+    /// The parent of a buffer's output net is its input net.
+    private func setParents(_ state: inout PhysicalState) throws {
+        let buffers = Dictionary(state.instances.filter { $0.origin == .buffer }.map { ($0.name, $0.master) }, uniquingKeysWith: { first, _ in first })
+        guard !buffers.isEmpty else { return }
+        var inputs: [String: String] = [:], outputs: [String: String] = [:]
+        for net in state.nets {
+            for case .pin(let instance, let pin) in net.terminals {
+                guard let master = buffers[instance] else { continue }
+                switch rules.masters[master]?.pins.first(where: { $0.name == pin })?.direction {
+                case .input: inputs[instance] = net.name
+                case .output: outputs[net.name] = instance
+                case .bidirectional, .feedthrough, nil:
+                    throw unsupported("unsupported_buffer", instance, "Pin \(pin) of the buffer is neither an input nor an output.")
+                }
+            }
+        }
+        for index in state.nets.indices { state.nets[index].parent = outputs[state.nets[index].name].flatMap { inputs[$0] } }
+    }
+
+    // MARK: Supply
+
+    private func setSupply(_ state: inout PhysicalState, _ nets: [DEFSpecialNet], _ sources: [SupplySource]) throws {
+        let names = Set(nets.map(\.name))
+        if let unknown = sources.first(where: { !names.contains($0.net) }) {
+            throw Refusal.input("unknown_supply", field: "parameters.supplySources", "\(unknown.net) is no special net of the DEF source.",
+                                correction: "Name supply nets of the DEF source.")
+        }
+        state.supplyNets = try nets.map { net in
+            guard net.use == .power || net.use == .ground, net.properties.isEmpty, net.source == nil, net.weight == nil else {
+                throw unsupported("unsupported_special_net", net.name, "Only power and ground nets are supported.")
+            }
+            var shapes: [PhysicalState.SupplyNet.Shape] = [], vias: [PhysicalState.Via] = []
+            for segment in net.routing {
+                guard segment.status == .routed || segment.status == .new_, segment.width % 2 == 0 else {
+                    throw unsupported("unsupported_route", net.name, "Only ROUTED segments of even width are supported.")
+                }
+                let role: PhysicalState.SupplyNet.Shape.Role = switch segment.shape {
+                case .followpin: .rail
+                case .stripe: .strap
+                case nil: .patch
+                case let shape?: throw unsupported("unsupported_route", net.name, "SHAPE \(shape.rawValue) is not supported.")
+                }
+                var previous: (point: Point, ext: Int64)?
+                for item in segment.points {
+                    if let via = item.viaName {
+                        guard let at = previous?.point, item.viaOrientation ?? .n == .n else {
+                            throw unsupported("unsupported_route", net.name, "A via needs a position and no rotation.")
+                        }
+                        vias.append(.init(definition: via, at: at))
+                        continue
+                    }
+                    guard let x = item.x.map(Int64.init) ?? previous?.point.x, let y = item.y.map(Int64.init) ?? previous?.point.y else {
+                        throw unsupported("unsupported_route", net.name, "The first point of a segment has no coordinate.")
+                    }
+                    let next = (point: Point(x, y), ext: item.ext.map(Int64.init) ?? 0)
+                    if let previous {
+                        let wire = PhysicalState.Wire(layer: segment.layerName, from: previous.point, to: next.point, width: Int64(segment.width),
+                                                      fromExtension: previous.ext, toExtension: next.ext)
+                        guard previous.point.x == x || previous.point.y == y else {
+                            throw unsupported("unsupported_route", net.name, "Diagonal segments are not supported.")
+                        }
+                        shapes.append(.init(layer: segment.layerName, rect: wire.rect, role: role))
+                    }
+                    previous = next
+                }
+            }
+            // Connections by wildcard repeat the pin rules of the domains.
+            guard net.connections.allSatisfy({ connection in
+                connection.componentName == "*" && state.domains.contains { $0.pinNets[connection.pinName] == net.name }
+            }) else {
+                throw unsupported("unsupported_special_net", net.name, "Connections must repeat the pin rules of parameters.domains.")
+            }
+            return .init(name: net.name, use: net.use == .power ? .power : .ground,
+                         sources: sources.filter { $0.net == net.name }.map { LayerRect($0.layer, $0.rect) }, shapes: shapes, vias: vias)
+        }
+    }
+
+    // MARK: Values
+
+    private static func rect(_ rect: DEFRect) -> Rect { Rect(Int64(rect.x1), Int64(rect.y1), Int64(rect.x2), Int64(rect.y2)) }
+    private static func point(_ point: IRPoint) -> Point { Point(Int64(point.x), Int64(point.y)) }
+
+    static func orientation(_ orientation: DEFOrientation) -> Orientation {
+        switch orientation {
+        case .n: .n
+        case .s: .s
+        case .e: .e
+        case .w: .w
+        case .fn: .fn
+        case .fs: .fs
+        case .fe: .fe
+        case .fw: .fw
+        }
+    }
+}

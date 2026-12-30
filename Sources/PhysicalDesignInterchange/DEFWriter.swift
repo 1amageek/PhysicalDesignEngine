@@ -1,0 +1,207 @@
+import DEF
+import Foundation
+import LayoutIR
+import PhysicalDesignModel
+
+/// Writes a state as DEF and compares the bytes with the state after reading them back.
+///
+/// DEF has no statement for the core outline, supply sources, the tap rule and the
+/// reason of an inserted cell. An import receives these values from its request.
+public struct DEFWriter: Sendable {
+    let rules: ProcessRules
+
+    public init(rules: ProcessRules) { self.rules = rules }
+
+    /// - Throws: `Refusal` when DEF cannot express a part of the state.
+    public func write(_ state: PhysicalState) throws -> Data {
+        let document = try document(state)
+        let data = try DEFLibraryWriter.write(document)
+        let stored = try DEFLibraryReader.read(data)
+        guard try DEFLibraryWriter.write(stored) == data else { throw StreamMismatch(cell: "\(state.designName) bytes") }
+        let parts: [(String, Bool)] = [
+            ("rows", stored.rows == document.rows), ("tracks", stored.tracks == document.tracks),
+            ("vias", stored.viaDefs == document.viaDefs), ("regions", stored.regions == document.regions),
+            ("groups", stored.groups == document.groups), ("blockages", stored.blockages == document.blockages),
+            ("components", stored.components == document.components), ("pins", stored.pins == document.pins),
+            ("nets", stored.nets == document.nets), ("specialNets", stored.specialNets == document.specialNets),
+            ("fills", stored.fills == document.fills), ("dieArea", stored.dieArea == document.dieArea),
+        ]
+        if let part = parts.first(where: { !$0.1 }) { throw StreamMismatch(cell: "\(state.designName) \(part.0)") }
+        return data
+    }
+
+    private func document(_ state: PhysicalState) throws -> DEFDocument {
+        var document = DEFDocument(version: "5.8", designName: state.designName, dbuPerMicron: Double(state.databaseUnitsPerMicron))
+        document.busbitChars = "[]"
+        document.dividerChar = "/"
+        document.dieArea = DEFDieArea(points: [try point(Point(state.die.x0, state.die.y0)), try point(Point(state.die.x1, state.die.y1))])
+        document.rows = try state.rows.map { row in
+            guard let site = rules.sites[row.site] else { throw inexpressible("unknown_site", row.name, "The row has no known site.") }
+            return DEFRow(rowName: row.name, siteName: row.site, originX: try value(row.origin.x), originY: try value(row.origin.y),
+                          orientation: Self.orientation(row.orientation), numX: try value(row.count), numY: 1,
+                          stepX: try value(site.width), stepY: 0)
+        }
+        document.tracks = try state.tracks.map {
+            DEFTrack(direction: $0.axis == .x ? .x : .y, start: try value($0.start), numTracks: try value($0.count),
+                     step: try value($0.step), layerNames: [$0.layer])
+        }
+        document.viaDefs = try state.viaDefinitions.map { via in
+            DEFViaDef(name: via.name, layers: [
+                DEFViaLayer(layerName: via.lower.layer, rects: [try rect(via.lower.rect)]),
+                DEFViaLayer(layerName: via.cutLayer, rects: try via.cuts.map(rect)),
+                DEFViaLayer(layerName: via.upper.layer, rects: [try rect(via.upper.rect)]),
+            ])
+        }
+        document.regions = try state.regions.map { DEFRegion(name: $0.name, rects: try $0.rects.map(rect), regionType: .fence) }
+        document.groups = try state.regions.map { DEFGroup(name: $0.name, components: try $0.instances.map(token), region: $0.name) }
+        document.blockages = try state.blockages.map {
+            DEFBlockage(blockageType: $0.layer == nil ? .placement : .routing, layerName: $0.layer, component: nil, pushdown: false,
+                        rects: [try rect($0.rect)], polygons: [])
+        }
+        document.components = try state.instances.map { instance in
+            let source = switch instance.origin {
+            case .mapped: "NETLIST"
+            case .buffer: "TIMING"
+            case .physicalOnly: "DIST"
+            }
+            guard let pose = instance.pose else {
+                return DEFComponent(name: try token(instance.name), macro: instance.master, x: 0, y: 0, orientation: .n,
+                                    placementStatus: .unplaced, source: source)
+            }
+            return DEFComponent(name: try token(instance.name), macro: instance.master, x: try value(pose.at.x), y: try value(pose.at.y),
+                                orientation: Self.orientation(pose.orientation), placementStatus: instance.isFixed ? .fixed : .placed,
+                                source: source)
+        }
+        var netOfPort: [String: String] = [:]
+        for net in state.nets { for case .port(let name) in net.terminals { netOfPort[name] = net.name } }
+        document.pins = try state.ports.map { port in
+            guard let net = netOfPort[port.name], let first = port.shapes.first else {
+                throw inexpressible("port_without_net", port.name, "DEF needs a net and metal for each port.")
+            }
+            let center = first.rect.center
+            let direction: DEFPin.Direction = switch port.direction {
+            case .input: .input
+            case .output: .output
+            case .bidirectional: .inout_
+            case .feedthrough: .feedthru
+            }
+            var pin = DEFPin(name: try token(port.name), direction: direction, netName: try token(net))
+            pin.use = .signal
+            // The codec names the last layer again beside the rectangles.
+            pin.layerName = port.shapes.last?.layer
+            pin.x = try value(center.x)
+            pin.y = try value(center.y)
+            pin.placementStatus = .fixed
+            pin.layerRects = try port.shapes.map {
+                DEFPinLayerRect(layerName: $0.layer, rects: [try rect($0.rect.offset(by: Point(-center.x, -center.y)))])
+            }
+            return pin
+        }
+        let vias = rules.vias.merging(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+            .mapValues(\.lower.layer)
+        document.nets = try state.nets.map { try net($0, vias: vias) }
+        document.specialNets = try state.supplyNets.map { try supplyNet($0, vias: vias) }
+        document.fills = try state.fill.map { DEFFill(layerName: $0.layer, rects: [try rect($0.rect)], polygons: [], opc: false) }
+        return document
+    }
+
+    private func net(_ net: PhysicalState.Net, vias: [String: String]) throws -> DEFNet {
+        guard net.guides.isEmpty else {
+            throw inexpressible("guides_in_def", net.name, "DEF has no statement for routing guides.")
+        }
+        var routing: [DEFRouteWire] = []
+        func status() -> DEFRouteWire.RouteStatus { routing.isEmpty ? .routed : .new_ }
+        for wire in net.wires {
+            guard wire.width == rules.layer(wire.layer)?.width else {
+                throw inexpressible("wire_width_in_def", net.name, "A DEF net without a nondefault rule uses the default width of \(wire.layer).")
+            }
+            routing.append(DEFRouteWire(status: status(), layerName: wire.layer, points: [try point(wire.from), try point(wire.to)],
+                                        pointExtensions: [try value(wire.fromExtension), try value(wire.toExtension)]))
+        }
+        for via in net.vias {
+            routing.append(DEFRouteWire(status: status(), layerName: try lower(of: via, vias), points: [try point(via.at)], viaName: via.definition,
+                                        pointExtensions: [nil]))
+        }
+        return DEFNet(name: try token(net.name), connections: try net.terminals.map { terminal in
+            switch terminal {
+            case .port(let name): DEFConnection(componentName: "PIN", pinName: try token(name))
+            case .pin(let instance, let pin): DEFConnection(componentName: try token(instance), pinName: pin)
+            }
+        }, use: .signal, routing: routing)
+    }
+
+    private func supplyNet(_ net: PhysicalState.SupplyNet, vias: [String: String]) throws -> DEFSpecialNet {
+        var routing: [DEFRouteSegment] = []
+        func status() -> DEFRouteSegment.RouteStatus { routing.isEmpty ? .routed : .new_ }
+        for metal in net.shapes {
+            let rect = metal.rect
+            let isHorizontal = rect.width >= rect.height
+            let width = isHorizontal ? rect.height : rect.width
+            guard width % 2 == 0 else {
+                throw inexpressible("odd_width_in_def", net.name, "A DEF wire of odd width has no center line in database units.")
+            }
+            let points = isHorizontal ? [Point(rect.x0, rect.y0 + width / 2), Point(rect.x1, rect.y0 + width / 2)]
+                : [Point(rect.x0 + width / 2, rect.y0), Point(rect.x0 + width / 2, rect.y1)]
+            let shape: DEFRouteSegment.RouteShape? = switch metal.role {
+            case .rail: .followpin
+            case .strap: .stripe
+            case .patch: nil
+            }
+            routing.append(DEFRouteSegment(status: status(), layerName: metal.layer, width: try value(width),
+                                           points: try points.map { DEFRoutePoint(x: try value($0.x), y: try value($0.y)) }, shape: shape))
+        }
+        for via in net.vias {
+            routing.append(DEFRouteSegment(status: status(), layerName: try lower(of: via, vias), width: 0,
+                                           points: [DEFRoutePoint(x: try value(via.at.x), y: try value(via.at.y)),
+                                                    DEFRoutePoint(viaName: via.definition)]))
+        }
+        return DEFSpecialNet(name: try token(net.name), connections: [], use: net.use == .power ? .power : .ground, routing: routing)
+    }
+
+    private func lower(of via: PhysicalState.Via, _ vias: [String: String]) throws -> String {
+        guard let layer = vias[via.definition] else {
+            throw inexpressible("unknown_via", via.definition, "The via has no definition.")
+        }
+        return layer
+    }
+
+    // MARK: Values
+
+    /// Returns a name that DEF tokens can carry without a change.
+    private func token(_ name: String) throws -> String {
+        let isSafe = !name.isEmpty && !["-", "+", "*", ";", "PIN"].contains(name)
+            && name.utf8.allSatisfy { $0 > 32 && $0 != 127 && ![34, 35, 40, 41, 59, 92].contains($0) }
+        guard isSafe else { throw inexpressible("name_in_def", name, "The name contains a character that separates DEF tokens.") }
+        return name
+    }
+
+    private func value(_ value: Int64) throws -> Int32 {
+        guard let result = Int32(exactly: value) else {
+            throw inexpressible("coordinate_range", "\(value)", "The value does not fit into the DEF codec.")
+        }
+        return result
+    }
+
+    private func point(_ point: Point) throws -> IRPoint { IRPoint(x: try value(point.x), y: try value(point.y)) }
+
+    private func rect(_ rect: Rect) throws -> DEFRect {
+        DEFRect(x1: try value(rect.x0), y1: try value(rect.y0), x2: try value(rect.x1), y2: try value(rect.y1))
+    }
+
+    private func inexpressible(_ code: String, _ subject: String, _ message: String) -> Refusal {
+        Refusal(.unsupportedStatement, code: code, subject: subject, message)
+    }
+
+    static func orientation(_ orientation: Orientation) -> DEFOrientation {
+        switch orientation {
+        case .n: .n
+        case .s: .s
+        case .e: .e
+        case .w: .w
+        case .fn: .fn
+        case .fs: .fs
+        case .fe: .fe
+        case .fw: .fw
+        }
+    }
+}
