@@ -24,6 +24,8 @@ P = {
    straps=[("TopMetal1", 2200, 75600, 13600), ("TopMetal2", 2200, 75600, 13600)],
    conn=[("Metal4", "TopMetal1", ["via4Array", "viaTop1Array"]), ("Metal1", "TopMetal1", ["via1Array", "via2Array", "via3Array", "via4Array", "viaTop1Array"]), ("TopMetal1", "TopMetal2", ["viaTop2Array"])], source="TopMetal2")}
 LAYOUTS = {"ihp-sg13g2": ["sg13g2_stdcell.gds", "RM_IHPSG13_1P_64x64_c2_bm_bist.gds"], "sky130hd": ["sky130_fd_sc_hd.gds", "sky130_sram_1kbyte_1rw1r_32x256_8.gds"]}
+LIBRARIES = {"ihp-sg13g2": ["sg13g2_stdcell_typ_1p20V_25C.lib", "RM_IHPSG13_1P_64x64_c2_bm_bist_typ_1p20V_25C.lib"],
+             "sky130hd": ["sky130_fd_sc_hd__tt_025C_1v80.lib", "sky130_sram_1kbyte_1rw1r_32x256_8_TT_1p8V_25C.lib"]}
 UTIL = {"sky130hd": dict(gcd=38, aes=35, riscv32i=45, ibex=50, jpeg=50, tinyRocket=45), "ihp-sg13g2": dict(gcd=20, aes=60, riscv32i=60, ibex=70, jpeg=50, tinyRocket=45)}
 
 def ref(root, path):
@@ -48,6 +50,10 @@ def execute(key):
     for i, f in enumerate(LAYOUTS[platform]):
         shutil.copy(sources / f, root / "process" / f"layout{i}.gds"); r = ref(root, f"process/layout{i}.gds")
         assets.append({"assetID": f"layout{i}", "role": "gdsii", "kind": "layout", "format": "gdsii", "path": f"layout{i}.gds", "required": True, "sha256": r["sha256"], "byteCount": r["byteCount"], "cornerIDs": [], "metadata": {}})
+    for i, f in enumerate(LIBRARIES[platform]):
+        shutil.copy(sources / f, root / "process" / f"timing{i}.lib"); r = ref(root, f"process/timing{i}.lib")
+        assets.append({"assetID": f"timing{i}", "role": "liberty", "kind": "timing-library", "format": "liberty", "path": f"timing{i}.lib", "required": True, "sha256": r["sha256"], "byteCount": r["byteCount"], "cornerIDs": [], "metadata": {}})
+    shutil.copy(netlists / key / "mapped.sdc", root / "design.sdc")
     (root / "process/manifest.json").write_text(json.dumps({"schemaVersion": 1, "processID": platform, "version": "1", "assets": assets, "layers": [], "devices": [], "corners": [], "crossViewMappings": [], "metadata": {}}))
     ports = []
     body = text.split("endmodule")[0]
