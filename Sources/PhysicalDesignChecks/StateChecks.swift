@@ -77,13 +77,14 @@ struct StateChecks {
             }
         }
         for net in state.nets {
-            try budget.spend(net.wires.count + net.vias.count + 1)
+            try budget.spend(net.wires.count + net.patches.count + net.vias.count + 1)
             for wire in net.wires {
                 if wire.from.x != wire.to.x, wire.from.y != wire.to.y {
                     log.add(.init(rule: "axisParallelWire", objects: [net.name], layer: wire.layer))
                 }
                 metal(LayerRect(wire.layer, wire.rect), net.name)
             }
+            for patch in net.patches { metal(patch, net.name) }
             for guide in net.guides { layer(guide.layer, .routing, net.name) }
             vias(net.vias, net.name)
         }
@@ -265,7 +266,10 @@ struct StateChecks {
             }
         }
         for port in state.ports { for shape in port.shapes { inside(shape.rect, state.die, port.name, "insideDie", shape.layer) } }
-        for net in state.nets { for wire in net.wires { inside(wire.rect, state.die, net.name, "insideDie", wire.layer) } }
+        for net in state.nets {
+            for wire in net.wires { inside(wire.rect, state.die, net.name, "insideDie", wire.layer) }
+            for patch in net.patches { inside(patch.rect, state.die, net.name, "insideDie", patch.layer) }
+        }
         for net in state.supplyNets {
             for shape in net.shapes { inside(shape.rect, state.die, net.name, "insideDie", shape.layer) }
         }
@@ -370,6 +374,7 @@ struct StateChecks {
         same(.frame, "core", base.core, state.core)
         same(.frame, "rows", base.rows, state.rows)
         same(.frame, "tracks", base.tracks, state.tracks)
+        same(.frame, "routing cells", base.routingCells, state.routingCells)
         same(.frame, "regions", base.regions, state.regions)
         same(.frame, "blockages", base.blockages, state.blockages)
         same(.frame, "tap rule", base.tapRule, state.tapRule)

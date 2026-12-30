@@ -99,9 +99,10 @@ struct ConductorSet {
             add(LayerRect(layer, blockage.rect), rules: rules, net: Self.noNet, source: .obstruction, instance: -1, terminal: -1)
         }
         for net in state.nets {
-            try budget.spend(net.wires.count + net.vias.count)
+            try budget.spend(net.wires.count + net.patches.count + net.vias.count)
             let index = netIndices[net.name] ?? Self.noNet
             for wire in net.wires { addMetal(LayerRect(wire.layer, wire.rect), rules: rules, net: index) }
+            for patch in net.patches { addMetal(patch, rules: rules, net: index) }
             for via in net.vias { addVia(via, definitions: definitions, rules: rules, net: index) }
         }
         for net in state.supplyNets {

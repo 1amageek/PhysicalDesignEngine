@@ -20,7 +20,7 @@ public struct DEFWriter: Sendable {
         let stored = try DEFLibraryReader.read(data)
         guard try DEFLibraryWriter.write(stored) == data else { throw StreamMismatch(cell: "\(state.designName) bytes") }
         let parts: [(String, Bool)] = [
-            ("rows", stored.rows == document.rows), ("tracks", stored.tracks == document.tracks),
+            ("rows", stored.rows == document.rows), ("tracks", stored.tracks == document.tracks), ("routing cells", stored.gcellGrids == document.gcellGrids),
             ("vias", stored.viaDefs == document.viaDefs), ("regions", stored.regions == document.regions),
             ("groups", stored.groups == document.groups), ("blockages", stored.blockages == document.blockages),
             ("components", stored.components == document.components), ("pins", stored.pins == document.pins),
@@ -42,6 +42,9 @@ public struct DEFWriter: Sendable {
             return DEFRow(rowName: row.name, siteName: row.site, originX: try value(row.origin.x), originY: try value(row.origin.y),
                           orientation: Self.orientation(row.orientation), numX: try value(row.count), numY: 1,
                           stepX: try value(site.width), stepY: 0)
+        }
+        document.gcellGrids = try state.routingCells.map {
+            DEFGCellGrid(direction: $0.axis == .x ? .x : .y, start: try value($0.start), numColumns: try value($0.count), step: try value($0.step))
         }
         document.tracks = try state.tracks.map {
             DEFTrack(direction: $0.axis == .x ? .x : .y, start: try value($0.start), numTracks: try value($0.count),
@@ -137,6 +140,12 @@ public struct DEFWriter: Sendable {
             }
             routing.append(DEFRouteWire(status: status(), layerName: wire.layer, points: [try point(wire.from), try point(wire.to)],
                                         pointExtensions: [try value(wire.fromExtension), try value(wire.toExtension)]))
+        }
+        for patch in net.patches {
+            // The point is the lower left corner, so equal metal always gives equal bytes.
+            let rect = patch.rect
+            routing.append(DEFRouteWire(status: status(), layerName: patch.layer, points: [try point(Point(rect.x0, rect.y0))], pointExtensions: [nil],
+                                        patch: DEFRect(x1: 0, y1: 0, x2: try value(rect.width), y2: try value(rect.height))))
         }
         for via in net.vias {
             routing.append(DEFRouteWire(status: status(), layerName: try lower(of: via, vias), points: [try point(via.at)], viaName: via.definition,

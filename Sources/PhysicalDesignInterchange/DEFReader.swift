@@ -37,8 +37,8 @@ public struct DEFReader: Sendable {
         guard document.dbuPerMicron == Double(rules.databaseUnitsPerMicron) else {
             throw unsupported("database_units", "UNITS", "The DEF source and the technology view have different database units.")
         }
-        guard document.properties.isEmpty, document.propertyDefinitions.isEmpty, document.gcellGrids.isEmpty else {
-            throw unsupported("unsupported_statement", "PROPERTY, GCELLGRID", "The state cannot hold properties or global routing cells.")
+        guard document.properties.isEmpty, document.propertyDefinitions.isEmpty else {
+            throw unsupported("unsupported_statement", "PROPERTY", "The state cannot hold properties.")
         }
         guard let area = document.dieArea, area.isRectangular, let box = area.boundingBox else {
             throw unsupported("die_area", "DIEAREA", "The die must be a rectangle.")
@@ -53,6 +53,9 @@ public struct DEFReader: Sendable {
                 PhysicalState.Tracks(layer: $0, axis: track.direction == .x ? .x : .y, start: Int64(track.start),
                                      step: Int64(track.step), count: Int64(track.numTracks))
             }
+        }
+        state.routingCells = document.gcellGrids.map {
+            .init(axis: $0.direction == .x ? .x : .y, start: Int64($0.start), step: Int64($0.step), count: Int64($0.numColumns))
         }
         state.viaDefinitions = try document.viaDefs.map(via)
         state.regions = try regions(document)
@@ -135,7 +138,7 @@ public struct DEFReader: Sendable {
     /// The codec skips tokens that it does not know. A second encoding shows which ones it lost.
     private func requireEveryToken(of data: Data, in document: DEFDocument) throws {
         func census(_ data: Data) -> [String: Int] {
-            let tokens = DEFTokenizer.tokenize(String(decoding: data, as: UTF8.self))
+            let tokens = Self.expandingCoordinates(DEFTokenizer.tokenize(String(decoding: data, as: UTF8.self)))
             var counts = tokens.reduce(into: [:]) { $0[$1, default: 0] += 1 }
             // One PORT is the port that a pin without the word has. The codec refuses a second one.
             for (sign, word) in zip(tokens, tokens.dropFirst()) where sign == "+" && word == "PORT" {
@@ -156,6 +159,30 @@ public struct DEFReader: Sendable {
         if let name = lost.first(where: { $0.first?.isLetter == true }) ?? lost.first {
             throw unsupported("unsupported_statement", name, "The DEF source contains \(name) in a place that is not supported.")
         }
+    }
+
+    /// Replaces each `*` in a route by the coordinate of the point before it, which the standard gives it.
+    ///
+    /// An asterisk without such a point stays, so the comparison finds it.
+    private static func expandingCoordinates(_ tokens: [String]) -> [String] {
+        var tokens = tokens
+        var last: (x: String, y: String)?
+        for index in tokens.indices {
+            switch tokens[index] {
+            case "NEW", "ROUTED", "FIXED", "COVER", "NOSHIELD", "SHIELD", ";": last = nil
+            case "(":
+                // A point has two coordinates and an optional extension. Other lists are longer or hold names.
+                guard index + 3 < tokens.count, tokens[index + 3] == ")" || (index + 4 < tokens.count && tokens[index + 4] == ")"),
+                      [tokens[index + 1], tokens[index + 2]].allSatisfy({ $0 == "*" || Double($0) != nil }) else { continue }
+                if let last {
+                    if tokens[index + 1] == "*" { tokens[index + 1] = last.x }
+                    if tokens[index + 2] == "*" { tokens[index + 2] = last.y }
+                }
+                last = (tokens[index + 1], tokens[index + 2])
+            default: break
+            }
+        }
+        return tokens
     }
 
     private func unsupported(_ code: String, _ subject: String, _ message: String) -> Refusal {
@@ -260,10 +287,10 @@ public struct DEFReader: Sendable {
 
     private func net(_ net: DEFNet) throws -> PhysicalState.Net {
         guard net.properties.isEmpty else { throw unsupported("unsupported_net", net.name, "Net properties are not supported.") }
-        var wires: [PhysicalState.Wire] = [], vias: [PhysicalState.Via] = []
+        var wires: [PhysicalState.Wire] = [], patches: [LayerRect] = [], vias: [PhysicalState.Via] = []
         for route in net.routing {
             guard !route.taper, route.style == nil, route.status == .routed || route.status == .new_, route.viaOrientation == .n,
-                  let width = rules.layer(route.layerName)?.width, route.points.count > 1 || route.points.count == 1 && route.viaName != nil else {
+                  let width = rules.layer(route.layerName)?.width, route.points.count > 1 || route.points.count == 1 && (route.viaName != nil || route.patch != nil) else {
                 throw unsupported("unsupported_route", net.name, "Only ROUTED wires of the default width with unrotated vias are supported.")
             }
             // An omitted extension is half the wire width.
@@ -274,6 +301,9 @@ public struct DEFReader: Sendable {
                 wires.append(.init(layer: route.layerName, from: Self.point(route.points[index - 1]), to: Self.point(route.points[index]),
                                    width: width, fromExtension: end(index - 1), toExtension: end(index)))
             }
+            if let patch = route.patch, let last = route.points.last {
+                patches.append(LayerRect(route.layerName, Self.rect(patch).offset(by: Self.point(last))))
+            }
             if let via = route.viaName, let last = route.points.last { vias.append(.init(definition: via, at: Self.point(last))) }
         }
         let terminals = net.connections.map { connection -> Terminal in
@@ -281,8 +311,8 @@ public struct DEFReader: Sendable {
                 : .pin(instance: connection.componentName, pin: connection.pinName)
         }
         // The checker compares the recorded state with the shapes.
-        let state: PhysicalState.Net.State = terminals.count < 2 ? .connected : wires.isEmpty && vias.isEmpty ? .unrouted : .connected
-        return .init(name: net.name, terminals: terminals.sorted(), state: state, wires: wires, vias: vias)
+        let state: PhysicalState.Net.State = terminals.count < 2 ? .connected : net.routing.isEmpty ? .unrouted : .connected
+        return .init(name: net.name, terminals: terminals.sorted(), state: state, wires: wires, patches: patches, vias: vias)
     }
 
     /// The parent of a buffer's output net is its input net.

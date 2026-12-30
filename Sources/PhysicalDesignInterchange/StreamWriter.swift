@@ -185,6 +185,7 @@ public struct StreamWriter: Sendable {
         }
         for net in state.nets {
             for wire in net.wires { elements.append(try shape(wire.rect, try mapping(wire.layer).drawing)) }
+            for patch in net.patches { elements.append(try shape(patch.rect, try mapping(patch.layer).drawing)) }
             try add(net.vias)
             if let wire = net.wires.first, !net.terminals.contains(where: { if case .port = $0 { true } else { false } }) {
                 try label(net.name, wire.layer, wire.rect, isRequired: false, to: &elements)

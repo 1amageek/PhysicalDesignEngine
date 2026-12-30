@@ -12,12 +12,12 @@ let logicDesignDependency: Package.Dependency = .package(
 )
 
 let pdkKitDependency: Package.Dependency = .package(url: "https://github.com/1amageek/PDKKit.git",
-    revision: "1d0afb63b205e3f643749769de415be702ca908f"
+    revision: "c2c5e47827f038c6d2e8f89c0353eacc32ede757"
 )
 
 let swiftMaskDataDependency: Package.Dependency = .package(
     url: "https://github.com/1amageek/swift-mask-data.git",
-    revision: "03df8517ac73eaa1fb1f39e76574eb4de455bd6f"
+    revision: "8b0cfcb0f1b9abebeef5d98b537ae1aadc790bde"
 )
 
 let package = Package(
@@ -32,14 +32,14 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/1amageek/swift-osdi.git", exact: "2.0.0"),
-        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "94d43d7ab707e615e30655ab4efa239265d03516"),
+        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "691f7e59943b3209f8064fd5b786b289818da310"),
         circuiteFoundationDependency,
         logicDesignDependency,
         pdkKitDependency,
         swiftMaskDataDependency,
         .package(url: "https://github.com/1amageek/CoreSpice.git", revision: "1c60e695ea2e98baedae1de844c28d7ffc620b99"),
-        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "54be8450b431f7ab53243e5a7c6a8aa2ef93a295"),
-        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "a8560c82e05fbd62ba8a98030b9b2b252d0d686f"),
+        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "e165ef9a221fb24c8a9cef6eb9b6decf50593a8e"),
+        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "421ca9d4ca978879a210a21bd69807145f8a0c5b"),
     ],
     targets: [
         .target(name: "PhysicalDesignModel"),
@@ -69,7 +69,7 @@ let package = Package(
             "PhysicalDesignConstruction", "PhysicalDesignTestSupport"]),
         .testTarget(name: "PhysicalDesignPublicationTests", dependencies: ["PhysicalDesignPublication"]),
         .testTarget(name: "PhysicalDesignInterchangeTests", dependencies: [
-            "PhysicalDesignInterchange", "PhysicalDesignModel", "PhysicalDesignTestSupport",
+            "PhysicalDesignChecks", "PhysicalDesignInterchange", "PhysicalDesignModel", "PhysicalDesignTestSupport",
             .product(name: "GDSII", package: "swift-mask-data"),
             .product(name: "LayoutIR", package: "swift-mask-data"),
             .product(name: "OASIS", package: "swift-mask-data"),

@@ -11,6 +11,8 @@ import Testing
     private var state: PhysicalState {
         var state = ReferenceDesign.state
         state.tracks = [.init(layer: "m1", axis: .y, start: 100, step: 200, count: 5)]
+        state.routingCells = [.init(axis: .x, start: 0, step: 500, count: 5), .init(axis: .y, start: 0, step: 500, count: 3)]
+        state.nets[0].patches = [LayerRect("m1", Rect(300, 380, 340, 520))]
         state.regions = [.init(name: "fence", rects: [Rect(200, 0, 600, 1000)], instances: ["u1"])]
         state.blockages = [.init(layer: nil, rect: Rect(1600, 0, 1800, 1000)), .init(layer: "m2", rect: Rect(1700, 100, 1900, 300))]
         state.tapRule = .init(master: "TAP", distance: 1700)
@@ -83,6 +85,20 @@ import Testing
         let without = kept.joined(separator: "\n").replacingOccurrences(of: #"\( PIN V\w+ \) "#, with: "", options: .regularExpression).replacingOccurrences(of: "PINS \(state.ports.count + removed) ;", with: "PINS \(state.ports.count) ;")
         #expect(try read(Data(without.utf8), for: state, supplySources: sources) == state)
         #expect(try read(Data(without.utf8), for: state).supplyNets.allSatisfy(\.sources.isEmpty))
+    }
+
+    /// Other tools repeat a coordinate with an asterisk and put metal beside the end of a wire.
+    @Test func shortRoutesOfAnotherToolGiveTheSameState() throws {
+        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+        let short = text.replacingOccurrences(of: "( 500 450 0 ) ( 1100 450 0 )", with: "( 500 450 0 ) ( 1100 * 0 )")
+        try #require(short != text)
+        #expect(try read(Data(short.utf8), for: state) == state)
+        let beside = text.replacingOccurrences(of: "m1 ( 300 380 ) RECT ( 0 0 40 140 )", with: "m1 ( 320 450 ) RECT ( -20 -70 20 70 )")
+        try #require(beside != text)
+        #expect(try read(Data(beside.utf8), for: state) == state)
+        // Nothing precedes the first point, so its asterisk has no meaning.
+        let open = Data(text.replacingOccurrences(of: "( 500 450 0 )", with: "( * 450 0 )").utf8)
+        #expect(throws: Refusal.self) { try read(open, for: state) }
     }
 
     @Test func omittedWireExtensionIsHalfTheWidth() throws {

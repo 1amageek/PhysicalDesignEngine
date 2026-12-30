@@ -28,6 +28,7 @@ public struct RevisionChecker: Sendable {
         let supplies = state.supplyNets, definitions = Dictionary(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let vias = Set(state.nets.flatMap(\.vias).map(\.definition) + supplies.flatMap(\.vias).map(\.definition))
         var layers = Set(state.nets.flatMap(\.wires).map(\.layer) + supplies.flatMap(\.shapes).map(\.layer)
+            + state.nets.flatMap(\.patches).map(\.layer)
             + state.fill.map(\.layer) + state.ports.flatMap(\.shapes).map(\.layer))
         for via in vias {
             guard let definition = definitions[via] ?? rules.vias[via] else { continue }

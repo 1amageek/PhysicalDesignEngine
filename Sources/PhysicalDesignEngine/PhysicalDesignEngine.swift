@@ -183,7 +183,7 @@ public struct PhysicalDesignEngine: Sendable {
             return Product(candidate: try Floorplanner(rules: inputs.rules, design: inputs.design, budget: budget).floorplan(parameters))
         case .powerGrid(let base, let parameters):
             let state = try self.state(of: revision(base, for: request))
-            guard state.nets.allSatisfy({ $0.wires.isEmpty && $0.vias.isEmpty }) else {
+            guard !state.nets.contains(where: \.isRouted) else {
                 throw Refusal(.inputContract, code: "routed_base", subject: base.hexadecimal,
                               "The base revision has signal wires, which a new power grid could touch.")
             }
@@ -256,6 +256,11 @@ public struct PhysicalDesignEngine: Sendable {
         } catch is DecodingError {
             throw Refusal.input("unknown_base", field: "base", "The object \(base) is not a revision.",
                                 correction: "Name a revision that this store published.")
+        }
+        guard revision.schemaVersion == PhysicalRevision.currentSchemaVersion else {
+            throw Refusal.input("revision_schema", field: "base",
+                                "The base revision has schema \(revision.schemaVersion). Only schema \(PhysicalRevision.currentSchemaVersion) is accepted.",
+                                correction: "Name a revision of the accepted schema.")
         }
         guard revision.design == request.design, revision.process == request.process else {
             throw Refusal.input("base_inputs", field: "base", "The base revision has another design or process.",

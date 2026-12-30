@@ -3,7 +3,7 @@ import PhysicalDesignPublication
 
 /// An immutable physical implementation, identified by the digest of these bytes.
 public struct PhysicalRevision: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion = currentSchemaVersion
     public var package: String

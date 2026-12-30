@@ -41,6 +41,24 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         }
     }
 
+    /// Equally spaced boundaries of global routing cells along one axis.
+    public struct RoutingCells: Sendable, Hashable, Codable, Comparable {
+        public var axis: Tracks.Axis
+        public var start: Int64
+        public var step: Int64
+        /// The number of boundaries.
+        public var count: Int64
+        public init(axis: Tracks.Axis, start: Int64, step: Int64, count: Int64) {
+            self.axis = axis
+            self.start = start
+            self.step = step
+            self.count = count
+        }
+        public static func < (left: Self, right: Self) -> Bool {
+            (left.axis.rawValue, left.start, left.step, left.count) < (right.axis.rawValue, right.start, right.step, right.count)
+        }
+    }
+
     /// A region that contains or excludes instances.
     public struct Region: Sendable, Hashable, Codable, Comparable {
         public var name: String
@@ -185,15 +203,20 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         public var state: State
         public var guides: [LayerRect]
         public var wires: [Wire]
+        /// Metal beside the wires, such as the metal that brings a wire to the minimum area.
+        public var patches: [LayerRect]
         public var vias: [Via]
+        /// Whether the net has constructed metal.
+        public var isRouted: Bool { !wires.isEmpty || !patches.isEmpty || !vias.isEmpty }
         public init(name: String, terminals: [Terminal], parent: String? = nil, state: State,
-                    guides: [LayerRect] = [], wires: [Wire] = [], vias: [Via] = []) {
+                    guides: [LayerRect] = [], wires: [Wire] = [], patches: [LayerRect] = [], vias: [Via] = []) {
             self.name = name
             self.terminals = terminals
             self.parent = parent
             self.state = state
             self.guides = guides
             self.wires = wires
+            self.patches = patches
             self.vias = vias
         }
         public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
@@ -259,6 +282,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
     public var core: Rect
     public var rows: [Row]
     public var tracks: [Tracks]
+    public var routingCells: [RoutingCells]
     public var regions: [Region]
     public var blockages: [Blockage]
     public var tapRule: TapRule?
@@ -272,7 +296,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
     public var fill: [LayerRect]
 
     public init(designName: String, databaseUnitsPerMicron: Int64, die: Rect, core: Rect, rows: [Row] = [],
-                tracks: [Tracks] = [], regions: [Region] = [], blockages: [Blockage] = [], tapRule: TapRule? = nil,
+                tracks: [Tracks] = [], routingCells: [RoutingCells] = [], regions: [Region] = [], blockages: [Blockage] = [], tapRule: TapRule? = nil,
                 instances: [Instance] = [], ports: [Port] = [], nets: [Net] = [], domains: [Domain] = [],
                 supplyNets: [SupplyNet] = [], viaDefinitions: [ViaDefinition] = [], fill: [LayerRect] = []) {
         self.designName = designName
@@ -281,6 +305,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         self.core = core
         self.rows = rows
         self.tracks = tracks
+        self.routingCells = routingCells
         self.regions = regions
         self.blockages = blockages
         self.tapRule = tapRule
@@ -298,6 +323,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         var state = self
         state.rows.sort()
         state.tracks.sort()
+        state.routingCells.sort()
         state.regions = regions.map { Region(name: $0.name, rects: $0.rects.sorted(), instances: $0.instances.sorted()) }
             .sorted()
         state.blockages.sort()
@@ -312,6 +338,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
             net.terminals.sort()
             net.guides.sort()
             net.wires.sort()
+            net.patches.sort()
             net.vias.sort()
             return net
         }.sorted()
