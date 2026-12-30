@@ -115,8 +115,37 @@ placements of an earlier state of this step.
 The least value needs every chain in a row of its own. In the largest case 22% of the connections
 lead to another row, and each of them costs five times its least length.
 
-Not shown yet: the effect of the weights on the geometric mean over the design set, and work for
-each cell on the scaling set. Two processes gave equal revisions for the designs that were repeated.
+### Weights
+
+All twelve designs were placed with weight 1 for wirelength and with weight 0 or 1 for the other
+terms. A value below 1 is an improvement of the term that gains weight. No design got worse in it.
+
+| Weight added | To | Geometric mean of the term, after / before | Designs with a value above zero on both sides |
+|---|---|---|---|
+| Timing | Wirelength | 0.546 of the total negative slack | 10, and one more reached zero |
+| Timing | Wirelength and congestion | 0.709 of the total negative slack | 10, and two more reached zero |
+| Congestion | Wirelength | 0.477 of the overflow | 10. The two gcd designs have none |
+| Congestion | Wirelength and timing | 0.522 of the overflow | 10. The two gcd designs have none |
+
+The first weight for timing lengthens the wires by 5.9% and the first one for congestion by 7.0% in
+the geometric mean. The weights 1, 10 and 1000 were compared on generated designs only.
+On jpeg for IHP, no solution with weight for congestion was better than the first one. The gain of
+gcd for sky130 was too small for equal weights, because its gates cause most of the violation.
+
+### Slack
+
+| Comparison on all twelve designs, through the command | Largest difference |
+|---|---|
+| Worst slack without wires, against OpenSTA | 0.0011 ps |
+| Total negative slack without wires, against the sum of the endpoints of OpenSTA | 0.22 ps |
+
+Slack with wires has the accuracy that
+[TimingEngine](https://github.com/1amageek/TimingEngine/blob/main/GOAL_STATUS.md) records for its setup
+analysis, whose state is Partial. The designs have no buffers for large nets yet, so their slacks say
+nothing about a finished design. The profile states 10.0 ns as clock of tinyRocket on IHP, but
+its constraints have 8.0 ns. Its timing results do not count until this is decided.
+
+Not shown yet: work for each cell on the scaling set. Two processes gave equal revisions for the designs that were repeated.
 
 ## Exchange with OpenROAD
 
