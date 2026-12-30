@@ -137,6 +137,19 @@ struct GlobalPlacer {
         lengthX = SmoothWirelength(starts: problem.netStarts, cells: indices, offsets: offsetX)
         lengthY = SmoothWirelength(starts: problem.netStarts, cells: indices, offsets: offsetY)
         setWeights(weights)
+        // The first positions spread around a center, which can lie closer to the edge than they reach.
+        var startX = x, startY = y
+        for group in groups { keepInside(&startX, &startY, group.cells) }
+        (x, y) = (startX, startY)
+    }
+
+    /// Moves cells with the given centers into the area.
+    private func keepInside(_ px: inout [Double], _ py: inout [Double], _ objects: Range<Int>) {
+        for index in objects {
+            let w = widths[index] / 2, h = heights[index] / 2
+            px[index] = min(max(px[index], Double(area.x0) + w), Double(area.x1) - w)
+            py[index] = min(max(py[index], Double(area.y0) + h), Double(area.y1) - h)
+        }
     }
 
     /// Replaces the importance of each net for later placements.
@@ -184,13 +197,6 @@ struct GlobalPlacer {
                 gradientY[index] = (wireY[index] - multiplier * forceY[index]) * scale
             }
         }
-        func clamp(_ px: inout [Double], _ py: inout [Double]) {
-            for index in 0..<count {
-                let w = widths[index] / 2, h = heights[index] / 2
-                px[index] = min(max(px[index], Double(area.x0) + w), Double(area.x1) - w)
-                py[index] = min(max(py[index], Double(area.y0) + h), Double(area.y1) - h)
-            }
-        }
 
         var ux = saved?.x ?? x, uy = saved?.y ?? y, vx = ux, vy = uy
         try evaluate(vx, vy)
@@ -219,12 +225,12 @@ struct GlobalPlacer {
                     nextUX[index] = vx[index] - step * oldX[index]
                     nextUY[index] = vy[index] - step * oldY[index]
                 }
-                clamp(&nextUX, &nextUY)
+                keepInside(&nextUX, &nextUY, 0..<count)
                 for index in 0..<count {
                     nextVX[index] = nextUX[index] + push * (nextUX[index] - ux[index])
                     nextVY[index] = nextUY[index] + push * (nextUY[index] - uy[index])
                 }
-                clamp(&nextVX, &nextVY)
+                keepInside(&nextVX, &nextVY, 0..<count)
                 try evaluate(nextVX, nextVY)
                 combine()
                 var distance = 0.0, change = 0.0

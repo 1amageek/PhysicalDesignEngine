@@ -41,7 +41,8 @@ struct DetailedPlacer {
             let c = layout.wirelength
             try slide()
             let next = layout.wirelength
-            if (length - next) * 1000 < length { break }
+            // Equality ends the passes of a design without wires.
+            if (length - next) * 1000 <= length { break }
             length = next
         }
     }

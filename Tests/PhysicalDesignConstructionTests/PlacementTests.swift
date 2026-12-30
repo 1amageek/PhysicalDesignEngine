@@ -62,6 +62,15 @@ import Testing
         #expect(congestion[3].overflow < congestion[0].overflow)
     }
 
+    /// The cells of a region begin near its center, and the design is much larger than the region.
+    @Test func regionAtTheEdgeOfALargeCoreIsPlaced() throws {
+        let names = (0..<60).map { "c\($0)" }
+        let base = GeneratedPlacement.state(
+            rows: 200, sites: 400, instances: names.map { .init(name: $0, master: "INV") }, nets: [],
+            regions: [.init(name: "top", rects: [Rect(0, 199_000, 40_000, 200_000)], instances: names)])
+        #expect(try violations(try place(base, parameters()).state, base: base, parameters()) == [])
+    }
+
     // MARK: Timing
 
     /// Every net fails by the length beyond a limit.
