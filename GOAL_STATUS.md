@@ -115,8 +115,8 @@ placements of an earlier state of this step.
 The least value needs every chain in a row of its own. In the largest case 22% of the connections
 lead to another row, and each of them costs five times its least length.
 
-Not shown yet: the effect of the weights on the geometric mean over the design set, work for
-each cell on the scaling set, and equal bytes from different processes.
+Not shown yet: the effect of the weights on the geometric mean over the design set, and work for
+each cell on the scaling set. Two processes gave equal revisions for the designs that were repeated.
 
 ## Exchange with OpenROAD
 
