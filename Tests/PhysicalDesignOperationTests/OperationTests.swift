@@ -1,4 +1,5 @@
 import Foundation
+import PhysicalDesignCLISupport
 import PhysicalDesignConstruction
 import PhysicalDesignEngine
 import PhysicalDesignModel
@@ -124,5 +125,29 @@ import Testing
             #expect(try code { $0["reportLimit"] = 0 } ?? ("", "") == ("invalid_limit", "reportLimit"))
             #expect(try code { $0["schemaVersion"] = 9 }?.0 == "invalid_request")
         }
+    }
+
+    @Test func commandAndEngineReturnTheSameResult() async throws {
+        try await Project.with { project in
+            let request = try project.floorplan("same")
+            let file = project.root.appending(path: "request.json")
+            try JSONEncoder().encode(request).write(to: file)
+            let command = await PhysicalDesignCommand().run(["--request", file.path, "--project-root", project.root.path])
+            #expect(command.exitCode == 0)
+            // The engine of the test uses another store, so it executes the request again.
+            let result = await project.engine().execute(request)
+            #expect(command.output == (try PhysicalDesignEngine.data(of: result)) + Data("\n".utf8))
+        }
+    }
+
+    @Test(arguments: [
+        (["--plan"], "unknown_option"), (["--request"], "option_value"), (["--request", "a", "--request", "b"], "option_value"),
+        ([], "missing_option"), (["--request", "/nowhere/request.json", "--project-root", "/nowhere"], "unreadable_request"),
+    ])
+    func unusableInvocationsRunNothing(_ arguments: [String], _ code: String) async throws {
+        let outcome = await PhysicalDesignCommand().run(arguments)
+        let object = try #require(try JSONSerialization.jsonObject(with: outcome.output) as? [String: Any])
+        #expect(outcome.exitCode == 1)
+        #expect((object["refusal"] as? [String: Any])?["code"] as? String == code)
     }
 }
