@@ -99,6 +99,10 @@ package imported and exported the designs again:
 | gcd on sky130, Magic `drc(full)` | No violation. `wellSupply` is satisfied |
 | gcd on IHP, complete deck without density | No violation |
 | tinyRocket on IHP, tables `nwell` and `psd` | No violation |
+| tinyRocket on sky130, Magic `drc(full)`, all layers | No result crosses or lies outside the outlines of the three memory macros. An inserted narrow and close wire was reported |
+
+The devices inside the sky130 memory macros were not judged. The macro alone, as its supplier
+delivers it, gives 1,134,496 results in this Magic style.
 
 Magic reports 47 wells without a contact (`nwell.4`). `wellSupply` reports 47 wells with the same
 coordinates. The routed gcd designs with filler cells were extracted from GDSII and compared with the
