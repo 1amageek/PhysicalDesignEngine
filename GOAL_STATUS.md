@@ -45,7 +45,7 @@ The design is gcd, mapped to `sky130_fd_sc_hd`: 252 instances and 54 ports.
 | Independent Magic DRC with the full rule style on the exported GDSII | 0 errors. A control shape that violates metal spacing was reported |
 | Netlist | Derived from `examples/gcd_sky130hd.v` of OpenSTA (GPL), SHA-256 of the used file `b92e4324107e287614f967b6f2e0e0ae5035a3215f12384438059c4597dc2965`. Neither the netlist nor the PDK views are in this repository |
 | Exported GDSII | SHA-256 `f3d7b8578ee2dec29200c1d6d239247a7a604c03fbfb11c3d595fd96b29d8049` |
-| Termination of the command at 60 moments of a run | 53 while it was running. Each repeated request returned one and the same revision |
+| Termination of the command at 60 moments of a run | 44 while it was running, 2 of them after the commit. Each repeated request returned one and the same revision |
 
 The cells of the exported stream were placed by a packer of the test, not by an
 operation. Netgen LVS was not run, because no signal is routed.
