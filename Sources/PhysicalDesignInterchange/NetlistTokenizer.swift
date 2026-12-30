@@ -15,7 +15,7 @@ enum NetlistTokenizer {
         "and", "nand", "or", "nor", "xor", "xnor", "buf", "not", "bufif0", "bufif1", "notif0", "notif1", "signed",
     ]
 
-    /// - Throws: `Refusal` for a byte that no supported token contains, such as one of a constant or concatenation.
+    /// - Throws: `Refusal` for a byte that no supported token contains, such as one of a constant.
     static func tokens(of source: [UInt8]) throws -> [Token] {
         var tokens: [Token] = []
         var index = 0, line = 1
@@ -62,13 +62,13 @@ enum NetlistTokenizer {
                 while index < source.count, isWord(source[index]) { index += 1 }
                 let isNumber = (48...57).contains(byte)
                 tokens.append(Token(kind: isNumber ? .number : .word, text: text(start..<index), line: line))
-            } else if [40, 41, 44, 46, 58, 59, 91, 93].contains(byte) {
+            } else if [40, 41, 44, 46, 58, 59, 91, 93, 123, 125].contains(byte) {
                 index += 1
                 tokens.append(Token(kind: .symbol, text: text(start..<index), line: line))
             } else {
                 throw NetlistReader.refusal("netlist_syntax", line: line,
                                             "The character \(text(start..<start + 1)) starts no supported construct.",
-                                            correction: "Drive constants with cells and connect single nets.")
+                                            correction: "Drive constants with cells.")
             }
         }
         tokens.append(Token(kind: .end, text: "", line: line))

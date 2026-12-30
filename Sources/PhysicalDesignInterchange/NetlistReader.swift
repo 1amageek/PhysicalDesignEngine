@@ -3,13 +3,16 @@ import PhysicalDesignModel
 /// Reads one flat structural Verilog module of mapped cells.
 ///
 /// Every token is either understood or refused with its line. Bits of a vector are
-/// named `name[index]`.
+/// named `name[index]`. Other modules in the source can only declare the ports of a
+/// cell. They give the bit order that a connection of several nets to one vector
+/// pin needs, because an abstract of the cell does not state it.
 public struct NetlistReader: Sendable {
     public init() {}
 
     /// Returns the connectivity of the module named `top`.
     ///
-    /// - Throws: `Refusal` when the source contains anything but declarations and cell instances.
+    /// - Throws: `Refusal` when the source contains anything but declarations and cell instances,
+    ///   or connects several nets to a pin whose bit order it does not declare.
     public func read(_ source: some Collection<UInt8>, top: String) throws -> MappedDesign {
         var parser = Parser(tokens: try NetlistTokenizer.tokens(of: Array(source)))
         return try parser.design(top: top)
@@ -25,6 +28,29 @@ public struct NetlistReader: Sendable {
             var range: ClosedRange<Int>?
             var isDescending = true
             var direction: PortDirection?
+        }
+
+        /// A module with connections that still name the source pins.
+        private struct Module {
+            /// One connected pin with its nets from the most significant bit down.
+            struct Connection {
+                let pin: String
+                let nets: [String]
+                let line: Int
+            }
+
+            struct Instance {
+                let name: String
+                let master: String
+                let connections: [Connection]
+            }
+
+            var name: String
+            var line: Int
+            var ports: [MappedDesign.Port]
+            /// The bits of each port from the most significant one down; a scalar has its own name.
+            var bits: [String: [String]]
+            var instances: [Instance]
         }
 
         private let tokens: [NetlistTokenizer.Token]
@@ -82,13 +108,68 @@ public struct NetlistReader: Sendable {
         }
 
         mutating func design(top: String) throws -> MappedDesign {
+            var modules: [String: Module] = [:]
+            repeat {
+                let module = try module()
+                guard modules.updateValue(module, forKey: module.name) == nil else {
+                    throw NetlistReader.refusal("repeated_module", line: module.line, "Module \(module.name) is defined twice.",
+                                                correction: "Define every module once.")
+                }
+            } while current.kind != .end
+            guard let design = modules.removeValue(forKey: top) else {
+                throw Refusal.input("design_name_mismatch", field: "inputs.design",
+                                    "The netlist defines \(modules.keys.sorted().joined(separator: ", ")), not \(top).",
+                                    correction: "Name the module that the netlist defines.")
+            }
+            if let hierarchical = modules.values.filter({ !$0.instances.isEmpty }).min(by: { $0.line < $1.line }) {
+                throw NetlistReader.refusal("not_flat", line: hierarchical.line, "Module \(hierarchical.name) contains instances.",
+                                            correction: "Supply one flat module. Other modules can only declare the ports of a cell.")
+            }
+            let instances = try design.instances.map { instance in
+                var connections: [String: String] = [:]
+                for connection in instance.connections {
+                    let bits = try bits(of: connection, on: instance, interface: modules[instance.master])
+                    for (bit, net) in zip(bits, connection.nets) {
+                        guard connections.updateValue(net, forKey: bit) == nil else {
+                            throw NetlistReader.refusal("repeated_pin", line: connection.line, "\(instance.name)/\(bit) is connected twice.",
+                                                        correction: "Connect every pin once.")
+                        }
+                    }
+                }
+                return MappedDesign.Instance(name: instance.name, master: instance.master, connections: connections)
+            }
+            return MappedDesign(name: design.name, ports: design.ports, instances: instances)
+        }
+
+        /// Returns the pin bits that the nets of a connection belong to, in the same order.
+        private func bits(of connection: Module.Connection, on instance: Module.Instance, interface: Module?) throws -> [String] {
+            guard let interface else {
+                guard connection.nets.count == 1 else {
+                    throw NetlistReader.refusal(
+                        "undeclared_bit_order", line: connection.line,
+                        "\(connection.nets.count) nets are connected to \(instance.name)/\(connection.pin), and the source does not declare the bits of the pin.",
+                        correction: "Add an empty module \(instance.master) that declares its ports.")
+                }
+                return [connection.pin]
+            }
+            guard let bits = interface.bits[connection.pin] else {
+                throw NetlistReader.refusal("undeclared_pin", line: connection.line, "Module \(instance.master) declares no port \(connection.pin).",
+                                            correction: "Connect a declared port.")
+            }
+            guard bits.count == connection.nets.count else {
+                throw NetlistReader.refusal("connection_width", line: connection.line,
+                                            "\(connection.nets.count) nets are connected to the \(bits.count) bits of \(instance.name)/\(connection.pin).",
+                                            correction: "Connect as many nets as the port has bits.")
+            }
+            return bits
+        }
+
+        private mutating func module() throws -> Module {
+            declarations = [:]
+            bitNames = []
             try expect("module")
             let line = current.line
             let module = try name()
-            guard module == top else {
-                throw NetlistReader.refusal("design_name_mismatch", line: line, "The netlist defines \(module), not \(top).",
-                                            correction: "Name the module that the netlist defines.")
-            }
             var order: [String] = []
             if match("("), !match(")") {
                 var direction: PortDirection?
@@ -106,7 +187,7 @@ public struct NetlistReader: Sendable {
                 try expect(")")
             }
             try expect(";")
-            var instances: [MappedDesign.Instance] = []
+            var instances: [Module.Instance] = []
             var names: Set<String> = []
             while !match("endmodule") {
                 if let direction = try portDirection() {
@@ -123,11 +204,15 @@ public struct NetlistReader: Sendable {
                     instances.append(instance)
                 }
             }
-            guard current.kind == .end else {
-                throw NetlistReader.refusal("not_flat", line: current.line, "The source continues after the module \(top).",
-                                            correction: "Supply one flat module.")
-            }
-            return MappedDesign(name: module, ports: try ports(order), instances: instances)
+            let ports = try ports(order)
+            let bits = Dictionary(uniqueKeysWithValues: order.map { ($0, bits(of: $0)) })
+            return Module(name: module, line: line, ports: ports, bits: bits, instances: instances)
+        }
+
+        /// Returns the bits of a declared name from the most significant one down.
+        private func bits(of name: String) -> [String] {
+            guard let declaration = declarations[name], let range = declaration.range else { return [name] }
+            return (declaration.isDescending ? Array(range.reversed()) : Array(range)).map { "\(name)[\($0)]" }
         }
 
         private mutating func portDirection() throws -> PortDirection? {
@@ -176,12 +261,7 @@ public struct NetlistReader: Sendable {
                                         "Port \(name) has no direction or appears twice in the port list.",
                                         correction: "Declare the direction of every port once.")
                 }
-                guard let range = declaration.range else {
-                    result.append(.init(name: name, direction: direction, net: name))
-                    continue
-                }
-                let bits = declaration.isDescending ? Array(range.reversed()) : Array(range)
-                result += bits.map { .init(name: "\(name)[\($0)]", direction: direction, net: "\(name)[\($0)]") }
+                result += bits(of: name).map { .init(name: $0, direction: direction, net: $0) }
             }
             if let hidden = declarations.keys.sorted().first(where: { declarations[$0]?.direction != nil && !seen.contains($0) }) {
                 throw Refusal.input("port_declaration", field: "inputs.design",
@@ -191,11 +271,11 @@ public struct NetlistReader: Sendable {
             return result
         }
 
-        private mutating func instance() throws -> MappedDesign.Instance {
+        private mutating func instance() throws -> Module.Instance {
             let master = try name()
             let instance = try name()
             try expect("(")
-            var connections: [String: String] = [:]
+            var connections: [Module.Connection] = []
             if !match(")") {
                 repeat {
                     try expect(".")
@@ -203,12 +283,8 @@ public struct NetlistReader: Sendable {
                     let pin = try name()
                     try expect("(")
                     if match(")") { continue }
-                    let net = try net()
+                    connections.append(.init(pin: pin, nets: try nets(), line: line))
                     try expect(")")
-                    guard connections.updateValue(net, forKey: pin) == nil else {
-                        throw NetlistReader.refusal("repeated_pin", line: line, "\(instance)/\(pin) is connected twice.",
-                                                    correction: "Connect every pin once.")
-                    }
                 } while match(",")
                 try expect(")")
             }
@@ -216,29 +292,38 @@ public struct NetlistReader: Sendable {
             return .init(name: instance, master: master, connections: connections)
         }
 
-        private mutating func net() throws -> String {
+        /// Reads a net, a vector, a part of a vector or a concatenation of these, from the most significant bit down.
+        private mutating func nets() throws -> [String] {
+            guard match("{") else { return try operand() }
+            var nets: [String] = []
+            repeat { nets += try operand() } while match(",")
+            try expect("}")
+            return nets
+        }
+
+        private mutating func operand() throws -> [String] {
             let line = current.line
             let isEscaped = current.kind == .escaped
             let base = try name()
-            let range = declarations[base]?.range
             guard match("[") else {
-                if range != nil {
-                    throw NetlistReader.refusal("vector_connection", line: line, "The vector \(base) is connected to one pin.",
-                                                correction: "Connect one bit to each pin.")
-                }
-                if isEscaped, bitNames.contains(base) {
+                if isEscaped, declarations[base]?.range == nil, bitNames.contains(base) {
                     throw NetlistReader.refusal("ambiguous_name", line: line, "The name \(base) is also a bit of a vector.",
                                                 correction: "Rename the scalar or the vector.")
                 }
-                return base
+                return bits(of: base)
             }
-            let bit = try integer()
+            let first = try integer()
+            let last = match(":") ? try integer() : first
             try expect("]")
-            guard let range, range.contains(bit) else {
-                throw NetlistReader.refusal("undeclared_bit", line: line, "\(base)[\(bit)] is not declared.",
-                                            correction: "Declare the vector with a range that contains the bit.")
+            guard let declaration = declarations[base], let range = declaration.range, range.contains(first), range.contains(last) else {
+                throw NetlistReader.refusal("undeclared_bit", line: line, "\(base)[\(first)\(last == first ? "" : ":\(last)")] is not declared.",
+                                            correction: "Declare the vector with a range that contains the bits.")
             }
-            return "\(base)[\(bit)]"
+            guard first == last || (first > last) == declaration.isDescending else {
+                throw NetlistReader.refusal("reversed_part", line: line, "\(base)[\(first):\(last)] runs against the declared range.",
+                                            correction: "Select the bits in the declared order.")
+            }
+            return stride(from: first, through: last, by: first <= last ? 1 : -1).map { "\(base)[\($0)]" }
         }
     }
 }
