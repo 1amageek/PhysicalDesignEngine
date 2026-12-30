@@ -38,6 +38,11 @@ struct SetupSlackEstimator: SlackEstimator {
                     throw Refusal(.unsupportedStatement, code: "unreadable_timing_view", subject: name, "The timing view cannot be read: \(error)")
                 }
             }
+            // The constraints have no units of their own, so libraries with different ones give them no meaning.
+            if let other = views.firstIndex(where: { $0.timeUnit != views[0].timeUnit || $0.capacitanceUnit != views[0].capacitanceUnit }) {
+                throw Refusal(.unsupportedStatement, code: "different_units", subject: corner.libraries[other],
+                              "The units of time or capacitance differ from those of \(corner.libraries[0]).")
+            }
             do {
                 let limits = try SetupConstraints(sdc: constraints, timeUnit: views[0].timeUnit, capacitanceUnit: views[0].capacitanceUnit)
                 return Corner(name: corner.name, analyzer: try SetupAnalyzer(netlist: netlist, views: views, constraints: limits),

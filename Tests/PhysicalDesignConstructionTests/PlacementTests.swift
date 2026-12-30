@@ -84,6 +84,8 @@ import Testing
             let candidate = try Placer(rules: ReferenceDesign.rules, budget: .ample, slack: LengthSlack(limit: 8000)).place(parameters, on: base)
             #expect(try violations(candidate.state, base: base, parameters) == [])
             #expect(value("unconstrainedEndpoints", candidate) == 3)
+            let repeated = try Placer(rules: ReferenceDesign.rules, budget: .ample, slack: LengthSlack(limit: 8000)).place(parameters, on: base)
+            #expect(repeated.state == candidate.state)
             return value("totalNegativeSetupSlack", candidate)
         }
         // With congestion, the first weight for timing changes the sequence of solutions.

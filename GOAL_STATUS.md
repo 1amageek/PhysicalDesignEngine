@@ -122,8 +122,8 @@ terms. A value below 1 is an improvement of the term that gains weight. No desig
 
 | Weight added | To | Geometric mean of the term, after / before | Designs with a value above zero on both sides |
 |---|---|---|---|
-| Timing | Wirelength | 0.546 of the total negative slack | 10, and one more reached zero |
-| Timing | Wirelength and congestion | 0.709 of the total negative slack | 10, and two more reached zero |
+| Timing | Wirelength | 0.546 of the total negative slack | 10, and tinyRocket for sky130 reached zero |
+| Timing | Wirelength and congestion | 0.709 of the total negative slack | 10, and both tinyRocket reached zero |
 | Congestion | Wirelength | 0.477 of the overflow | 10. The two gcd designs have none |
 | Congestion | Wirelength and timing | 0.522 of the overflow | 10. The two gcd designs have none |
 
@@ -143,7 +143,22 @@ Slack with wires has the accuracy that
 [TimingEngine](https://github.com/1amageek/TimingEngine/blob/main/GOAL_STATUS.md) records for its setup
 analysis, whose state is Partial. The designs have no buffers for large nets yet, so their slacks say
 nothing about a finished design. The profile states 10.0 ns as clock of tinyRocket on IHP, but
-its constraints have 8.0 ns. Its timing results do not count until this is decided.
+its constraints have 8.0 ns. Its timing results do not count for the profile until this is decided. Without them, the first row has the same
+value and the second row has one zero less.
+
+### Movable macros
+
+`PD-22` and `macroHalo` require macros that move, but the contracts do not say how a design gets one:
+
+| Contract | Statement |
+|---|---|
+| `floorplan` | Needs a pose for every macro and fixes it. Rows end at its halo |
+| `powerGrid` | Cuts straps at each macro and connects its supply pins |
+| `placement` | Moves only instances that are not fixed, and changes no rows and no supply metal |
+
+So only an imported DEF can contain a movable macro, and after a power grid each move breaks the grid.
+The refusal stays until the specification states where a macro becomes movable, who owns the rows
+after the move and that the power grid follows.
 
 Not shown yet: work for each cell on the scaling set. Two processes gave equal revisions for the designs that were repeated.
 

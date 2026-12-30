@@ -93,7 +93,7 @@ refused with `undeclared_bit_order`.
 | `density` | `tile` and `maximumPPM`: in each square tile, cells that the request can move cover at most this part of the row area that blockages and all other placed instances leave free |
 | `objective` | `wirelength`, `congestion` and `timing`: weights from 0 to 1000, at least one of them positive. Only the ratio of positive weights matters |
 | `congestion` | `tile` and `layers` with `layer` and `capacityPPM`, the part of the tracks that signal nets can use |
-| `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. At least one corner. Required when timing is weighted |
+| `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. At least one corner. The libraries of a corner have the same units of time and capacitance, and the constraints use them. Required when timing is weighted |
 | `macroHalo` | Distance that other cells keep from a macro that moves. Required when a macro is movable |
 
 The first tile begins at the lower left corner of the core. The last tile of each axis contains the

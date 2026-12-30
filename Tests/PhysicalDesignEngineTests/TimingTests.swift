@@ -99,6 +99,7 @@ import TimingCore
             #expect(try await refusal("g", nil, [self.corner("x", 0, 0, [])]) == ["inputContract", "timing_libraries", libraries])
             #expect(try await refusal("h", nil, [self.corner("x", 0, 0, ["cells"])])[0] == "inputContract")
             #expect(try await refusal("i", nil, [self.corner("x", 0, 0, ["none"])])[0] == "inputContract")
+            #expect(try await refusal("k", nil, [self.corner("x", 0, 0, ["timing", "picoseconds"])]) == ["unsupportedStatement", "different_units", "picoseconds"])
             let weighted = await project.engine().execute(try project.placement("j", base: base, weight: 1, timing: nil))
             #expect(weighted.refusal?.code == "timing_corners")
         }

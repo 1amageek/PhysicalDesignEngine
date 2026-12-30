@@ -52,6 +52,11 @@ struct Project {
         let timing = try write("process/cells.lib", Data(library(String(decoding: Self.fixture("process/cells.lib"), as: UTF8.self)).utf8))
         assets.append(PDKAssetReference(assetID: "timing", role: .liberty, path: "cells.lib", kind: .timingLibrary, format: .liberty,
                                         sha256: timing.sha256.hexadecimal, byteCount: timing.byteCount))
+        // The same cells in other units, and no cell of the design twice.
+        let other = String(decoding: try Self.fixture("process/cells.lib"), as: UTF8.self).replacing("\"1ns\"", with: "\"1ps\"").replacing("cell(INV)", with: "cell(OTHER)")
+        let picoseconds = try write("process/picoseconds.lib", Data(other.utf8))
+        assets.append(PDKAssetReference(assetID: "picoseconds", role: .liberty, path: "picoseconds.lib", kind: .timingLibrary, format: .liberty,
+                                        sha256: picoseconds.sha256.hexadecimal, byteCount: picoseconds.byteCount))
         constraints = try write("pair.sdc", Self.fixture("pair.sdc"))
         let manifest = try PDKManifestCodec.encode(PDKManifest(processID: "invented", version: "1", assets: assets))
         process = .init(manifest: try write("process/manifest.json", manifest), technology: "technology", cells: ["cells"])
