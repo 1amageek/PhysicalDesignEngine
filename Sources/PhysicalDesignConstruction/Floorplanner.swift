@@ -34,7 +34,8 @@ public struct Floorplanner: Sendable {
             origins.append(ValueOrigin(field: "parameters.tracks", source: "LAYER PITCH, OFFSET of the technology view"))
         }
         let macros = try macroInstances(parameters.macros)
-        let rows = try rows(core: core, site: site, first: parameters.firstRowOrientation, macros: macros)
+        let rows = try rows(core: core, site: site, first: parameters.firstRowOrientation, macros: macros,
+                            halos: Dictionary(uniqueKeysWithValues: parameters.macros.map { ($0.instance, $0.halo) }))
         guard !rows.isEmpty else {
             throw Refusal(.infeasible, code: "no_row", subject: "core", "No row of site \(site.name) fits into the core.")
         }
@@ -136,6 +137,10 @@ public struct Floorplanner: Sendable {
     private func macroInstances(_ macros: [FloorplanParameters.MacroPose]) throws -> [String: PhysicalState.Instance.Pose] {
         var poses: [String: PhysicalState.Instance.Pose] = [:]
         for macro in macros {
+            guard macro.halo >= 0 else {
+                throw Refusal.input("macro_halo", field: "parameters.macros", "The halo of \(macro.instance) is negative.",
+                                    correction: "Supply a distance of zero or more.")
+            }
             guard poses.updateValue(.init(at: macro.at, orientation: macro.orientation), forKey: macro.instance) == nil else {
                 throw Refusal.input("repeated_macro", field: "parameters.macros", "\(macro.instance) has two poses.",
                                     correction: "Supply one pose for each macro.")
@@ -159,13 +164,12 @@ public struct Floorplanner: Sendable {
     }
 
     private func rows(core: Rect, site: ProcessRules.Site, first: Orientation,
-                      macros: [String: PhysicalState.Instance.Pose]) throws -> [PhysicalState.Row] {
+                      macros: [String: PhysicalState.Instance.Pose], halos: [String: Int64]) throws -> [PhysicalState.Row] {
         let masters = Dictionary(uniqueKeysWithValues: design.instances.map { ($0.name, $0.master) })
         let holes = macros.compactMap { name, pose -> Rect? in
             guard let master = masters[name].flatMap({ rules.masters[$0] }) else { return nil }
-            let rotated = pose.orientation.isRotated
-            return Rect(pose.at.x, pose.at.y, pose.at.x + (rotated ? master.height : master.width),
-                        pose.at.y + (rotated ? master.width : master.height))
+            let halo = halos[name] ?? 0
+            return master.outline(at: pose).expanded(x: halo, y: halo)
         }.sorted()
         let second = first.mirroredAboutX
         let columns = core.width / site.width

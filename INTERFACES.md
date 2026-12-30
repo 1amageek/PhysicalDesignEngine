@@ -51,6 +51,11 @@ A file reference has `path`, `sha256` and `byteCount`. The path is relative to t
 project root and cannot leave it. A manifest asset needs `sha256` and `byteCount`, and
 its role and format must both name the view that is read: `lef`, `gdsii` or `oasis`.
 
+The netlist file can contain, besides the top module, modules that only declare the
+ports of a cell. They are required when several nets connect to one vector pin of that
+cell, because the cell LEF does not state the bit order. Without one the input is
+refused with `undeclared_bit_order`.
+
 ### `floorplan`
 
 | Field | Meaning |
@@ -60,7 +65,7 @@ its role and format must both name the view that is read: `lef`, `gdsii` or `oas
 | `tracks` | Optional `layer`, `axis`, `start`, `step`, `count`. When absent, the technology pitch and offset define them |
 | `portEdges` | `edge`, `layer`, `from`, `to`, `width`, `depth`, `ports`: the ports are spread over the range in the given order |
 | `portShapes` | `port`, `layer`, `rect`: exact metal of a port |
-| `macros` | `instance`, `at`, `orientation` |
+| `macros` | `instance`, `at`, `orientation` and `halo`, the distance around the macro that rows leave free |
 | `regions` | `name`, `rects`, `instances` |
 | `blockages` | `rect` and optional `layer`. Without a layer it blocks placement |
 | `taps` | Optional `master` and largest `distance` from a point of a row to a tap |
@@ -75,7 +80,8 @@ its role and format must both name the view that is read: `lef`, `gdsii` or `oas
 | `domains[].pinNets` | Supply net for each supply pin name |
 | `domains[].rails` | `layer`, `width` |
 | `domains[].straps` | `layer`, `nets`, `width`, `spacing`, `pitch`, `offset` |
-| `domains[].connections` | `from`, `to` and one generate rule for each cut layer |
+| `domains[].macroHalo` | Distance between straps and a macro with metal on their layer. Required when the domain contains one |
+| `domains[].connections` | `from`, `to` and one generate rule for each cut layer. Supply pins of macros on `from` are connected too |
 | `domains[].sources` | `net`, `layer`: the straps at which the net is supplied from outside |
 
 ### `check`
@@ -158,7 +164,8 @@ refused with `run_identity_conflict`.
 | `tapDistance` | Distance from every point of a row to a tap |
 | `manufacturingGrid` | Coordinates on the manufacturing grid |
 | `wireWidth`, `metalSpacing`, `metalArea`, `enclosedArea` | Merged metal |
-| `cutSize`, `cutSpacing`, `cutEnclosure` | Vias |
+| `cutSize`, `cutSpacing`, `cutEnclosure` | Size, distance and surrounding metal of each cut |
+| `cutCount` | Number of cuts of each via on wide metal |
 | `shorts` | Metal shared by two nets |
 | `netState` | Recorded state of each signal net, isolated metal |
 | `supplyConnection` | Connection of grid shapes and supply pins to their source |

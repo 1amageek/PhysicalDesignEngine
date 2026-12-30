@@ -29,6 +29,35 @@ public struct ProcessRules: Sendable {
             }
         }
 
+        /// A distance between cuts that applies to a cut with several other cuts nearby.
+        public struct AdjacentCutSpacing: Sendable, Hashable {
+            public var spacing: Int64
+            /// The number of other cuts closer than `within` that activates the rule.
+            public var count: Int
+            public var within: Int64
+            public init(spacing: Int64, count: Int, within: Int64) {
+                self.spacing = spacing
+                self.count = count
+                self.within = within
+            }
+        }
+
+        /// The number of cuts that a via needs where it touches metal wider than `width`.
+        public struct WideMetalCuts: Sendable, Hashable {
+            /// The side of the metal from which the via connects, or `nil` for both sides.
+            public var side: Enclosure.Side?
+            public var count: Int
+            public var width: Int64
+            /// The distance below which cuts count together, or `nil` when all cuts of a via do.
+            public var within: Int64?
+            public init(side: Enclosure.Side? = nil, count: Int, width: Int64, within: Int64? = nil) {
+                self.side = side
+                self.count = count
+                self.width = width
+                self.within = within
+            }
+        }
+
         /// The metal density window rule.
         public struct Density: Sendable, Hashable {
             /// Fractions of the window area in parts per million.
@@ -60,12 +89,17 @@ public struct ProcessRules: Sendable {
         public var minimumArea: Int64?
         public var minimumEnclosedArea: Int64?
         public var enclosures: [Enclosure]
+        public var adjacentCutSpacing: AdjacentCutSpacing?
+        public var wideMetalCuts: [WideMetalCuts]
         public var density: Density?
 
         public init(name: String, kind: Kind, direction: Direction? = nil, pitch: Point? = nil, offset: Point? = nil,
                     width: Int64, minimumWidth: Int64? = nil, maximumWidth: Int64? = nil,
                     parallelRunLengths: [Int64] = [0], spacingRows: [SpacingRow] = [], minimumArea: Int64? = nil,
-                    minimumEnclosedArea: Int64? = nil, enclosures: [Enclosure] = [], density: Density? = nil) {
+                    minimumEnclosedArea: Int64? = nil, enclosures: [Enclosure] = [],
+                    adjacentCutSpacing: AdjacentCutSpacing? = nil, wideMetalCuts: [WideMetalCuts] = [], density: Density? = nil) {
+            self.adjacentCutSpacing = adjacentCutSpacing
+            self.wideMetalCuts = wideMetalCuts
             self.name = name
             self.kind = kind
             self.direction = direction
@@ -144,19 +178,33 @@ public struct ProcessRules: Sendable {
             public var shapes: [LayerRect]
             /// Whether the source gives shapes only on layers that do not conduct between cells.
             public var isWellOnly: Bool
-            public var gateArea: Double?
-            public var diffusionArea: Double?
 
-            public init(name: String, direction: PortDirection, use: Use, shapes: [LayerRect], isWellOnly: Bool = false,
-                        gateArea: Double? = nil, diffusionArea: Double? = nil) {
+            public init(name: String, direction: PortDirection, use: Use, shapes: [LayerRect], isWellOnly: Bool = false) {
                 self.name = name
                 self.direction = direction
                 self.use = use
                 self.shapes = shapes
                 self.isWellOnly = isWellOnly
-                self.gateArea = gateArea
-                self.diffusionArea = diffusionArea
             }
+        }
+
+        /// Metal that blocks other nets.
+        public struct Obstruction: Sendable, Hashable, Comparable {
+            public var shape: LayerRect
+            /// The spacing condition that replaces the layer rules around the shape.
+            public var condition: SpacingCondition?
+            public init(_ shape: LayerRect, condition: SpacingCondition? = nil) {
+                self.shape = shape
+                self.condition = condition
+            }
+            public static func < (left: Self, right: Self) -> Bool { left.shape < right.shape }
+        }
+
+        public enum SpacingCondition: Sendable, Hashable {
+            /// The least distance to any other metal.
+            case minimumSpacing(Int64)
+            /// The width that the spacing rules assume for the shape.
+            case effectiveWidth(Int64)
         }
 
         public var name: String
@@ -168,14 +216,14 @@ public struct ProcessRules: Sendable {
         public var isSymmetricAboutY: Bool
         public var isSymmetricUnderRotation: Bool
         public var pins: [Pin]
-        public var obstructions: [LayerRect]
+        public var obstructions: [Obstruction]
         /// The layout cell and the position of its origin in master coordinates.
         public var layoutCell: String
         public var layoutOrigin: Point
 
         public init(name: String, kind: Class, width: Int64, height: Int64, site: String?,
                     isSymmetricAboutX: Bool, isSymmetricAboutY: Bool, isSymmetricUnderRotation: Bool,
-                    pins: [Pin], obstructions: [LayerRect], layoutCell: String, layoutOrigin: Point) {
+                    pins: [Pin], obstructions: [Obstruction], layoutCell: String, layoutOrigin: Point) {
             self.name = name
             self.kind = kind
             self.width = width
@@ -205,7 +253,9 @@ public struct ProcessRules: Sendable {
     public var databaseUnitsPerMicron: Int64
     public var manufacturingGrid: Int64
     /// Routing and cut layers from bottom to top.
-    public var layers: [Layer]
+    public var layers: [Layer] {
+        didSet { layerIndices = Self.indices(of: layers) }
+    }
     public var sites: [String: Site]
     public var vias: [String: ViaDefinition]
     public var viaRules: [String: ViaRule]
@@ -223,10 +273,14 @@ public struct ProcessRules: Sendable {
         self.viaRules = viaRules
         self.masters = masters
         self.statements = statements
-        layerIndices = Dictionary(uniqueKeysWithValues: layers.enumerated().map { ($1.name, $0) })
+        layerIndices = Self.indices(of: layers)
     }
 
-    private let layerIndices: [String: Int]
+    private var layerIndices: [String: Int]
+
+    private static func indices(of layers: [Layer]) -> [String: Int] {
+        Dictionary(layers.enumerated().map { ($0.element.name, $0.offset) }, uniquingKeysWith: { first, _ in first })
+    }
 
     public func layerIndex(_ name: String) -> Int? { layerIndices[name] }
     public func layer(_ name: String) -> Layer? { layerIndices[name].map { layers[$0] } }

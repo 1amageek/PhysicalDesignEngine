@@ -28,19 +28,20 @@ public struct ProcessCompiler: Sendable {
 
         var layers: [ProcessRules.Layer] = []
         for source in technology.layers {
+            let cutSize = source.type == .cut && source.width == nil ? try viaCutSize(on: source.name, technology, scale) : nil
             switch source.type {
             case .routing: layers.append(try routing(source, scale, &statements))
-            case .cut: layers.append(try cut(source, scale, &statements))
+            case .cut: layers.append(try cut(source, size: cutSize, scale, &statements))
             case .masterslice, .implant, .overlap:
-                statements.add("LAYER \(source.type.rawValue)", .irrelevant,
+                statements.add("LAYER \(source.type.rawValue)", scope: .layer, .irrelevant,
                                "The layer carries no metal between cells.")
             }
             for property in source.properties {
                 // LEF58_TYPE names the kind of a well layer. Other properties can hold rules.
                 if property.name == "LEF58_TYPE", source.type == .masterslice {
-                    statements.add("LAYER PROPERTY LEF58_TYPE", .irrelevant, "It names the kind of a well layer.")
+                    statements.add("LAYER PROPERTY LEF58_TYPE", scope: .layer, .irrelevant, "It names the kind of a well layer.")
                 } else {
-                    statements.add("LAYER PROPERTY \(property.name)", subject: source.name, .unsupported,
+                    statements.add("LAYER PROPERTY \(property.name)", scope: .layer, subject: source.name, .unsupported,
                                    "The property can hold a rule that this package does not evaluate.")
                 }
             }
@@ -54,7 +55,7 @@ public struct ProcessCompiler: Sendable {
         var rules: [String: ProcessRules.ViaRule] = [:]
         for source in technology.viaGenerationRules {
             guard source.routingLayers.count == 2 else {
-                statements.add("VIARULE", subject: source.name, .unsupported, "The rule does not name two routing layers.")
+                statements.add("VIARULE", scope: .via, subject: source.name, .unsupported, "The rule does not name two routing layers.")
                 continue
             }
             let order = source.routingLayers.sorted { index($0.layerName, layers) < index($1.layerName, layers) }
@@ -70,15 +71,16 @@ public struct ProcessCompiler: Sendable {
                               try scale.length(source.cutRectangle.y2, "VIARULE RECT")),
                 cutPitch: Point(try scale.length(source.cutCenterSpacing.x, "VIARULE SPACING"),
                                 try scale.length(source.cutCenterSpacing.y, "VIARULE SPACING")))
-            statements.add("VIARULE GENERATE", .evaluated, "Arrays are built from it and checked as cuts and metal.")
+            statements.add("VIARULE GENERATE", scope: .library, .evaluated, "Arrays are built from it and checked as cuts and metal.")
         }
         var sites: [String: ProcessRules.Site] = [:]
         for site in technology.sites + cells.flatMap(\.sites) {
             guard let width = site.width, let height = site.height else { throw missing("SITE SIZE", "Site \(site.name) has no size.") }
             sites[site.name] = ProcessRules.Site(name: site.name, width: try scale.length(width, "SITE SIZE"),
                                                  height: try scale.length(height, "SITE SIZE"))
-            statements.add("SITE", .evaluated, "Rows and cell legality use its size.")
+            statements.add("SITE", scope: .library, .evaluated, "Rows and cell legality use its size.")
         }
+        let obstructionCondition = try obstructionCondition([technology] + cells, &statements)
         var masters: [String: ProcessRules.Master] = [:]
         for document in cells {
             statements.library(document)
@@ -87,7 +89,7 @@ public struct ProcessCompiler: Sendable {
                     throw Refusal(.unsupportedStatement, code: "repeated_master", subject: source.name,
                                   "Two cell views define the master.")
                 }
-                masters[source.name] = try master(source, known, scale, &statements)
+                masters[source.name] = try master(source, known, obstructionCondition, scale, &statements)
             }
         }
         return ProcessRules(databaseUnitsPerMicron: units, manufacturingGrid: grid, layers: layers, sites: sites,
@@ -118,15 +120,21 @@ public struct ProcessCompiler: Sendable {
                             windowWidth: try scale.length(window.length, "DENSITYCHECKWINDOW"),
                             windowHeight: try scale.length(window.width, "DENSITYCHECKWINDOW"),
                             step: try scale.length(step, "DENSITYCHECKSTEP"))
-            statements.add("LAYER DENSITY", .evaluated, "Fill uses the window, step and limits.")
+            statements.add("LAYER DENSITY", scope: .layer, .evaluated, "Fill uses the window, step and limits.")
         }
         if !source.enclosures.isEmpty {
-            statements.add("LAYER ENCLOSURE", subject: source.name, .unsupported, "An enclosure on a routing layer is not evaluated.")
+            statements.add("LAYER ENCLOSURE", scope: .layer, subject: source.name, .unsupported, "An enclosure on a routing layer is not evaluated.")
         }
-        statements.add("LAYER WIDTH, MINWIDTH, MAXWIDTH", .evaluated, "Merged metal width.")
-        statements.add("LAYER SPACING, SPACINGTABLE", .evaluated, "Distance between merged metal.")
-        statements.add("LAYER AREA, MINENCLOSEDAREA", .evaluated, "Area of merged metal and of its holes.")
-        statements.add("LAYER DIRECTION, PITCH, OFFSET", .evaluated,
+        let wideMetalCuts = try source.minimumCuts.map { rule in
+            ProcessRules.Layer.WideMetalCuts(side: rule.connection.map { $0 == .above ? .above : .below }, count: rule.minimumCount,
+                                             width: try scale.length(rule.width, "MINIMUMCUT"),
+                                             within: try rule.within.map { try scale.length($0, "MINIMUMCUT") })
+        }
+        if !wideMetalCuts.isEmpty { statements.add("LAYER MINIMUMCUT", scope: .layer, .evaluated, "Cut count of each via on wide metal.") }
+        statements.add("LAYER WIDTH, MINWIDTH, MAXWIDTH", scope: .layer, .evaluated, "Merged metal width.")
+        statements.add("LAYER SPACING, SPACINGTABLE", scope: .layer, .evaluated, "Distance between merged metal.")
+        statements.add("LAYER AREA, MINENCLOSEDAREA", scope: .layer, .evaluated, "Area of merged metal and of its holes.")
+        statements.add("LAYER DIRECTION, PITCH, OFFSET", scope: .layer, .evaluated,
                        "They define tracks and the preferred direction. They forbid no shape.")
         statements.electrical(source)
         return ProcessRules.Layer(
@@ -138,31 +146,66 @@ public struct ProcessCompiler: Sendable {
             maximumWidth: try source.maxwidth.map { try scale.length($0, "MAXWIDTH") }, parallelRunLengths: runs,
             spacingRows: rows, minimumArea: try source.area.map { try scale.area($0, "AREA") },
             minimumEnclosedArea: try source.minimumEnclosedAreas.max().map { try scale.area($0, "MINENCLOSEDAREA") },
-            density: density)
+            wideMetalCuts: wideMetalCuts, density: density)
     }
 
-    private func cut(_ source: LEFLayerDef, _ scale: Scale, _ statements: inout Statements) throws -> ProcessRules.Layer {
+    private func cut(_ source: LEFLayerDef, size: Int64?, _ scale: Scale, _ statements: inout Statements) throws -> ProcessRules.Layer {
         if source.spacingTable != nil {
-            statements.add("LAYER SPACINGTABLE", subject: source.name, .unsupported, "A cut spacing table is not evaluated.")
+            statements.add("LAYER SPACINGTABLE", scope: .layer, subject: source.name, .unsupported, "A cut spacing table is not evaluated.")
         }
         var enclosures: [ProcessRules.Layer.Enclosure] = []
         for rule in source.enclosures {
             let first = try scale.length(rule.overhang1, "ENCLOSURE"), second = try scale.length(rule.overhang2, "ENCLOSURE")
             guard first >= 0, second >= 0 else {
-                statements.add("LAYER ENCLOSURE", subject: source.name, .unsupported, "A negative overhang is not evaluated.")
+                statements.add("LAYER ENCLOSURE", scope: .layer, subject: source.name, .unsupported, "A negative overhang is not evaluated.")
                 continue
             }
             // An unqualified enclosure applies to both neighboring layers.
             if rule.side != .above { enclosures.append(.init(side: .below, first: first, second: second)) }
             if rule.side != .below { enclosures.append(.init(side: .above, first: first, second: second)) }
         }
-        statements.add("LAYER WIDTH of cut layers", .evaluated, "Cut size.")
-        statements.add("LAYER SPACING of cut layers", .evaluated, "Distance between cuts.")
-        statements.add("LAYER ENCLOSURE of cut layers", .evaluated, "Merged metal around cuts.")
+        if !source.preferredEnclosures.isEmpty {
+            statements.add("LAYER PREFERENCLOSURE", scope: .layer, .irrelevant, "A recommendation for yield; it forbids no shape.")
+        }
+        var adjacent: ProcessRules.Layer.AdjacentCutSpacing?
+        for rule in source.adjacentCutSpacings {
+            guard !rule.exemptsSameSupplyNet else {
+                statements.add("LAYER SPACING ADJACENTCUTS EXCEPTSAMEPGNET", scope: .layer, subject: source.name, .unsupported,
+                               "The exemption of supply nets is not evaluated.")
+                continue
+            }
+            adjacent = .init(spacing: try scale.length(rule.spacing, "SPACING ADJACENTCUTS"), count: rule.adjacentCutCount,
+                             within: try scale.length(rule.within, "SPACING ADJACENTCUTS"))
+            statements.add("LAYER SPACING ADJACENTCUTS", scope: .layer, .evaluated, "Distance of a cut with several cuts nearby.")
+        }
+        let width: Int64
+        if let declared = source.width {
+            width = try scale.length(declared, "WIDTH")
+            statements.add("LAYER WIDTH of cut layers", scope: .layer, .evaluated, "Cut size.")
+        } else if let size {
+            width = size
+            statements.add("LAYER WIDTH of cut layers, absent", scope: .layer, subject: source.name, .evaluated,
+                           "The vias of the technology agree on the cut size.")
+        } else {
+            width = 0
+            statements.add("LAYER WIDTH of cut layers, absent", scope: .layer, subject: source.name, .unsupported,
+                           "No statement of the technology gives one cut size.")
+        }
+        statements.add("LAYER SPACING of cut layers", scope: .layer, .evaluated, "Distance between cuts.")
+        statements.add("LAYER ENCLOSURE of cut layers", scope: .layer, .evaluated, "Merged metal around cuts.")
         statements.electrical(source)
         let spacing = try source.spacing.map { try scale.length($0, "SPACING") }
-        return ProcessRules.Layer(name: source.name, kind: .cut, width: try scale.length(source.width ?? 0, "WIDTH"),
-                                  spacingRows: spacing.map { [.init(width: 0, spacings: [$0])] } ?? [], enclosures: enclosures)
+        return ProcessRules.Layer(name: source.name, kind: .cut, width: width,
+                                  spacingRows: spacing.map { [.init(width: 0, spacings: [$0])] } ?? [], enclosures: enclosures,
+                                  adjacentCutSpacing: adjacent)
+    }
+
+    /// Returns the size of the square cuts that all vias of the technology have on a layer.
+    private func viaCutSize(on layer: String, _ technology: LEFDocument, _ scale: Scale) throws -> Int64? {
+        let fixed = technology.vias.flatMap(\.layers).filter { $0.layerName == layer }.flatMap(\.rects).map { ($0.x2 - $0.x1, $0.y2 - $0.y1) }
+        let generated = technology.viaGenerationRules.filter { $0.cutLayerName == layer }.map(\.cutRectangle).map { ($0.x2 - $0.x1, $0.y2 - $0.y1) }
+        let sizes = try Set((fixed + generated).flatMap { [try scale.length($0.0, "VIA RECT"), try scale.length($0.1, "VIA RECT")] })
+        return sizes.count == 1 ? sizes.first : nil
     }
 
     // MARK: Vias
@@ -173,38 +216,45 @@ public struct ProcessCompiler: Sendable {
 
     private func fixedVia(_ source: LEFViaDef, _ known: Set<String>, _ layers: [ProcessRules.Layer], _ scale: Scale,
                           _ statements: inout Statements) throws -> ViaDefinition? {
-        guard source.viaRule == nil, source.layers.count == 3, source.layers.allSatisfy({ known.contains($0.layerName) && $0.polygons.isEmpty }) else {
-            statements.add("VIA", subject: source.name, .unsupported,
+        // A via can name one layer several times, for example once for each cut.
+        let names = Set(source.layers.map(\.layerName))
+        guard source.viaRule == nil, names.count == 3, names.isSubset(of: known), source.layers.allSatisfy(\.polygons.isEmpty) else {
+            statements.add("VIA", scope: .via, subject: source.name, .unsupported,
                            "Only fixed vias with rectangles on two routing layers and one cut layer are used.")
             return nil
         }
-        let order = source.layers.sorted { index($0.layerName, layers) < index($1.layerName, layers) }
-        func rects(_ layer: LEFViaDef.LEFViaLayer) throws -> [Rect] {
-            try layer.rects.map { try scale.rect($0, "VIA RECT") }
+        let order = names.sorted { index($0, layers) < index($1, layers) }
+        func rects(_ layer: String) throws -> [Rect] {
+            try source.layers.filter { $0.layerName == layer }.flatMap(\.rects).map { try scale.rect($0, "VIA RECT") }
         }
         let lower = try rects(order[0]), cuts = try rects(order[1]), upper = try rects(order[2])
         guard lower.count == 1, upper.count == 1, !cuts.isEmpty else {
-            statements.add("VIA", subject: source.name, .unsupported, "A via needs one rectangle on each routing layer.")
+            statements.add("VIA", scope: .via, subject: source.name, .unsupported, "A via needs one rectangle on each routing layer.")
             return nil
         }
-        statements.add("VIA", .evaluated, "Its cuts and metal are checked where it is placed.")
-        return ViaDefinition(name: source.name, lower: LayerRect(order[0].layerName, lower[0]),
-                             cutLayer: order[1].layerName, cuts: cuts, upper: LayerRect(order[2].layerName, upper[0]))
+        if source.resistance != nil { statements.add("VIA RESISTANCE", scope: .via, .irrelevant, "Electrical value; it forbids no shape.") }
+        if source.layers.contains(where: { $0.rects.contains { $0.mask != nil } }) {
+            statements.add("VIA MASK", scope: .via, subject: source.name, .unsupported, "Mask colors are not evaluated.")
+        }
+        statements.add("VIA", scope: .via, .evaluated, "Its cuts and metal are checked where it is placed.")
+        return ViaDefinition(name: source.name, lower: LayerRect(order[0], lower[0]),
+                             cutLayer: order[1], cuts: cuts, upper: LayerRect(order[2], upper[0]))
     }
 
     // MARK: Masters
 
-    private func master(_ source: LEFMacroDef, _ known: Set<String>, _ scale: Scale,
+    private func master(_ source: LEFMacroDef, _ known: Set<String>,
+                        _ obstructionCondition: ProcessRules.Master.SpacingCondition?, _ scale: Scale,
                         _ statements: inout Statements) throws -> ProcessRules.Master {
         guard let width = source.width, let height = source.height else {
             throw missing("MACRO SIZE", "Master \(source.name) has no size.")
         }
         let origin = Point(try scale.length(source.origin?.x ?? 0, "ORIGIN"), try scale.length(source.origin?.y ?? 0, "ORIGIN"))
-        func shapes(_ ports: [LEFPort]) throws -> (metal: [LayerRect], other: Bool) {
-            var metal: [LayerRect] = [], other = false
+        func shapes(_ ports: [LEFPort]) throws -> (metal: [ProcessRules.Master.Obstruction], other: Bool) {
+            var metal: [ProcessRules.Master.Obstruction] = [], other = false
             for port in ports {
                 guard port.polygons.isEmpty, port.paths.isEmpty, port.vias.isEmpty else {
-                    statements.add("MACRO POLYGON, PATH, VIA", subject: source.name, .unsupported,
+                    statements.add("MACRO POLYGON, PATH, VIA", scope: .master, subject: source.name, .unsupported,
                                    "Only rectangles are used from cell abstracts.")
                     continue
                 }
@@ -212,7 +262,18 @@ public struct ProcessCompiler: Sendable {
                     other = true
                     continue
                 }
-                metal += try port.rects.map { LayerRect(port.layerName, try scale.rect($0, "RECT").offset(by: origin)) }
+                if port.admitsSupplyRouting {
+                    statements.add("OBS LAYER EXCEPTPGNET", scope: .master, subject: source.name, .unsupported,
+                                   "The exemption of supply routing is not evaluated.")
+                }
+                let condition: ProcessRules.Master.SpacingCondition? = switch port.spacingCondition {
+                case .minimumSpacing(let value): .minimumSpacing(try scale.length(value, "LAYER SPACING"))
+                case .effectiveWidth(let value): .effectiveWidth(try scale.length(value, "LAYER DESIGNRULEWIDTH"))
+                case nil: nil
+                }
+                metal += try port.rects.map {
+                    .init(LayerRect(port.layerName, try scale.rect($0, "RECT").offset(by: origin)), condition: condition)
+                }
             }
             return (metal, other)
         }
@@ -232,12 +293,21 @@ public struct ProcessCompiler: Sendable {
             case .feedthru: .feedthrough
             case .inout_, nil: .bidirectional
             }
-            if pin.taperrule != nil {
-                statements.add("PIN TAPERRULE", subject: source.name, .unsupported, "Taper rules are not applied.")
+            if found.metal.contains(where: { $0.condition != nil }) {
+                statements.add("PIN LAYER SPACING, DESIGNRULEWIDTH", scope: .master, subject: source.name, .unsupported,
+                               "A spacing condition of a pin shape is not evaluated.")
             }
-            pins.append(.init(name: pin.name, direction: direction, use: use, shapes: found.metal.sorted(),
-                              isWellOnly: found.metal.isEmpty && found.other,
-                              gateArea: pin.antennaGateArea, diffusionArea: pin.antennaDiffArea))
+            if !pin.antennaStatements.isEmpty {
+                statements.add("PIN ANTENNA", scope: .master, .evaluated, "The antennaRatio check reports it for signal wires.")
+            }
+            if pin.netExpression != nil {
+                statements.add("PIN NETEXPR", scope: .master, .irrelevant, "The supply domains of the request name the net of each supply pin.")
+            }
+            if pin.taperrule != nil {
+                statements.add("PIN TAPERRULE", scope: .master, subject: source.name, .unsupported, "Taper rules are not applied.")
+            }
+            pins.append(.init(name: pin.name, direction: direction, use: use, shapes: found.metal.map(\.shape).sorted(),
+                              isWellOnly: found.metal.isEmpty && found.other))
         }
         let kind: ProcessRules.Master.Class = switch (source.macroClass, source.subClass) {
         case (.core, "WELLTAP"): .wellTap
@@ -247,21 +317,60 @@ public struct ProcessCompiler: Sendable {
         case (.pad, _): .pad
         case (.block, _), (.ring, _), (.cover, _): .block
         }
-        statements.add("MACRO SIZE, ORIGIN, SITE, SYMMETRY, CLASS", .evaluated, "Cell legality.")
-        statements.add("MACRO PIN, OBS", .evaluated, "Shorts, spacing and connectivity.")
-        statements.add("MACRO FOREIGN", .evaluated, "It names the layout cell of the stream export.")
-        for property in source.properties {
-            statements.add("MACRO PROPERTY \(property.key)", subject: source.name, .unsupported,
+        statements.add("MACRO SIZE, ORIGIN, SITE, SYMMETRY, CLASS", scope: .master, .evaluated, "Cell legality.")
+        statements.add("MACRO PIN, OBS", scope: .master, .evaluated, "Shorts, spacing and connectivity.")
+        statements.add("MACRO FOREIGN", scope: .master, .evaluated, "It names the layout cell of the stream export.")
+        // The standard reserves this prefix for properties that hold rules. Other names belong to the tool that wrote them.
+        for property in source.properties where !property.key.uppercased().hasPrefix("LEF5") {
+            statements.add("MACRO PROPERTY \(property.key)", scope: .master, .irrelevant, "A note of the source tool; the standard gives it no meaning.")
+        }
+        for property in source.properties where property.key.uppercased().hasPrefix("LEF5") {
+            statements.add("MACRO PROPERTY \(property.key)", scope: .master, subject: source.name, .unsupported,
                            "The property can hold a rule that this package does not evaluate.")
+        }
+        if source.eeq != nil || source.source != nil {
+            statements.add("MACRO EEQ, SOURCE", scope: .master, .irrelevant, "They describe the origin of the cell.")
+        }
+        let ports = source.pins.flatMap(\.ports) + source.obs
+        if source.fixedMask || ports.contains(where: { $0.rects.contains { $0.mask != nil } }) {
+            statements.add("MACRO FIXEDMASK, MASK", scope: .master, subject: source.name, .unsupported, "Mask colors are not evaluated.")
+        }
+        if source.pins.contains(where: { $0.shape != nil }) || ports.contains(where: { $0.portClass != nil }) {
+            statements.add("PIN SHAPE, PORT CLASS", scope: .master, .irrelevant, "They describe a use of the pin; every shape of it is checked.")
+        }
+        for property in Set(source.pins.flatMap(\.properties).map(\.key)).sorted() {
+            let holdsRule = property.uppercased().hasPrefix("LEF5")
+            statements.add("PIN PROPERTY \(property)", scope: .master, subject: holdsRule ? source.name : "", holdsRule ? .unsupported : .irrelevant,
+                           holdsRule ? "The property can hold a rule that this package does not evaluate."
+                               : "A note of the source tool; the standard gives it no meaning.")
         }
         let foreign = source.foreign?.point
         return ProcessRules.Master(
             name: source.name, kind: kind, width: try scale.length(width, "SIZE"), height: try scale.length(height, "SIZE"),
             site: source.site, isSymmetricAboutX: source.symmetry.contains(.x), isSymmetricAboutY: source.symmetry.contains(.y),
             isSymmetricUnderRotation: source.symmetry.contains(.r90), pins: pins.sorted { $0.name < $1.name },
-            obstructions: try shapes(source.obs).metal.sorted(), layoutCell: source.foreign?.cellName ?? source.name,
+            obstructions: try shapes(source.obs).metal.map { .init($0.shape, condition: $0.condition ?? obstructionCondition) }.sorted(), layoutCell: source.foreign?.cellName ?? source.name,
             layoutOrigin: Point(try scale.length(foreign?.x ?? 0, "FOREIGN") + origin.x,
                                 try scale.length(foreign?.y ?? 0, "FOREIGN") + origin.y))
+    }
+
+    /// Returns the spacing condition of obstructions that state none themselves.
+    ///
+    /// The standard computes their spacing as for wires of minimum width unless a source turns this off.
+    private func obstructionCondition(_ documents: [LEFDocument],
+                                      _ statements: inout Statements) throws -> ProcessRules.Master.SpacingCondition? {
+        let declared = Set(documents.compactMap(\.obstructionSpacingUsesMinimumWidth))
+        guard declared.count < 2 else {
+            throw Refusal(.unsupportedStatement, code: "conflicting_statements", subject: "USEMINSPACING OBS",
+                          "The process views turn the statement on and off.")
+        }
+        if declared.first == false {
+            statements.add("USEMINSPACING OBS OFF", scope: .library, .evaluated, "Obstruction spacing uses the width of the obstruction.")
+            return nil
+        }
+        statements.add(declared.isEmpty ? "USEMINSPACING OBS, absent" : "USEMINSPACING OBS ON", scope: .library, .evaluated,
+                       "Obstruction spacing uses the minimum width" + (declared.isEmpty ? ", which is the default of the standard." : "."))
+        return .effectiveWidth(0)
     }
 
     private func missing(_ statement: String, _ message: String) -> Refusal {
@@ -305,37 +414,38 @@ public struct ProcessCompiler: Sendable {
 
         var sorted: [ProcessStatement] { values.sorted() }
 
-        mutating func add(_ statement: String, subject: String = "", _ treatment: ProcessStatement.Class, _ reason: String) {
-            values.insert(ProcessStatement(statement, subject: subject, treatment, reason))
+        mutating func add(_ statement: String, scope: ProcessStatement.Scope, subject: String = "",
+                          _ treatment: ProcessStatement.Class, _ reason: String) {
+            values.insert(ProcessStatement(statement, scope: scope, subject: subject, treatment, reason))
         }
 
         mutating func library(_ document: LEFDocument) {
-            add("VERSION, BUSBITCHARS, DIVIDERCHAR, UNITS", .evaluated, "The reader applies them.")
-            add("MANUFACTURINGGRID", .evaluated, "Positions and shapes.")
-            if document.obstructionSpacingUsesMinimumWidth == true {
-                add("USEMINSPACING OBS ON", .unsupported, "Obstruction spacing from the minimum width is not evaluated.")
-            } else if document.obstructionSpacingUsesMinimumWidth == false {
-                add("USEMINSPACING OBS OFF", .evaluated, "Obstruction spacing uses the width of the obstruction.")
+            add("VERSION, BUSBITCHARS, DIVIDERCHAR, UNITS, PROPERTYDEFINITIONS", scope: .library, .evaluated, "The reader applies them.")
+            add("MANUFACTURINGGRID", scope: .library, .evaluated, "Positions and shapes.")
+            if document.declaresCaseSensitiveNames {
+                add("NAMESCASESENSITIVE ON", scope: .library, .evaluated, "Names are compared exactly.")
             }
             if document.wireExtensionAtPinIsDisabled != nil {
-                add("NOWIREEXTENSIONATPIN", .evaluated, "Every wire states its own end extension.")
+                add("NOWIREEXTENSIONATPIN", scope: .library, .evaluated, "Every wire states its own end extension.")
             }
             for property in document.properties {
-                add("PROPERTY \(property.key)", .unsupported, "The library property can hold a rule that this package does not evaluate.")
+                add("PROPERTY \(property.key)", scope: .library, .unsupported, "The library property can hold a rule that this package does not evaluate.")
             }
         }
 
         mutating func electrical(_ layer: LEFLayerDef) {
             if !layer.antennaStatements.isEmpty {
-                add("LAYER ANTENNA", .evaluated, "The antennaRatio check reports it for signal wires.")
+                add("LAYER ANTENNA", scope: .layer, .evaluated, "The antennaRatio check reports it for signal wires.")
             }
             if !layer.currentDensityLimits.isEmpty {
-                add("LAYER CURRENTDENSITY", .irrelevant, "Current limits belong to electrical signoff.")
+                add("LAYER CURRENTDENSITY", scope: .layer, .irrelevant, "Current limits belong to electrical signoff.")
             }
             if layer.resistance != nil || layer.cutResistanceOhms != nil || layer.capacitance != nil || layer.edgeCapacitance != nil {
-                add("LAYER RESISTANCE, CAPACITANCE", .irrelevant, "Electrical values; they forbid no shape.")
+                add("LAYER RESISTANCE, CAPACITANCE", scope: .layer, .irrelevant, "Electrical values; they forbid no shape.")
             }
-            if layer.thickness != nil { add("LAYER THICKNESS", .irrelevant, "Vertical size; it forbids no shape.") }
+            if layer.thickness != nil || layer.height != nil {
+                add("LAYER THICKNESS, HEIGHT", scope: .layer, .irrelevant, "Vertical size; it forbids no shape.")
+            }
         }
     }
 }

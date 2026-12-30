@@ -87,6 +87,21 @@ import Testing
         }
     }
 
+    /// The same statement refuses the operation only when it governs a cell of the candidate.
+    @Test(arguments: [("MACRO INV\n", true), ("MACRO SPARE\n", false)])
+    func unsupportedStatementAboutAUsedCellIsRefused(_ macro: String, _ isRefused: Bool) async throws {
+        let spare = "MACRO SPARE\n  CLASS CORE ; SIZE 0.4 BY 1 ; SITE unit ;\nEND SPARE\n"
+        try await Project.with(cells: { cells in
+            cells.replacing("END LIBRARY", with: spare + "END LIBRARY").replacing(macro, with: macro + "  FIXEDMASK ;\n")
+        }) { project in
+            let result = await project.engine().execute(try project.floorplan("fp"))
+            #expect(result.status == (isRefused ? .blocked : .completed), "\(result)")
+            #expect(result.refusal?.reason == (isRefused ? .unsupportedStatement : nil))
+            #expect(result.refusal?.subject == (isRefused ? "INV" : nil))
+            #expect((result.revision == nil) == isRefused)
+        }
+    }
+
     @Test func objectOfAnInterruptedRunIsNoRevision() async throws {
         try await Project.with { project in
             let interrupted = await project.engine { step, path in

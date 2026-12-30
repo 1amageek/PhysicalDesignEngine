@@ -109,11 +109,17 @@ the database grid is refused. Every statement kind gets one class.
 
 A statement that the LEF codec does not know refuses the source.
 
+Each statement has a scope: the library, one layer, one via or one master. An unsupported
+statement refuses an operation when the state uses an object in its scope. The engine
+tests this before a revision is published and at the start of `check`.
+
 ## Netlist and DEF
 
 The netlist reader accepts flat structural Verilog: port and wire declarations with
-ranges, and instances with named single-bit connections. It names bits `name[index]`.
-Every other construct is refused with its line.
+ranges, and instances with named connections to nets, part selects, whole vectors and
+concatenations. It names bits `name[index]`. The bit order of a vector pin comes only
+from a module in the same source that declares the ports of the cell; it is never
+guessed. Every other construct is refused with its line.
 
 The DEF codec skips words that it does not know. The reader therefore writes the
 decoded document again and compares how often each token occurs. A token that was lost

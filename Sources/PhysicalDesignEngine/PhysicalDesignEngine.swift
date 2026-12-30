@@ -140,6 +140,7 @@ public struct PhysicalDesignEngine: Sendable {
         }
         let stateID = try store.stage(CanonicalJSON.encode(candidate.state.canonical()))
         let stored = try JSONDecoder().decode(PhysicalState.self, from: store.object(stateID))
+        try refuseUnsupportedStatements(governing: stored, checker)
         product.checks = try checker.check(stored, base: product.base, changed: Self.changedParts(by: request.operation.name))
         try require(product.checks, request)
         // The last point at which a limit or a cancellation stops the publication.
@@ -152,6 +153,14 @@ public struct PhysicalDesignEngine: Sendable {
         return PhysicalDesignResult(run: request.run, operation: request.operation.name, request: digest, status: .completed,
                                     publication: .committed, revision: revisionID, checks: product.checks,
                                     measurements: candidate.measurements, valueOrigins: candidate.origins)
+    }
+
+    /// An unsupported statement about an object of the candidate means that a rule is missing from the checks.
+    private func refuseUnsupportedStatements(governing state: PhysicalState, _ checker: RevisionChecker) throws {
+        let statements = checker.unsupportedStatements(governing: state)
+        guard let first = statements.first else { return }
+        throw Refusal(.unsupportedStatement, code: "unsupported_statement", subject: first.subject.isEmpty ? first.statement : first.subject,
+                      "\(first.statement): \(first.reason) \(statements.count) unsupported statements govern the candidate.")
     }
 
     /// A check that is violated, or requested and not evaluated, stops the publication.
@@ -183,7 +192,9 @@ public struct PhysicalDesignEngine: Sendable {
             // The comparison with the base of the revision repeats what its publication compared.
             let revision = try self.revision(base, for: request)
             let origin = try revision.base.map { try state(of: self.revision($0, for: request)) }
-            let outcomes = try checker.check(state(of: revision), base: origin, changed: Self.changedParts(by: revision.operation))
+            let state = try state(of: revision)
+            try refuseUnsupportedStatements(governing: state, checker)
+            let outcomes = try checker.check(state, base: origin, changed: Self.changedParts(by: revision.operation))
             let requested = Set(parameters.checks)
             return Product(checks: outcomes.filter { requested.contains($0.name) })
         case .importDEF(let parameters):

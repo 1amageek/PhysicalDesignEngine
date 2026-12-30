@@ -2,7 +2,7 @@
 public enum CheckName: String, Sendable, Hashable, Codable, CaseIterable, Comparable {
     case structure, designCorrespondence, containment, cellLegality, tapDistance
     case manufacturingGrid, wireWidth, metalSpacing, metalArea, enclosedArea
-    case cutSize, cutSpacing, cutEnclosure
+    case cutSize, cutSpacing, cutEnclosure, cutCount
     case shorts, netState, supplyConnection, preservation
     case wellSupply, antennaRatio
 

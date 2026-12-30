@@ -11,6 +11,14 @@ public struct PowerGridBuilder: Sendable {
         var vias: [PhysicalState.Via] = []
     }
 
+    /// A placed macro of one domain.
+    private struct Macro {
+        let name: String
+        let master: ProcessRules.Master
+        let pose: PhysicalState.Instance.Pose
+        var outline: Rect { master.outline(at: pose) }
+    }
+
     private let rules: ProcessRules
     private let budget: ExecutionBudget
 
@@ -48,11 +56,19 @@ public struct PowerGridBuilder: Sendable {
             domains.append(.init(name: domain.name, region: region, pinNets: domain.pinNets))
             var shapes: [String: [Shape]] = [:]
             try addRails(domain, region: region, field: field, base: base, to: &shapes)
-            try addStraps(domain, region: region, field: field, to: &shapes)
+            let macros = base.instances.compactMap { instance -> Macro? in
+                guard let master = rules.masters[instance.master], master.kind == .block, let pose = instance.pose else { return nil }
+                let macro = Macro(name: instance.name, master: master, pose: pose)
+                return region.overlaps(macro.outline) ? macro : nil
+            }
+            // Parts of straps that a macro cut. One without a via would be floating metal.
+            var loose = try addStraps(domain, region: region, field: field, macros: macros, to: &shapes)
             var vias: [String: [PhysicalState.Via]] = [:]
             for connection in domain.connections {
-                try connect(connection, field: field, shapes: &shapes, vias: &vias, definitions: &definitions)
+                try connect(connection, field: field, pins: supplyPins(of: macros, on: connection.from, pinNets: domain.pinNets),
+                            shapes: &shapes, vias: &vias, definitions: &definitions, loose: &loose)
             }
+            for (net, metal) in shapes { shapes[net] = metal.filter { !loose.contains($0) } }
             for source in domain.sources {
                 let metal = (shapes[source.net] ?? []).filter { $0.layer == source.layer && $0.role == .strap }
                 guard !metal.isEmpty else {
@@ -159,8 +175,10 @@ public struct PowerGridBuilder: Sendable {
         }
     }
 
-    private func addStraps(_ domain: PowerGridParameters.Domain, region: Rect, field: String,
-                           to shapes: inout [String: [Shape]]) throws {
+    /// Adds the straps and returns the parts of those that a macro cut.
+    private func addStraps(_ domain: PowerGridParameters.Domain, region: Rect, field: String, macros: [Macro],
+                           to shapes: inout [String: [Shape]]) throws -> Set<Shape> {
+        var parts: Set<Shape> = []
         // Straps reach the outer edge of the outer rails, so that their vias are enclosed.
         let extent = shapes.values.flatMap { $0 }.reduce(region) { $0.union($1.rect) }
         for (position, straps) in domain.straps.enumerated() {
@@ -176,6 +194,7 @@ public struct PowerGridBuilder: Sendable {
                                     correction: "Supply a positive even width, a positive spacing and a pitch that holds one group.")
             }
             let isVertical = direction == .vertical
+            let holes = try holes(in: straps.layer, macros: macros, halo: domain.macroHalo, field: field)
             let low = isVertical ? region.x0 : region.y0, high = isVertical ? region.x1 : region.y1
             var placed: Set<String> = []
             var group = low + straps.offset
@@ -187,7 +206,21 @@ public struct PowerGridBuilder: Sendable {
                     let rect = isVertical
                         ? Rect(center - straps.width / 2, extent.y0, center + straps.width / 2, extent.y1)
                         : Rect(extent.x0, center - straps.width / 2, extent.x1, center + straps.width / 2)
-                    shapes[net, default: []].append(Shape(layer: straps.layer, rect: rect, role: .strap))
+                    let crossed = holes.filter { $0.overlaps(rect) }
+                    try budget.spend(holes.count)
+                    var start = isVertical ? rect.y0 : rect.x0
+                    func add(to end: Int64) {
+                        guard end > start else { return }
+                        let part = Shape(layer: straps.layer, rect: isVertical ? Rect(rect.x0, start, rect.x1, end)
+                            : Rect(start, rect.y0, end, rect.y1), role: .strap)
+                        shapes[net, default: []].append(part)
+                        if !crossed.isEmpty { parts.insert(part) }
+                    }
+                    for hole in crossed.sorted(by: { isVertical ? $0.y0 < $1.y0 : $0.x0 < $1.x0 }) {
+                        add(to: isVertical ? hole.y0 : hole.x0)
+                        start = max(start, isVertical ? hole.y1 : hole.x1)
+                    }
+                    add(to: isVertical ? rect.y1 : rect.x1)
                     placed.insert(net)
                 }
                 group += straps.pitch
@@ -197,12 +230,44 @@ public struct PowerGridBuilder: Sendable {
                               "No strap of \(absent) on \(straps.layer) fits into domain \(domain.name).")
             }
         }
+        return parts
+    }
+
+    // MARK: Macros
+
+    /// Returns the regions that macros with metal on a layer keep free of straps.
+    private func holes(in layer: String, macros: [Macro], halo: Int64?, field: String) throws -> [Rect] {
+        let blocking = macros.filter { macro in
+            macro.master.obstructions.contains { $0.shape.layer == layer }
+                || macro.master.pins.contains { $0.shapes.contains { $0.layer == layer } }
+        }
+        guard let first = blocking.first else { return [] }
+        guard let halo, halo >= 0 else {
+            throw Refusal.input("macro_halo", field: "\(field).macroHalo",
+                                "\(first.name) has metal on \(layer), and no distance between it and the straps is given.",
+                                correction: "Supply a distance of zero or more.")
+        }
+        return blocking.map { $0.outline.expanded(x: halo, y: halo) }
+    }
+
+    /// Returns the metal of the supply pins of macros on one layer by net.
+    private func supplyPins(of macros: [Macro], on layer: String, pinNets: [String: String]) throws -> [String: [Rect]] {
+        var pins: [String: [Rect]] = [:]
+        for macro in macros {
+            for pin in macro.master.pins where pin.use == .power || pin.use == .ground {
+                guard let net = pinNets[pin.name] else { continue }
+                try budget.spend(pin.shapes.count)
+                pins[net, default: []] += pin.shapes.filter { $0.layer == layer }.map { macro.master.place($0.rect, at: macro.pose) }
+            }
+        }
+        return pins.mapValues { $0.sorted() }
     }
 
     // MARK: Vias
 
-    private func connect(_ connection: PowerGridParameters.Connection, field: String, shapes: inout [String: [Shape]],
-                         vias: inout [String: [PhysicalState.Via]], definitions: inout [String: ViaDefinition]) throws {
+    private func connect(_ connection: PowerGridParameters.Connection, field: String, pins: [String: [Rect]],
+                         shapes: inout [String: [Shape]], vias: inout [String: [PhysicalState.Via]],
+                         definitions: inout [String: ViaDefinition], loose: inout Set<Shape>) throws {
         guard let from = rules.layerIndex(connection.from), let to = rules.layerIndex(connection.to), from < to,
               rules.layers[from].kind == .routing, rules.layers[to].kind == .routing else {
             throw Refusal.input("connection_layers", field: "\(field).connections",
@@ -227,53 +292,126 @@ public struct PowerGridBuilder: Sendable {
                     try budget.spend()
                     guard let crossing = shape.rect.intersection(upper[other].rect), crossing.width > 0, crossing.height > 0
                     else { continue }
-                    for (level, rule) in stack.enumerated() {
-                        let definition = try array(rule, in: crossing)
-                        if let existing = definitions[definition.name], existing != definition {
-                            throw Refusal(.inputContract, code: "via_name", subject: definition.name,
-                                          "Two via arrays have the same name.")
-                        }
-                        definitions[definition.name] = definition
-                        vias[net, default: []].append(.init(definition: definition.name, at: crossing.center))
-                        if level > 0 {
-                            shapes[net, default: []].append(Shape(layer: rule.lower, rect: crossing, role: .patch))
-                        }
+                    guard let arrays = arrays(stack, in: crossing, lower: shape.rect, upper: upper[other].rect) else {
+                        throw Refusal(.infeasible, code: "via_does_not_fit", subject: connection.rules.joined(separator: ", "),
+                                      "A crossing of \(crossing.width) by \(crossing.height) has no room for one cut of each rule with its enclosure.")
                     }
+                    loose.remove(shape)
+                    loose.remove(upper[other])
+                    try place(arrays, at: crossing, net: net, shapes: &shapes, vias: &vias, definitions: &definitions)
+                }
+            }
+            // A strap can meet a pin only at its edge. The pin then needs another crossing, which the checks verify.
+            var used: [Int: [Rect]] = [:]
+            for pin in pins[net] ?? [] {
+                for other in index.indices(touching: pin) {
+                    try budget.spend(1 + (used[other]?.count ?? 0))
+                    guard let crossing = pin.intersection(upper[other].rect), crossing.width > 0, crossing.height > 0,
+                          used[other]?.contains(where: { $0.touches(crossing) }) != true,
+                          let arrays = arrays(stack, in: crossing, lower: pin, upper: upper[other].rect) else { continue }
+                    used[other, default: []].append(crossing)
+                    loose.remove(upper[other])
+                    try place(arrays, at: crossing, net: net, shapes: &shapes, vias: &vias, definitions: &definitions)
                 }
             }
         }
     }
 
-    /// Returns the largest array of the rule whose metal stays inside the crossing.
-    private func array(_ rule: ProcessRules.ViaRule, in crossing: Rect) throws -> ViaDefinition {
+    /// Adds a stack of via arrays with the metal that joins them on the layers between.
+    private func place(_ arrays: [ViaDefinition], at crossing: Rect, net: String, shapes: inout [String: [Shape]],
+                       vias: inout [String: [PhysicalState.Via]], definitions: inout [String: ViaDefinition]) throws {
+        let anchor = anchor(of: crossing)
+        for (level, definition) in arrays.enumerated() {
+            if let existing = definitions[definition.name], existing != definition {
+                throw Refusal(.inputContract, code: "via_name", subject: definition.name, "Two via arrays have the same name.")
+            }
+            definitions[definition.name] = definition
+            vias[net, default: []].append(.init(definition: definition.name, at: anchor))
+            guard level > 0 else { continue }
+            let patch = crossing.union(arrays[level - 1].upper.rect.offset(by: anchor))
+                .union(definition.lower.rect.offset(by: anchor))
+            shapes[net, default: []].append(Shape(layer: definition.lower.layer, rect: patch, role: .patch))
+        }
+    }
+
+    /// Returns the grid point at or next to the center of a crossing. It is the position of the vias.
+    private func anchor(of crossing: Rect) -> Point {
+        func snapped(_ value: Int64) -> Int64 { Int64((Double(value) / Double(rules.manufacturingGrid)).rounded(.down)) * rules.manufacturingGrid }
+        return Point(snapped(crossing.center.x), snapped(crossing.center.y))
+    }
+
+    /// Returns one array for each rule, or `nil` when the metal of one does not fit.
+    ///
+    /// The metal of the lowest and highest rule stays inside the shapes that cross. Layers between
+    /// them have no other metal here, so theirs can be larger than the crossing.
+    private func arrays(_ stack: [ProcessRules.ViaRule], in crossing: Rect, lower: Rect, upper: Rect) -> [ViaDefinition]? {
+        var arrays: [ViaDefinition] = []
+        for (level, rule) in stack.enumerated() {
+            guard let array = array(rule, in: crossing, lower: level == 0 ? lower : nil,
+                                    upper: level == stack.count - 1 ? upper : nil) else { return nil }
+            arrays.append(array)
+        }
+        return arrays
+    }
+
+    /// Returns the largest array of the rule whose metal stays inside the crossing, or a single line of
+    /// cuts when the crossing is narrower than that.
+    private func array(_ rule: ProcessRules.ViaRule, in crossing: Rect, lower: Rect?, upper: Rect?) -> ViaDefinition? {
         let margin = Point(max(rule.lowerEnclosure.x, rule.upperEnclosure.x), max(rule.lowerEnclosure.y, rule.upperEnclosure.y))
         let cut = rule.cutRect
-        let columns = (crossing.width - 2 * margin.x - cut.width) / rule.cutPitch.x + 1
-        let lines = (crossing.height - 2 * margin.y - cut.height) / rule.cutPitch.y + 1
-        guard crossing.width >= 2 * margin.x + cut.width, crossing.height >= 2 * margin.y + cut.height else {
-            throw Refusal(.infeasible, code: "via_does_not_fit", subject: rule.name,
-                          "A crossing of \(crossing.width) by \(crossing.height) is too small for one cut with its enclosure.")
+        func counts(_ pitch: Point) -> (columns: Int64, lines: Int64) {
+            (max(1, (crossing.width - 2 * margin.x - cut.width) / pitch.x + 1), max(1, (crossing.height - 2 * margin.y - cut.height) / pitch.y + 1))
         }
+        var pitch = rule.cutPitch
+        var (columns, lines) = counts(pitch)
+        if let rule = rules.layer(rule.cut)?.adjacentCutSpacing, isCrowded(cut, pitch, columns, lines, rule) {
+            pitch = Point(max(pitch.x, cut.width + rule.spacing), max(pitch.y, cut.height + rule.spacing))
+            (columns, lines) = counts(pitch)
+        }
+        let size = Point((columns - 1) * pitch.x + cut.width, (lines - 1) * pitch.y + cut.height)
         // The first cut is snapped so that every cut lies on the manufacturing grid.
         let grid = rules.manufacturingGrid
-        func start(_ count: Int64, _ size: Int64, _ pitch: Int64, _ center: Int64) -> Int64 {
-            let low = center - ((count - 1) * pitch + size) / 2
-            return Int64((Double(low) / Double(grid)).rounded(.down)) * grid - center
+        func start(_ center: Int64, _ size: Int64, _ bounds: [(low: Int64, high: Int64)?]) -> Int64? {
+            var low = Int64((Double(center - size / 2) / Double(grid)).rounded(.down)) * grid
+            // An array at the end of a shape moves inwards until its metal is inside.
+            for bound in bounds.compactMap({ $0 }) where low < bound.low { low = bound.low + (grid - bound.low % grid) % grid }
+            for bound in bounds.compactMap({ $0 }) where low + size > bound.high { low = bound.high - size - (bound.high - size) % grid }
+            return bounds.allSatisfy { bound in bound.map { $0.low <= low && low + size <= $0.high } ?? true } ? low : nil
         }
-        let x = start(columns, cut.width, rule.cutPitch.x, crossing.center.x)
-        let y = start(lines, cut.height, rule.cutPitch.y, crossing.center.y)
+        let anchor = anchor(of: crossing)
+        let inner = [lower?.expanded(x: -rule.lowerEnclosure.x, y: -rule.lowerEnclosure.y),
+                     upper?.expanded(x: -rule.upperEnclosure.x, y: -rule.upperEnclosure.y)]
+        guard let left = start(anchor.x, size.x, inner.map { $0.map { ($0.x0, $0.x1) } }),
+              let bottom = start(anchor.y, size.y, inner.map { $0.map { ($0.y0, $0.y1) } }) else { return nil }
+        let x = left - anchor.x, y = bottom - anchor.y
         var cuts: [Rect] = []
         for column in 0..<columns {
             for line in 0..<lines {
-                let left = x + column * rule.cutPitch.x, bottom = y + line * rule.cutPitch.y
+                let left = x + column * pitch.x, bottom = y + line * pitch.y
                 cuts.append(Rect(left, bottom, left + cut.width, bottom + cut.height))
             }
         }
-        let outline = cuts.dropFirst().reduce(cuts[0]) { $0.union($1) }
+        let outline = Rect(x, y, x + size.x, y + size.y)
         return ViaDefinition(name: "\(rule.name)_\(columns)x\(lines)_\(outline.x0)_\(outline.y0)",
                              lower: LayerRect(rule.lower, outline.expanded(x: rule.lowerEnclosure.x, y: rule.lowerEnclosure.y)),
                              cutLayer: rule.cut, cuts: cuts,
                              upper: LayerRect(rule.upper, outline.expanded(x: rule.upperEnclosure.x, y: rule.upperEnclosure.y)))
+    }
+
+    /// Returns whether a cut in the middle of an array has the neighbors and distances that the rule forbids.
+    private func isCrowded(_ cut: Rect, _ pitch: Point, _ columns: Int64, _ lines: Int64,
+                           _ rule: ProcessRules.Layer.AdjacentCutSpacing) -> Bool {
+        var count = 0, isClose = false
+        for column in 0..<min(columns, 5) {
+            for line in 0..<min(lines, 5) where column != min(columns, 5) / 2 || line != min(lines, 5) / 2 {
+                let x = max(0, abs(column - min(columns, 5) / 2) * pitch.x - cut.width)
+                let y = max(0, abs(line - min(lines, 5) / 2) * pitch.y - cut.height)
+                let square = x * x + y * y
+                if square < rule.within * rule.within { count += 1 }
+                if square < rule.spacing * rule.spacing { isClose = true }
+            }
+        }
+        return isClose && count >= rule.count
     }
 
     private func measurements(_ state: PhysicalState) -> [Measurement] {

@@ -46,6 +46,8 @@ public struct PowerGridParameters: Sendable, Hashable, Codable {
     }
 
     /// Vias at every crossing of two grid layers of one net.
+    ///
+    /// Supply pins of macros on the lower layer are connected like grid metal.
     public struct Connection: Sendable, Hashable, Codable {
         public var from: String
         public var to: String
@@ -81,9 +83,13 @@ public struct PowerGridParameters: Sendable, Hashable, Codable {
         public var straps: [Straps]
         public var connections: [Connection]
         public var sources: [Source]
+        /// The distance between a strap and a macro that has metal on the layer of the strap.
+        /// It is required when such a macro lies in the domain.
+        public var macroHalo: Int64?
 
         public init(name: String, region: Rect? = nil, pinNets: [String: String], rails: Rails, straps: [Straps],
-                    connections: [Connection], sources: [Source]) {
+                    connections: [Connection], sources: [Source], macroHalo: Int64? = nil) {
+            self.macroHalo = macroHalo
             self.name = name
             self.region = region
             self.pinNets = pinNets

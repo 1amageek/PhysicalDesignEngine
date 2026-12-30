@@ -74,7 +74,7 @@ import Testing
         let design = MappedDesign(name: "pair", ports: design.ports,
                                   instances: design.instances + [.init(name: "ram", master: "RAM", connections: [:])])
         var parameters = Self.plan
-        parameters.macros = [.init(instance: "ram", at: Point(2000, 600), orientation: .n)]
+        parameters.macros = [.init(instance: "ram", at: Point(2000, 600), orientation: .n, halo: 0)]
         let state = try Floorplanner(rules: rules, design: design, budget: budget).floorplan(parameters).state.canonical()
         #expect(state.rows.count == 6)
         let found = try RevisionChecker(rules: rules, design: design, reportLimit: 5, budget: budget).check(state)
@@ -89,6 +89,100 @@ import Testing
             .first { $0.name == .supplyConnection }
         #expect(outcome?.outcome == .satisfied)
         #expect(state.supplyNets.allSatisfy { !$0.vias.isEmpty })
+    }
+
+    /// A macro with supply pins and signal metal on the strap layer, at one of the straps of each net.
+    private func memory(halo: Int64?, pin: Rect = Rect(100, 100, 300, 1400)) throws -> (PhysicalState, [CheckOutcome]) {
+        var rules = rules
+        rules.layers += [.init(name: "v2", kind: .cut, width: 50, spacingRows: [.init(width: 0, spacings: [60])]),
+                         .init(name: "m3", kind: .routing, direction: .horizontal, pitch: Point(200, 200), offset: Point(100, 100),
+                               width: 100, spacingRows: [.init(width: 0, spacings: [100])])]
+        rules.viaRules["VS"] = .init(name: "VS", lower: "m2", cut: "v2", upper: "m3", lowerEnclosure: Point(20, 20), upperEnclosure: Point(20, 20),
+                                     cutRect: Rect(-25, -25, 25, 25), cutPitch: Point(110, 110))
+        rules.masters["RAM"] = .init(
+            name: "RAM", kind: .block, width: 1000, height: 1500, site: nil, isSymmetricAboutX: true, isSymmetricAboutY: true,
+            isSymmetricUnderRotation: true,
+            pins: [.init(name: "VP", direction: .bidirectional, use: .power, shapes: [LayerRect("m2", pin)]),
+                   .init(name: "VN", direction: .bidirectional, use: .ground, shapes: [LayerRect("m2", Rect(700, 100, 900, 1400))])],
+            obstructions: [.init(LayerRect("m2", Rect(450, 100, 550, 1400)))], layoutCell: "RAM", layoutOrigin: Point(0, 0))
+        let design = MappedDesign(name: "pair", ports: design.ports,
+                                  instances: design.instances + [.init(name: "ram", master: "RAM", connections: [:])])
+        var plan = Self.plan, grid = Self.grid
+        plan.macros = [.init(instance: "ram", at: Point(2300, 1500), orientation: .n, halo: 300)]
+        grid.domains[0].straps.append(.init(layer: "m3", nets: ["VPWR", "VGND"], width: 200, spacing: 200, pitch: 1000, offset: 300))
+        grid.domains[0].connections.append(.init(from: "m2", to: "m3", rules: ["VS"]))
+        grid.domains[0].macroHalo = halo
+        let base = try Floorplanner(rules: rules, design: design, budget: budget).floorplan(plan).state.canonical()
+        let state = try PowerGridBuilder(rules: rules, budget: budget).build(grid, on: base).state.canonical()
+        return (state, try RevisionChecker(rules: rules, design: design, reportLimit: 5, budget: budget).check(state)
+            .filter { $0.outcome == .violated })
+    }
+
+    /// The center of the second pin lies between two points of the manufacturing grid.
+    @Test(arguments: [Rect(100, 100, 300, 1400), Rect(100, 100, 305, 1400)])
+    func macroIsSuppliedAndCutsOnlyTheStrapsOfItsLayers(_ pin: Rect) throws {
+        let (state, violated) = try memory(halo: 100, pin: pin)
+        #expect(violated.flatMap(\.violations) == [])
+        let hole = Rect(2200, 1400, 3400, 3100)
+        let straps = state.supplyNets.flatMap(\.shapes).filter { $0.role == .strap }
+        #expect(!straps.contains { $0.layer == "m2" && $0.rect.overlaps(hole) })
+        #expect(straps.contains { $0.layer == "m2" && $0.rect.y1 == 1400 } && straps.contains { $0.layer == "m2" && $0.rect.y0 == 3100 })
+        #expect(straps.contains { $0.layer == "m3" && $0.rect.overlaps(hole) })
+        #expect(state.rows.allSatisfy { !Rect($0.origin.x, $0.origin.y, $0.origin.x + $0.count * 100, $0.origin.y + 1000)
+            .overlaps(Rect(2000, 1200, 3600, 3300)) })
+    }
+
+    /// The checker, not the builder, finds a pin that no strap can reach.
+    @Test func macroPinWithoutRoomForAViaIsReported() throws {
+        let (_, violated) = try memory(halo: 100, pin: Rect(100, 100, 180, 1400))
+        #expect(violated.map(\.name) == [.supplyConnection])
+        #expect(violated.first?.violations.map(\.objects) == [["ram/VP", "VPWR"]])
+    }
+
+    @Test func distanceToAMacroHasNoDefault() {
+        #expect { try memory(halo: nil) } throws: { ($0 as? Refusal)?.code == "macro_halo" }
+    }
+
+    /// The upper cut needs more metal than the rail is wide. Only the layer between them can widen.
+    @Test(arguments: [true, false])
+    func stackOnANarrowRailWidensTheLayerBetween(_ fits: Bool) throws {
+        var rules = rules
+        rules.layers += [.init(name: "v2", kind: .cut, width: 100, spacingRows: [.init(width: 0, spacings: [100])],
+                               enclosures: [.init(side: .below, first: 100, second: 100), .init(side: .above, first: 50, second: 50)]),
+                         .init(name: "m3", kind: .routing, direction: .vertical, pitch: Point(200, 200), offset: Point(100, 100),
+                               width: 100, spacingRows: [.init(width: 0, spacings: [100])])]
+        rules.viaRules["VW"] = .init(name: "VW", lower: "m2", cut: "v2", upper: "m3", lowerEnclosure: Point(100, 100),
+                                     upperEnclosure: Point(fits ? 50 : 55, 50), cutRect: Rect(-50, -50, 50, 50), cutPitch: Point(200, 200))
+        var grid = Self.grid
+        grid.domains[0].straps = [.init(layer: "m3", nets: ["VPWR", "VGND"], width: 200, spacing: 200, pitch: 2000, offset: 300)]
+        grid.domains[0].connections = [.init(from: "m1", to: "m3", rules: ["VR", "VW"])]
+        grid.domains[0].sources = [.init(net: "VPWR", layer: "m3"), .init(net: "VGND", layer: "m3")]
+        let builder = PowerGridBuilder(rules: rules, budget: budget), base = try floorplan()
+        guard fits else {
+            #expect { try builder.build(grid, on: base) } throws: { ($0 as? Refusal)?.code == "via_does_not_fit" }
+            return
+        }
+        let state = try builder.build(grid, on: base).state.canonical()
+        let violated = try RevisionChecker(rules: rules, design: design, reportLimit: 5, budget: budget).check(state).filter { $0.outcome == .violated }
+        #expect(violated.flatMap(\.violations) == [])
+        let patches = state.supplyNets.flatMap(\.shapes).filter { $0.role == .patch }
+        #expect(!patches.isEmpty && patches.allSatisfy { $0.layer == "m2" && $0.rect.height >= 300 })
+    }
+
+    /// Three neighbors closer than 100 need a distance of 90, which the rule of the array does not have.
+    @Test func largeArrayKeepsTheDistanceOfCrowdedCuts() throws {
+        var rules = rules
+        rules.layers[1].adjacentCutSpacing = .init(spacing: 90, count: 3, within: 100)
+        var grid = Self.grid
+        grid.domains[0].rails.width = 400
+        grid.domains[0].straps[0].width = 400
+        // Clear of the port on the same layer, which needs a larger distance from wide metal.
+        grid.domains[0].straps[0].offset = 900
+        let base = try floorplan()
+        let state = try PowerGridBuilder(rules: rules, budget: budget).build(grid, on: base).state.canonical()
+        let violated = try RevisionChecker(rules: rules, design: design, reportLimit: 5, budget: budget).check(state).filter { $0.outcome == .violated }
+        #expect(violated.flatMap(\.violations) == [])
+        #expect(state.viaDefinitions.contains { $0.cuts.count >= 4 })
     }
 
     @Test func repeatedConstructionGivesTheSameState() throws {
@@ -107,7 +201,7 @@ import Testing
         expectRefusal("port_tracks") { try floorplan { $0.portEdges[0].to = 1050 } }
         expectRefusal("port_without_position") { try floorplan { $0.portEdges.removeLast() } }
         expectRefusal("unknown_port") { try floorplan { $0.portEdges[0].ports.append("other") } }
-        expectRefusal("unknown_macro") { try floorplan { $0.macros = [.init(instance: "x", at: Point(0, 0), orientation: .n)] } }
+        expectRefusal("unknown_macro") { try floorplan { $0.macros = [.init(instance: "x", at: Point(0, 0), orientation: .n, halo: 0)] } }
     }
 
     @Test func impossiblePowerGridsAreRefused() throws {

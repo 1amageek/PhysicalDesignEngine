@@ -18,11 +18,11 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) is a draft.
 | PD-03 design join | Met here | `RevisionCheckerTests` |
 | PD-04, 06 request fields | Partial | Unknown and unused fields are refused. The effect of each single field is not tested |
 | PD-05 value origins | Partial | Tracks from the technology are recorded. Other operations have no such value yet |
-| PD-07, 08, 11 checks | Met here | The checker target depends on the model only. 28 defects are each found by their check |
-| PD-09 rule coverage | Partial | Every statement of sky130A with `sky130_fd_sc_hd` is classified. `wellSupply` and `antennaRatio` are not evaluated. One process only |
+| PD-07, 08, 11 checks | Met here | The checker target depends on the model only. `RevisionCheckerTests` and `ConditionalRuleTests` place defects that their check must find |
+| PD-09 rule coverage | Partial | Every statement of the sky130 and IHP SG13G2 technology, cell and memory views used here is classified, none as unsupported. `wellSupply` and `antennaRatio` are not evaluated |
 | PD-10, 12 insertions | Partial | Contraction is checked. No source proves a buffer master yet |
-| PD-20 floorplan | Met here | `FloorplannerTests`; sky130 gcd |
-| PD-21 power grid | Met here | `PowerGridBuilderTests`; sky130 gcd |
+| PD-20 floorplan | Met here | `ConstructionTests`; twelve designs below |
+| PD-21 power grid | Met here | `ConstructionTests`; twelve designs below |
 | PD-22 to 30 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
 | PD-32 import | Partial | `DEFTests`; sky130 gcd. Only DEF written by this package was imported. No source of another tool was tried |
@@ -35,7 +35,23 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) is a draft.
 | PD-60 clean host | Absent | Dependencies are public pinned revisions. No clean host was used |
 | PD-61 documented run | Partial | [Fixtures](Fixtures/README.md) ends at DEF |
 
-## Observations on a real process
+## Observations on two processes
+
+Six netlists were mapped by Yosys 0.68 to each of `sky130_fd_sc_hd` and
+`sg13g2_stdcell`: gcd, aes, riscv32i, ibex, jpeg and tinyRocket. The last one contains
+memories. `floorplan`, `powerGrid` and `export` completed for all twelve, and each of the
+20 checks was satisfied or not applicable.
+
+| Largest design | Cells | `floorplan` | `powerGrid` |
+|---|---|---|---|
+| jpeg, IHP | 142,792 | 5.6 s, 713 MB | 7.1 s, 933 MB |
+| jpeg, sky130 | 34,584 | 2.3 s, 273 MB | 4.0 s, 398 MB |
+
+Several runs shared the host, so the times are indicative. No second tool has checked
+these grids against the rules of the processes; only the sky130 gcd below was checked.
+The inputs are not in this repository.
+
+## Independent check on sky130
 
 The design is gcd, mapped to `sky130_fd_sc_hd`: 252 instances and 54 ports.
 

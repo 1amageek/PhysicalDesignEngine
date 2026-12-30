@@ -16,11 +16,12 @@ struct Project {
     let design: PhysicalDesignRequest.Design
     let process: PhysicalDesignRequest.Process
 
-    static func with(_ body: (Project) async throws -> Void) async throws {
+    /// - Parameter cells: Changes the text of the cell view before the manifest identifies it.
+    static func with(cells: (String) -> String = { $0 }, _ body: (Project) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "project-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         do {
-            try await body(Project(root: root))
+            try await body(Project(root: root, cells: cells))
             try FileManager.default.removeItem(at: root)
         } catch {
             try FileManager.default.removeItem(at: root)
@@ -28,7 +29,7 @@ struct Project {
         }
     }
 
-    private init(root: URL) throws {
+    private init(root: URL, cells: (String) -> String) throws {
         self.root = root
         func write(_ path: String, _ data: Data) throws -> FileReference {
             let file = root.appending(path: path)
@@ -37,7 +38,8 @@ struct Project {
             return FileReference(path: path, sha256: ObjectID(of: data), byteCount: Int64(data.count))
         }
         let assets = try ["technology", "cells"].map { name in
-            let text = try Self.fixture("process/\(name).lef")
+            let source = try Self.fixture("process/\(name).lef")
+            let text = name == "cells" ? Data(cells(String(decoding: source, as: UTF8.self)).utf8) : source
             let file = try write("process/\(name).lef", text)
             return PDKAssetReference(assetID: name, role: .lef, path: "\(name).lef", kind: .technology, format: .lef,
                                      sha256: file.sha256.hexadecimal, byteCount: file.byteCount)

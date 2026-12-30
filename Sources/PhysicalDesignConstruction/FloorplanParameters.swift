@@ -79,11 +79,14 @@ public struct FloorplanParameters: Sendable, Hashable, Codable {
         public var instance: String
         public var at: Point
         public var orientation: Orientation
+        /// The distance around the macro that rows leave free.
+        public var halo: Int64
 
-        public init(instance: String, at: Point, orientation: Orientation) {
+        public init(instance: String, at: Point, orientation: Orientation, halo: Int64) {
             self.instance = instance
             self.at = at
             self.orientation = orientation
+            self.halo = halo
         }
     }
 

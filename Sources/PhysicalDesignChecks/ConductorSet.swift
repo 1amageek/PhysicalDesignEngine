@@ -13,6 +13,8 @@ struct ConductorSet {
         let instance: Int
         /// The terminal that owns the shape, or -1.
         let terminal: Int
+        /// The spacing condition that replaces the layer rules around an obstruction.
+        let condition: ProcessRules.Master.SpacingCondition?
     }
 
     struct Cut {
@@ -21,6 +23,8 @@ struct ConductorSet {
         let net: Int
         let lower: Int
         let upper: Int
+        /// The number of the placed via that contains the cut.
+        let via: Int
     }
 
     static let noNet = -1
@@ -30,6 +34,7 @@ struct ConductorSet {
     /// Shapes of each process layer.
     private(set) var shapes: [[Shape]]
     private(set) var cuts: [Cut] = []
+    private(set) var viaCount = 0
     /// Terminal of each signal net and supply pin, with the net it belongs to.
     private(set) var terminals: [(terminal: Terminal, net: Int)] = []
 
@@ -84,9 +89,9 @@ struct ConductorSet {
                         source: .pin, instance: index, terminal: terminal)
                 }
             }
-            for shape in master.obstructions {
-                add(LayerRect(shape.layer, Self.place(shape.rect, of: master, at: pose)), rules: rules, net: Self.noNet,
-                    source: .obstruction, instance: index, terminal: -1)
+            for obstruction in master.obstructions {
+                add(LayerRect(obstruction.shape.layer, Self.place(obstruction.shape.rect, of: master, at: pose)), rules: rules,
+                    net: Self.noNet, source: .obstruction, instance: index, terminal: -1, condition: obstruction.condition)
             }
         }
         for blockage in state.blockages {
@@ -112,13 +117,11 @@ struct ConductorSet {
     }
 
     static func outline(of master: ProcessRules.Master, at pose: PhysicalState.Instance.Pose) -> Rect {
-        let rotated = pose.orientation.isRotated
-        return Rect(pose.at.x, pose.at.y, pose.at.x + (rotated ? master.height : master.width),
-                    pose.at.y + (rotated ? master.width : master.height))
+        master.outline(at: pose)
     }
 
     static func place(_ rect: Rect, of master: ProcessRules.Master, at pose: PhysicalState.Instance.Pose) -> Rect {
-        pose.orientation.apply(rect, width: master.width, height: master.height).offset(by: pose.at)
+        master.place(rect, at: pose)
     }
 
     func name(of net: Int) -> String { net == Self.noNet ? "obstruction" : netNames[net] }
@@ -133,10 +136,11 @@ struct ConductorSet {
     }
 
     private mutating func add(_ shape: LayerRect, rules: ProcessRules, net: Int, source: Source, instance: Int,
-                              terminal: Int) {
+                              terminal: Int, condition: ProcessRules.Master.SpacingCondition? = nil) {
         // The structure check reports unknown layers.
         guard let layer = rules.layerIndex(shape.layer) else { return }
-        shapes[layer].append(Shape(rect: shape.rect, net: net, source: source, instance: instance, terminal: terminal))
+        shapes[layer].append(Shape(rect: shape.rect, net: net, source: source, instance: instance, terminal: terminal,
+                                   condition: condition))
     }
 
     private mutating func addVia(_ via: PhysicalState.Via, definitions: [String: ViaDefinition], rules: ProcessRules,
@@ -148,7 +152,8 @@ struct ConductorSet {
         addMetal(LayerRect(definition.lower.layer, definition.lower.rect.offset(by: via.at)), rules: rules, net: net)
         addMetal(LayerRect(definition.upper.layer, definition.upper.rect.offset(by: via.at)), rules: rules, net: net)
         for cut in definition.cuts {
-            cuts.append(Cut(layer: layer, rect: cut.offset(by: via.at), net: net, lower: lower, upper: upper))
+            cuts.append(Cut(layer: layer, rect: cut.offset(by: via.at), net: net, lower: lower, upper: upper, via: viaCount))
         }
+        viaCount += 1
     }
 }

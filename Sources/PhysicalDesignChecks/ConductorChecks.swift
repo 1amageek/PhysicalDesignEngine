@@ -8,6 +8,7 @@ struct ConductorChecks {
         let net: Int
         let metal: MergedMetal
         let isConstructed: Bool
+        let condition: ProcessRules.Master.SpacingCondition?
     }
 
     private let rules: ProcessRules
@@ -40,7 +41,7 @@ struct ConductorChecks {
             if shape.source == .constructed { shorts.checkedObjects += 1 }
             for second in touching where second > first {
                 let other = shapes[second]
-                if shape.net == other.net {
+                if shape.net == other.net, shape.condition == other.condition {
                     sets.join(first, second)
                 } else if isShort(shape, other, layer: layer) {
                     shorts.add(.init(rule: "touch", objects: [conductors.name(of: shape.net), conductors.name(of: other.net)],
@@ -65,7 +66,8 @@ struct ConductorChecks {
             let rects = Array(Set(group.map { shapes[$0].rect })).sorted()
             let metal = try isConstructed && !isObstruction
                 ? MergedMetal(rects, budget: budget) : MergedMetal(drawn: rects)
-            components.append(Component(layer: layer, net: shapes[root].net, metal: metal, isConstructed: isConstructed))
+            components.append(Component(layer: layer, net: shapes[root].net, metal: metal, isConstructed: isConstructed,
+                                        condition: shapes[root].condition))
         }
         membership.append(component)
     }
@@ -137,7 +139,10 @@ struct ConductorChecks {
                 owners.append(contentsOf: repeatElement(index, count: component.metal.maximalRects.count))
             }
             let index = SpatialIndex(rects)
-            let reach = layer.maximumSpacing
+            let conditions = Set(owners.compactMap { components[$0].condition })
+            let reach = conditions.reduce(layer.maximumSpacing) { reach, condition in
+                if case .minimumSpacing(let value) = condition { max(reach, value) } else { reach }
+            }
             for (first, rect) in rects.enumerated() where components[owners[first]].isConstructed {
                 log.checkedObjects += 1
                 let near = index.indices(touching: rect.expanded(x: reach, y: reach))
@@ -151,7 +156,12 @@ struct ConductorChecks {
                     let run = gap.x > 0 && gap.y > 0 ? 0
                         : gap.x > 0 ? min(rect.y1, rects[second].y1) - max(rect.y0, rects[second].y0)
                         : min(rect.x1, rects[second].x1) - max(rect.x0, rects[second].x0)
-                    let required = layer.spacing(width: max(rect.shortSide, rects[second].shortSide), parallelRunLength: run)
+                    // Only obstructions carry a condition, and the first shape is constructed metal.
+                    let required = switch other.condition {
+                    case .minimumSpacing(let value): value
+                    case .effectiveWidth(let width): layer.spacing(width: max(rect.shortSide, width), parallelRunLength: run)
+                    case nil: layer.spacing(width: max(rect.shortSide, rects[second].shortSide), parallelRunLength: run)
+                    }
                     guard gap.x * gap.x + gap.y * gap.y < required * required else { continue }
                     let between = Self.region(between: rect, rects[second])
                     if owners[first] == owners[second],
@@ -164,7 +174,7 @@ struct ConductorChecks {
         }
         return log.outcome(.metalSpacing,
                            scope: "Constructed metal against all metal; spacing between cell abstracts is not evaluated",
-                           source: "LAYER SPACING, SPACINGTABLE")
+                           source: "LAYER SPACING, SPACINGTABLE, OBS LAYER SPACING, DESIGNRULEWIDTH")
     }
 
     func areaOutcomes() throws -> [CheckOutcome] {
@@ -207,16 +217,29 @@ struct ConductorChecks {
                 size.add(.init(rule: "cutSize", objects: name, layer: layer.name, region: cut.rect,
                                measured: cut.rect.shortSide, required: layer.width))
             }
-            let required = layer.maximumSpacing
-            if required > 0 {
+            let adjacent = layer.adjacentCutSpacing
+            let reach = max(layer.maximumSpacing, adjacent?.spacing ?? 0, adjacent?.within ?? 0)
+            if reach > 0 {
                 spacing.checkedObjects += 1
-                let near = index.indices(touching: cut.rect.expanded(x: required, y: required))
+                let near = index.indices(touching: cut.rect.expanded(x: reach, y: reach))
                 try budget.spend(near.count)
-                for second in near where second > first && conductors.cuts[second].layer == cut.layer {
+                // Vias stacked at one place describe one cut.
+                var seen: Set<Rect> = [cut.rect]
+                let others = near.filter { second in
+                    second != first && conductors.cuts[second].layer == cut.layer
+                        && (conductors.cuts[second].net != cut.net || seen.insert(conductors.cuts[second].rect).inserted)
+                }
+                let gaps = others.map { second in
+                    let gap = cut.rect.gap(to: conductors.cuts[second].rect)
+                    return (index: second, gap: gap, square: gap.x * gap.x + gap.y * gap.y)
+                }
+                let isCrowded = adjacent.map { rule in gaps.count { $0.square < rule.within * rule.within } >= rule.count } ?? false
+                let crowded = isCrowded ? adjacent?.spacing ?? 0 : 0
+                for (second, gap, square) in gaps {
                     let other = conductors.cuts[second]
-                    if other.rect == cut.rect, other.net == cut.net { continue }
-                    let gap = cut.rect.gap(to: other.rect)
-                    if gap.x * gap.x + gap.y * gap.y < required * required {
+                    // The unconditional rule belongs to the pair, the crowded one to this cut.
+                    let required = max(second > first ? layer.maximumSpacing : 0, crowded)
+                    if square < required * required {
                         spacing.add(.init(rule: "cutSpacing", objects: name + [conductors.name(of: other.net)],
                                           layer: layer.name, region: cut.rect.union(other.rect),
                                           measured: max(gap.x, gap.y), required: required))
@@ -247,9 +270,59 @@ struct ConductorChecks {
         let absent = "The state contains no constructed via."
         return [size.outcome(.cutSize, scope: "Cuts of constructed vias", source: "LAYER WIDTH of cut layers", absent: absent),
                 spacing.outcome(.cutSpacing, scope: "Cuts of constructed vias; cuts inside cells are not in their abstracts",
-                                source: "LAYER SPACING of cut layers", absent: absent),
+                                source: "LAYER SPACING of cut layers, ADJACENTCUTS", absent: absent),
                 enclosure.outcome(.cutEnclosure, scope: "Merged metal around constructed cuts", source: "LAYER ENCLOSURE",
                                   absent: absent)]
+    }
+
+    /// Counts the cuts of each via that touches wide metal.
+    ///
+    /// Two vias that lie side by side do not count together, because the rule states the cuts of one via.
+    func cutCountOutcome() throws -> CheckOutcome {
+        var log = ViolationLog(limit: limit)
+        var vias: [[ConductorSet.Cut]] = Array(repeating: [], count: conductors.viaCount)
+        for cut in conductors.cuts { vias[cut.via].append(cut) }
+        for cuts in vias {
+            guard let first = cuts.first else { continue }
+            // The via reaches its lower metal from above and its upper metal from below.
+            for (metal, side) in [(first.lower, ProcessRules.Layer.Enclosure.Side.above), (first.upper, .below)] {
+                let applicable = rules.layers[metal].wideMetalCuts.filter { $0.side == nil || $0.side == side }
+                guard !applicable.isEmpty else { continue }
+                log.checkedObjects += 1
+                var width: Int64 = 0
+                for cut in cuts {
+                    let surrounding = maximalRects(around: cut.rect, layer: metal, net: cut.net)
+                    try budget.spend(surrounding.count)
+                    width = max(width, surrounding.filter { $0.overlaps(cut.rect) }.map(\.shortSide).max() ?? 0)
+                }
+                for rule in applicable where width > rule.width {
+                    let count = try rule.within.map { try Self.largestGroup(of: cuts.map(\.rect), within: $0, budget: budget) } ?? cuts.count
+                    guard count < rule.count else { continue }
+                    log.add(.init(rule: "cutCount", objects: [conductors.name(of: first.net)], layer: rules.layers[metal].name,
+                                  region: cuts.dropFirst().reduce(first.rect) { $0.union($1.rect) },
+                                  measured: Int64(count), required: Int64(rule.count)))
+                }
+            }
+        }
+        return log.outcome(.cutCount, scope: "Cuts of each constructed via on wide metal", source: "LAYER MINIMUMCUT",
+                           absent: "No constructed via touches a layer with this rule.")
+    }
+
+    /// Returns the size of the largest group of cuts that distances below `within` connect.
+    private static func largestGroup(of cuts: [Rect], within: Int64, budget: ExecutionBudget) throws -> Int {
+        let index = SpatialIndex(cuts)
+        var sets = DisjointSet(count: cuts.count)
+        for (first, cut) in cuts.enumerated() {
+            let near = index.indices(touching: cut.expanded(x: within, y: within))
+            try budget.spend(near.count)
+            for second in near where second > first {
+                let gap = cut.gap(to: cuts[second])
+                if gap.x * gap.x + gap.y * gap.y < within * within { sets.join(first, second) }
+            }
+        }
+        var sizes: [Int: Int] = [:]
+        for cut in cuts.indices { sizes[sets.find(cut), default: 0] += 1 }
+        return sizes.values.max() ?? 0
     }
 
     private func maximalRects(around rect: Rect, layer: Int, net: Int) -> [Rect] {

@@ -21,6 +21,30 @@ public struct RevisionChecker: Sendable {
         self.budget = budget
     }
 
+    /// Returns the unsupported process statements that govern an object of the state.
+    ///
+    /// Rules that these statements hold are not part of any check, so a state that they govern cannot be published.
+    public func unsupportedStatements(governing state: PhysicalState) -> [ProcessStatement] {
+        let supplies = state.supplyNets, definitions = Dictionary(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let vias = Set(state.nets.flatMap(\.vias).map(\.definition) + supplies.flatMap(\.vias).map(\.definition))
+        var layers = Set(state.nets.flatMap(\.wires).map(\.layer) + supplies.flatMap(\.shapes).map(\.layer)
+            + state.fill.map(\.layer) + state.ports.flatMap(\.shapes).map(\.layer))
+        for via in vias {
+            guard let definition = definitions[via] ?? rules.vias[via] else { continue }
+            layers.formUnion([definition.lower.layer, definition.cutLayer, definition.upper.layer])
+        }
+        let masters = Set(state.instances.map(\.master))
+        return rules.statements.filter { statement in
+            guard statement.treatment == .unsupported else { return false }
+            return switch statement.scope {
+            case .library: true
+            case .layer: statement.subject.isEmpty ? !layers.isEmpty : layers.contains(statement.subject)
+            case .via: statement.subject.isEmpty ? !vias.isEmpty : vias.contains(statement.subject)
+            case .master: statement.subject.isEmpty ? !masters.isEmpty : masters.contains(statement.subject)
+            }
+        }
+    }
+
     /// Returns the outcome of every check in name order.
     ///
     /// - Parameters:
@@ -43,6 +67,7 @@ public struct RevisionChecker: Sendable {
         outcomes.append(try metal.spacingOutcome())
         outcomes.append(contentsOf: try metal.areaOutcomes())
         outcomes.append(contentsOf: try metal.cutOutcomes())
+        outcomes.append(try metal.cutCountOutcome())
         let connection = try ConnectionChecks(state: state, rules: rules, conductors: conductors, metal: metal,
                                               limit: reportLimit, budget: budget)
         outcomes.append(try connection.netStateOutcome())
