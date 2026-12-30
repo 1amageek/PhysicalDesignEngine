@@ -1,0 +1,20 @@
+# Acceptance inputs
+
+These files produce the inputs of [ACCEPTANCE_PROFILE.md](../ACCEPTANCE_PROFILE.md).
+
+| File | Purpose |
+|---|---|
+| `synthesize.sh` | Maps one design with the pinned image. Needs Docker and network access for the first run |
+| `prepare.tcl` | Replaces the buffers of the mapper before the netlist is written |
+| `tinyRocket/` | Configuration, constraints, memory wrappers and port declarations of the design with macros |
+| `sources.sha256` | Names and digests of the process views. They are not in this repository |
+| `run.py` | Executes `floorplan`, `powerGrid` and DEF export for each design |
+
+```bash
+Acceptance/synthesize.sh ihp-sg13g2 gcd <netlists>/ihp-sg13g2-gcd
+python3 Acceptance/run.py <physical-design> <sources> <netlists> <new directory> ihp-sg13g2-gcd
+```
+
+`synthesize.sh` prints the digest of the netlist, which must equal the profile. Compare
+it before use: all twelve netlists were mapped once with this recipe, and four of them a
+second time with equal bytes.

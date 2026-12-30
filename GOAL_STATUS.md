@@ -4,7 +4,7 @@ Assessed on 2026-12-30 with Swift 6.4.3 on macOS 27.
 
 `floorplan`, `powerGrid`, `check`, `import` and `export` are implemented. Every other
 operation is refused. The package cannot complete a design. No requirement is accepted,
-because the [acceptance profile](ACCEPTANCE_PROFILE.md) is a draft.
+because the [acceptance profile](ACCEPTANCE_PROFILE.md) awaits confirmation.
 
 | State | Meaning |
 |---|---|
@@ -44,12 +44,12 @@ memories. `floorplan`, `powerGrid` and `export` completed for all twelve, and ea
 
 | Largest design | Cells | `floorplan` | `powerGrid` |
 |---|---|---|---|
-| jpeg, IHP | 142,792 | 5.6 s, 713 MB | 7.1 s, 933 MB |
-| jpeg, sky130 | 34,584 | 2.3 s, 273 MB | 4.0 s, 398 MB |
+| jpeg, IHP | 79,238 | 2.5 s, 446 MB | 4.9 s, 613 MB |
+| jpeg, sky130 | 32,635 | 2.0 s, 255 MB | 3.2 s, 376 MB |
 
-Several runs shared the host, so the times are indicative. No second tool has checked
-these grids against the rules of the processes; only the sky130 gcd below was checked.
-The inputs are not in this repository.
+Several runs shared the host, so the times are indicative. A second tool has checked
+design rules only on the gcd designs described below.
+The inputs are not in this repository. [Acceptance](Acceptance/README.md) reproduces them.
 
 ## Exchange with OpenROAD
 
@@ -61,6 +61,16 @@ OpenROAD `26Q4-4490-g51b519df38` read the exported power grid of gcd on both pro
 | `import` of the DEF that OpenROAD wrote after its placement | Completed. `wellSupply` is not evaluated, no other check is open | Completed. No check is open |
 
 This confirms connectivity and the exchange format. It is not a design rule check.
+
+The placed IHP state was exported as GDSII and checked with the IHP minimal rule deck
+(`sg13g2_minimal_drc.py`, SHA-256 `069ca9e0e0e3776ba3ab106dcc6d97bb4d39c4c1d3dc55350d01120b29a6db43`,
+KLayout 0.30.14).
+
+| Rules of the deck | Result |
+|---|---|
+| Width and spacing of every metal and via layer | 0 violations. A narrow and a crowded shape inserted as controls were reported |
+| Density | 15 violations. The state has no signal routing and no fill |
+| Via enclosure, metal area, distance in large via arrays | Not in this deck, so not independently checked |
 
 ## Independent check on sky130
 

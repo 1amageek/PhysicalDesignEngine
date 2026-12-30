@@ -1,0 +1,11 @@
+export PLATFORM = sky130hd
+export DESIGN_NAME = RocketTile
+export DESIGN_NICKNAME = tinyRocket
+export VERILOG_FILES = $(DESIGN_HOME)/src/tinyRocket/AsyncResetReg.v $(DESIGN_HOME)/src/tinyRocket/ClockDivider2.v $(DESIGN_HOME)/src/tinyRocket/ClockDivider3.v $(DESIGN_HOME)/src/tinyRocket/plusarg_reader.v $(DESIGN_HOME)/src/tinyRocket/freechips.rocketchip.system.TinyConfig.v /recipe/tinyRocket/memories_$(PLATFORM).v
+export SDC_FILE = /recipe/tinyRocket/constraint_$(PLATFORM).sdc
+export CORE_UTILIZATION = 45
+export CORE_ASPECT_RATIO = 1
+export PLACE_DENSITY_LB_ADDON = 0.2
+export VERILOG_FILES += /recipe/tinyRocket/ports_sky130hd.v
+export ADDITIONAL_LEFS = /sram/lef/sky130_sram_1kbyte_1rw1r_32x256_8.lef
+export ADDITIONAL_LIBS = /sram/lib/sky130_sram_1kbyte_1rw1r_32x256_8_TT_1p8V_25C.lib

@@ -1,0 +1,10 @@
+export PLATFORM = ihp-sg13g2
+export DESIGN_NAME = RocketTile
+export DESIGN_NICKNAME = tinyRocket
+export VERILOG_FILES = $(DESIGN_HOME)/src/tinyRocket/AsyncResetReg.v $(DESIGN_HOME)/src/tinyRocket/ClockDivider2.v $(DESIGN_HOME)/src/tinyRocket/ClockDivider3.v $(DESIGN_HOME)/src/tinyRocket/plusarg_reader.v $(DESIGN_HOME)/src/tinyRocket/freechips.rocketchip.system.TinyConfig.v /recipe/tinyRocket/memories_$(PLATFORM).v
+export SDC_FILE = /recipe/tinyRocket/constraint_$(PLATFORM).sdc
+export CORE_UTILIZATION = 45
+export CORE_ASPECT_RATIO = 1
+export PLACE_DENSITY_LB_ADDON = 0.2
+export ADDITIONAL_LEFS = $(PLATFORM_DIR)/lef/RM_IHPSG13_1P_64x64_c2_bm_bist.lef
+export ADDITIONAL_TYP_LIBS = $(PLATFORM_DIR)/lib/RM_IHPSG13_1P_64x64_c2_bm_bist_typ_1p20V_25C.lib
