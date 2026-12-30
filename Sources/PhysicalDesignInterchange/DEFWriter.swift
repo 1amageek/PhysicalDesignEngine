@@ -30,7 +30,8 @@ public struct DEFWriter: Sendable {
         return data
     }
 
-    private func document(_ state: PhysicalState) throws -> DEFDocument {
+    /// Returns the DEF statements of a state.
+    func document(_ state: PhysicalState) throws -> DEFDocument {
         var document = DEFDocument(version: "5.8", designName: state.designName, dbuPerMicron: Double(state.databaseUnitsPerMicron))
         document.busbitChars = "[]"
         document.dividerChar = "/"
@@ -91,7 +92,7 @@ public struct DEFWriter: Sendable {
             pin.layerName = port.shapes.last?.layer
             pin.x = try value(center.x)
             pin.y = try value(center.y)
-            pin.placementStatus = .fixed
+            pin.placementStatus = port.isFixed ? .fixed : .placed
             pin.layerRects = try port.shapes.map {
                 DEFPinLayerRect(layerName: $0.layer, rects: [try rect($0.rect.offset(by: Point(-center.x, -center.y)))])
             }
@@ -142,20 +143,23 @@ public struct DEFWriter: Sendable {
             }
             let points = isHorizontal ? [Point(rect.x0, rect.y0 + width / 2), Point(rect.x1, rect.y0 + width / 2)]
                 : [Point(rect.x0 + width / 2, rect.y0), Point(rect.x0 + width / 2, rect.y1)]
-            let shape: DEFRouteSegment.RouteShape? = switch metal.role {
-            case .rail: .followpin
-            case .strap: .stripe
-            case .patch: nil
-            }
             routing.append(DEFRouteSegment(status: status(), layerName: metal.layer, width: try value(width),
-                                           points: try points.map { DEFRoutePoint(x: try value($0.x), y: try value($0.y)) }, shape: shape))
+                                           points: try points.map { DEFRoutePoint(x: try value($0.x), y: try value($0.y)) }, shape: Self.shape(metal.role)))
         }
         for via in net.vias {
             routing.append(DEFRouteSegment(status: status(), layerName: try lower(of: via, vias), width: 0,
                                            points: [DEFRoutePoint(x: try value(via.at.x), y: try value(via.at.y)),
-                                                    DEFRoutePoint(viaName: via.definition)]))
+                                                    DEFRoutePoint(viaName: via.definition)], shape: Self.shape(via.role)))
         }
         return DEFSpecialNet(name: try token(net.name), connections: [], use: net.use == .power ? .power : .ground, routing: routing)
+    }
+
+    private static func shape(_ role: PhysicalState.SupplyNet.Shape.Role?) -> DEFRouteSegment.RouteShape? {
+        switch role {
+        case .rail: .followpin
+        case .strap: .stripe
+        case .patch, nil: nil
+        }
     }
 
     private func lower(of via: PhysicalState.Via, _ vias: [String: String]) throws -> String {

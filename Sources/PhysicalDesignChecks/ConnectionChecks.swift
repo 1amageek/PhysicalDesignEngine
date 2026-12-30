@@ -110,6 +110,9 @@ struct ConnectionChecks {
     }
 
     func wellOutcome() -> CheckOutcome {
+        // FIXME(INCOMPLETE_IMPLEMENTATION): Well continuity is not computed. RevisionChecker publishes
+        // this outcome for every state. It must not be reported as satisfied before the wells of
+        // every placed cell come from a source that describes them.
         let count = state.instances.filter { instance in
             instance.pose != nil && rules.masters[instance.master]?.pins.contains(where: \.isWellOnly) == true
         }.count

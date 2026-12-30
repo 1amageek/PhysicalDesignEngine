@@ -14,7 +14,7 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) is a draft.
 
 | Requirement | State | Evidence or gap |
 |---|---|---|
-| PD-01, 02 sources and identity | Met here | `OperationTests.refusalsStateTheirReasonAndPublishNothing`. Not repeated for every input of every operation |
+| PD-01, 02 sources and identity | Met here | `OperationTests`, also for a wrong role or format. Not repeated for every input of every operation |
 | PD-03 design join | Met here | `RevisionCheckerTests` |
 | PD-04, 06 request fields | Partial | Unknown and unused fields are refused. The effect of each single field is not tested |
 | PD-05 value origins | Partial | Tracks from the technology are recorded. Other operations have no such value yet |
@@ -24,12 +24,12 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) is a draft.
 | PD-20 floorplan | Met here | `FloorplannerTests`; sky130 gcd |
 | PD-21 power grid | Met here | `PowerGridBuilderTests`; sky130 gcd |
 | PD-22 to 30 | Absent | Refused with `unsupportedOperation` |
-| PD-31 check | Met here | `OperationTests` |
-| PD-32 import | Met here | `DEFTests`; sky130 gcd |
+| PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
+| PD-32 import | Partial | `DEFTests`; sky130 gcd. Only DEF written by this package was imported. No source of another tool was tried |
 | PD-33 export | Partial | DEF, GDSII and OASIS are read back. No routed design exists to export |
 | PD-40 infeasible or exhausted | Met here | `OperationTests` |
-| PD-41, 42, 43 publication | Met here | A fault at every storage step, 16 concurrent attempts and process termination |
-| PD-44, 45 determinism | Partial | Repeated runs and sorted declarations. Thread counts and renaming are not tested |
+| PD-41, 42, 43 publication | Met here | A fault at every storage step, an interrupted run whose object is refused as a base, 16 concurrent attempts and process termination |
+| PD-44, 45 determinism | Partial | Repeated runs, equal GDSII bytes from two exports 61 seconds apart, and sorted declarations. Thread counts and renaming are not tested |
 | PD-46, 47 limits and scaling | Partial | Work limits are tested. No scaling set was run |
 | PD-50, 51, 52, 53 interfaces | Met here | `OperationTests`. API and command equality is tested for `floorplan` |
 | PD-60 clean host | Absent | Dependencies are public pinned revisions. No clean host was used |
@@ -43,6 +43,8 @@ The design is gcd, mapped to `sky130_fd_sc_hd`: 252 instances and 54 ports.
 |---|---|
 | Floorplan and power grid | 27 rows, 81 taps, 1,110 cuts, every required check satisfied |
 | Independent Magic DRC with the full rule style on the exported GDSII | 0 errors. A control shape that violates metal spacing was reported |
+| Netlist | Derived from `examples/gcd_sky130hd.v` of OpenSTA (GPL), SHA-256 of the used file `b92e4324107e287614f967b6f2e0e0ae5035a3215f12384438059c4597dc2965`. Neither the netlist nor the PDK views are in this repository |
+| Exported GDSII | SHA-256 `f3d7b8578ee2dec29200c1d6d239247a7a604c03fbfb11c3d595fd96b29d8049` |
 | Termination of the command at 60 moments of a run | 53 while it was running. Each repeated request returned one and the same revision |
 
 The cells of the exported stream were placed by a packer of the test, not by an

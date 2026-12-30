@@ -74,10 +74,51 @@ public struct DEFReader: Sendable {
             }
             return fill.rects.map { LayerRect(fill.layerName, Self.rect($0)) }
         }
+        try requireEveryAttribute(of: document, in: state)
         return state.canonical()
     }
 
     // MARK: Completeness
+
+    /// Compares the source with the document that the state gives.
+    ///
+    /// The methods below examine rows, tracks, vias, regions, blockages, routes and fill
+    /// completely. This comparison finds every other value that the state does not hold,
+    /// also a value that a later version of the codec adds.
+    private func requireEveryAttribute(of source: DEFDocument, in state: PhysicalState) throws {
+        guard source.busbitChars ?? "[]" == "[]", source.dividerChar ?? "/" == "/" else {
+            throw unsupported("unsupported_names", "BUSBITCHARS, DIVIDERCHAR", "Only [] and / are supported.")
+        }
+        let restored = try DEFWriter(rules: rules).document(state)
+        func compare<Object: Equatable>(_ section: String, _ path: KeyPath<DEFDocument, [Object]>, _ name: KeyPath<Object, String>,
+                                        _ normalize: (inout Object) -> Void) throws {
+            func objects(_ document: DEFDocument) -> [Object] {
+                document[keyPath: path].map { object in
+                    var object = object
+                    normalize(&object)
+                    return object
+                }.sorted { $0[keyPath: name] < $1[keyPath: name] }
+            }
+            if let (object, _) = zip(objects(source), objects(restored)).first(where: { $0 != $1 }) {
+                throw unsupported("unsupported_attribute", "\(section) \(object[keyPath: name])", "The state cannot hold an attribute of the object.")
+            }
+        }
+        try compare("NETS", \.nets, \.name) { net in
+            net.connections.sort { ($0.componentName, $0.pinName) < ($1.componentName, $1.pinName) }
+            net.use = net.use ?? .signal
+            net.routing = []
+        }
+        try compare("PINS", \.pins, \.name) { pin in
+            // The rectangles were converted to die coordinates.
+            (pin.x, pin.y, pin.orientation, pin.layerRects, pin.layerName) = (0, 0, .n, [], nil)
+            pin.use = pin.use ?? .signal
+        }
+        try compare("COMPONENTS", \.components, \.name) { component in
+            component.region = nil
+            component.source = component.source ?? "NETLIST"
+            component.placementStatus = component.placementStatus ?? .unplaced
+        }
+    }
 
     /// The codec skips tokens that it does not know. A second encoding shows which ones it lost.
     private func requireEveryToken(of data: Data, in document: DEFDocument) throws {
@@ -127,8 +168,8 @@ public struct DEFReader: Sendable {
     private func regions(_ document: DEFDocument) throws -> [PhysicalState.Region] {
         var instances: [String: [String]] = [:]
         for group in document.groups {
-            guard let region = group.region, group.properties.isEmpty, !group.components.contains(where: { $0.contains("*") }) else {
-                throw unsupported("unsupported_group", group.name, "Only groups of named components in a region are supported.")
+            guard let region = group.region, region == group.name, group.properties.isEmpty, !group.components.contains(where: { $0.contains("*") }) else {
+                throw unsupported("unsupported_group", group.name, "Only groups of named components with the name of their region are supported.")
             }
             instances[region, default: []] += group.components
         }
@@ -187,7 +228,7 @@ public struct DEFReader: Sendable {
                     .offset(by: Point(Int64(pin.x) - center.x, Int64(pin.y) - center.y)))
             }
         }
-        return .init(name: pin.name, direction: direction, shapes: shapes)
+        return .init(name: pin.name, direction: direction, shapes: shapes, isFixed: pin.placementStatus == .fixed)
     }
 
     private func net(_ net: DEFNet) throws -> PhysicalState.Net {
@@ -195,7 +236,7 @@ public struct DEFReader: Sendable {
         var wires: [PhysicalState.Wire] = [], vias: [PhysicalState.Via] = []
         for route in net.routing {
             guard !route.taper, route.style == nil, route.status == .routed || route.status == .new_, route.viaOrientation == .n,
-                  let width = rules.layer(route.layerName)?.width, !route.points.isEmpty else {
+                  let width = rules.layer(route.layerName)?.width, route.points.count > 1 || route.points.count == 1 && route.viaName != nil else {
                 throw unsupported("unsupported_route", net.name, "Only ROUTED wires of the default width with unrotated vias are supported.")
             }
             // An omitted extension is half the wire width.
@@ -250,8 +291,8 @@ public struct DEFReader: Sendable {
             }
             var shapes: [PhysicalState.SupplyNet.Shape] = [], vias: [PhysicalState.Via] = []
             for segment in net.routing {
-                guard segment.status == .routed || segment.status == .new_, segment.width % 2 == 0 else {
-                    throw unsupported("unsupported_route", net.name, "Only ROUTED segments of even width are supported.")
+                guard segment.status == .routed || segment.status == .new_, segment.width % 2 == 0, segment.points.count > 1 else {
+                    throw unsupported("unsupported_route", net.name, "Only ROUTED segments of even width with a wire or a via are supported.")
                 }
                 let role: PhysicalState.SupplyNet.Shape.Role = switch segment.shape {
                 case .followpin: .rail
@@ -265,7 +306,7 @@ public struct DEFReader: Sendable {
                         guard let at = previous?.point, item.viaOrientation ?? .n == .n else {
                             throw unsupported("unsupported_route", net.name, "A via needs a position and no rotation.")
                         }
-                        vias.append(.init(definition: via, at: at))
+                        vias.append(.init(definition: via, at: at, role: segment.shape == nil ? nil : role))
                         continue
                     }
                     guard let x = item.x.map(Int64.init) ?? previous?.point.x, let y = item.y.map(Int64.init) ?? previous?.point.y else {

@@ -114,10 +114,13 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         public var name: String
         public var direction: PortDirection
         public var shapes: [LayerRect]
-        public init(name: String, direction: PortDirection, shapes: [LayerRect]) {
+        /// Whether a source or caller fixed the position.
+        public var isFixed: Bool
+        public init(name: String, direction: PortDirection, shapes: [LayerRect], isFixed: Bool = true) {
             self.name = name
             self.direction = direction
             self.shapes = shapes
+            self.isFixed = isFixed
         }
         public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
     }
@@ -160,12 +163,15 @@ public struct PhysicalState: Sendable, Hashable, Codable {
     public struct Via: Sendable, Hashable, Codable, Comparable {
         public var definition: String
         public var at: Point
-        public init(definition: String, at: Point) {
+        /// The purpose of a supply via, when a source states one.
+        public var role: SupplyNet.Shape.Role?
+        public init(definition: String, at: Point, role: SupplyNet.Shape.Role? = nil) {
             self.definition = definition
             self.at = at
+            self.role = role
         }
         public static func < (left: Self, right: Self) -> Bool {
-            (left.at, left.definition) < (right.at, right.definition)
+            (left.at, left.definition, left.role?.rawValue ?? "") < (right.at, right.definition, right.role?.rawValue ?? "")
         }
     }
 
@@ -289,7 +295,11 @@ public struct PhysicalState: Sendable, Hashable, Codable {
             .sorted()
         state.blockages.sort()
         state.instances.sort()
-        state.ports = ports.map { Port(name: $0.name, direction: $0.direction, shapes: $0.shapes.sorted()) }.sorted()
+        state.ports = ports.map { port in
+            var port = port
+            port.shapes.sort()
+            return port
+        }.sorted()
         state.nets = nets.map { net in
             var net = net
             net.terminals.sort()

@@ -23,6 +23,8 @@ import Testing
         state.supplyNets[0].shapes.append(.init(layer: "m2", rect: Rect(700, -50, 900, 1050), role: .strap))
         state.supplyNets[0].shapes.append(.init(layer: "m2", rect: Rect(740, 100, 860, 220), role: .patch))
         state.supplyNets[0].vias.append(.init(definition: "PG", at: Point(800, 0)))
+        state.supplyNets[0].vias.append(.init(definition: "PG", at: Point(800, 1000), role: .strap))
+        state.ports[1].isFixed = false
         state.fill = [LayerRect("m2", Rect(100, 300, 300, 500))]
         return state.canonical()
     }
@@ -55,6 +57,11 @@ import Testing
         ("unsupported_component", "+ SOURCE DIST", "+ SOURCE USER"),
         ("database_units", "MICRONS 1000", "MICRONS 2000"),
         ("unknown_site", "ROW R0 unit", "ROW R0 other"),
+        ("unsupported_attribute", "( u1 Y ) ( u2 A ) + USE SIGNAL", "( u1 Y ) ( u2 A ) + USE CLOCK"),
+        ("unsupported_attribute", "- in + NET in", "- in + NET n1"),
+        ("unsupported_attribute", "+ DIRECTION INPUT + USE SIGNAL", "+ DIRECTION INPUT + USE CLOCK"),
+        ("unsupported_names", "BUSBITCHARS \"[]\"", "BUSBITCHARS \"<>\""),
+        ("unsupported_group", "- fence u1", "- other u1"),
         ("invalid_def", "( 500 450 0 )", "( 500 x 0 )"),
     ])
     func unsupportedStatementsAreRefused(_ code: String, _ original: String, _ replacement: String) throws {

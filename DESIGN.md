@@ -73,6 +73,11 @@ check report, the inputs, the request digest and the package version. Its digest
 its identity. The run identity is not part of a revision, so equal work under two
 run names gives one revision.
 
+A run can end after its revision object was stored and before its slot exists. Such an
+object is not a revision. An operation accepts a base only when a recorded outcome
+names it, which reads the outcomes of the store and is linear in their number. A limit
+or a cancellation has no effect after the revision object is stored.
+
 ## State
 
 One database unit is the integer unit of all coordinates. Layers are named as in the
@@ -112,9 +117,12 @@ Every other construct is refused with its line.
 
 The DEF codec skips words that it does not know. The reader therefore writes the
 decoded document again and compares how often each token occurs. A token that was lost
-refuses the import. The writer reads its own bytes back and compares every section.
+refuses the import. A value that the codec holds and the state does not would pass this
+count. The reader therefore also writes the state as a DEF document and compares every
+attribute of nets, pins and components with the source. The writer reads its own bytes back and compares every section.
 Both the DEF and the stream writer sort the state first, so the declaration order has
-no effect on the bytes.
+no effect on the bytes. A GDSII cell whose source states no time has the time
+1970-01-01, because the codec would otherwise write the current time.
 
 ## Inserted buffers
 

@@ -1,4 +1,6 @@
+import CircuiteFoundation
 import Foundation
+import PDKCore
 import PhysicalDesignCLISupport
 import PhysicalDesignConstruction
 import PhysicalDesignEngine
@@ -26,6 +28,14 @@ import Testing
             #expect(check.publication == .none)
             #expect(check.checks.map(\.name.rawValue).sorted() == ["shorts", "supplyConnection"])
             #expect(check.checks.allSatisfy { $0.outcome == .satisfied })
+
+            // A check repeats every outcome of the publication, also the comparison with the base.
+            for published in [base, revision] {
+                let all = await project.engine().execute(try project.request("all-\(published)", .check(base: published, .init(checks: CheckName.allCases))))
+                let record = try JSONDecoder().decode(PhysicalRevision.self, from: project.store.object(published))
+                let stored = try JSONDecoder().decode([CheckOutcome].self, from: project.store.object(record.checks))
+                #expect(all.checks == stored && stored.count == CheckName.allCases.count)
+            }
 
             let export = await project.engine().execute(try project.request("def", .export(base: revision, .def)))
             let output = try #require(export.output, "\(export)")
@@ -74,6 +84,41 @@ import Testing
             await expect(.inputContract, "required_checks", try project.request("r14", .export(base: base, .def)) { $0.requiredChecks = [.shorts] })
             // Rails wider than a row touch each other. The checker rejects the constructed state.
             await expect(.violatedCheck, "violated_check", try project.grid("r9", base: base, railWidth: 1100))
+        }
+    }
+
+    @Test func objectOfAnInterruptedRunIsNoRevision() async throws {
+        try await Project.with { project in
+            let interrupted = await project.engine { step, path in
+                if step == .link, path.contains("/runs/") { throw Injected() }
+            }.execute(try project.floorplan("interrupted"))
+            #expect(interrupted.publication == .unknown)
+            let objects = try FileManager.default.subpathsOfDirectory(atPath: project.root.appending(path: "store/objects").path)
+                .compactMap { ObjectID(URL(filePath: $0).lastPathComponent) }
+            let revision = try #require(objects.first { identity in
+                do {
+                    _ = try JSONDecoder().decode(PhysicalRevision.self, from: project.store.object(identity))
+                    return true
+                } catch { return false }
+            })
+            let refused = await project.engine().execute(try project.request("early", .check(base: revision, .init(checks: [.shorts]))))
+            #expect(refused.refusal?.code == "unknown_base")
+            #expect(await project.engine().execute(try project.floorplan("interrupted")).revision == revision)
+            let accepted = await project.engine().execute(try project.request("late", .check(base: revision, .init(checks: [.shorts]))))
+            #expect(accepted.status == .completed)
+        }
+    }
+
+    @Test func assetsOfAnotherKindAreRefused() async throws {
+        try await Project.with { project in
+            var manifest = try PDKManifestCodec.decode(data: Data(contentsOf: project.root.appending(path: "process/manifest.json")))
+            for (role, format) in [(PDKAssetRole.lef, ArtifactFormat.liberty), (.liberty, .lef)] {
+                manifest.assets[0].role = role
+                manifest.assets[0].format = format
+                let file = try project.write("process/\(role.rawValue).json", PDKManifestCodec.encode(manifest))
+                let result = await project.engine().execute(try project.floorplan(role.rawValue) { $0.process.manifest = file })
+                #expect(result.refusal?.code == "asset_kind" && result.refusal?.subject == "process.technology", "\(result)")
+            }
         }
     }
 

@@ -78,8 +78,10 @@ public struct StreamWriter: Sendable {
         }
         if format == .oasis { cells = cells.map(Self.withoutTextOrientation) }
         cells.append(try topCell(state))
+        // The codec would write the current time where a cell states none.
+        if format == .gdsii { cells = cells.map(Self.withStatedTime) }
         let library = IRLibrary(name: state.designName, databaseUnitScale: scale, cells: cells,
-                                createdAt: libraries[0].createdAt, modifiedAt: libraries[0].modifiedAt)
+                                createdAt: libraries[0].createdAt ?? Self.unstatedTime, modifiedAt: libraries[0].modifiedAt ?? Self.unstatedTime)
         let data = try format == .gdsii ? GDSLibraryWriter.write(library) : OASISLibraryWriter.write(library)
         let stored = try format == .gdsii ? GDSLibraryReader.read(data) : OASISLibraryReader.read(data)
         try compare(library, stored)
@@ -88,11 +90,14 @@ public struct StreamWriter: Sendable {
 
     // MARK: Cell layouts
 
+    /// Returns the format of a stream. Every OASIS stream starts with a fixed text.
+    public static func format(of data: Data) -> Format {
+        data.starts(with: Array("%SEMI-OASIS".utf8)) ? .oasis : .gdsii
+    }
+
     private func read(_ data: Data, _ field: String) throws -> IRLibrary {
         do {
-            // Every OASIS stream starts with this text.
-            let isOASIS = data.starts(with: Array("%SEMI-OASIS".utf8))
-            return try isOASIS ? OASISLibraryReader.read(data) : GDSLibraryReader.read(data)
+            return try Self.format(of: data) == .oasis ? OASISLibraryReader.read(data) : GDSLibraryReader.read(data)
         } catch {
             throw Refusal.input("invalid_cell_layout", field: field, "The cell layout cannot be read: \(error)",
                                 correction: "Supply a GDSII or OASIS stream.")
@@ -128,6 +133,16 @@ public struct StreamWriter: Sendable {
             }
         }
         return found.sorted().compactMap { known[$0] }
+    }
+
+    /// The time of every record whose time no source states, so that equal inputs give equal bytes.
+    private static let unstatedTime = IRDateTime(year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0)
+
+    private static func withStatedTime(_ cell: IRCell) -> IRCell {
+        var cell = cell
+        cell.createdAt = cell.createdAt ?? unstatedTime
+        cell.modifiedAt = cell.modifiedAt ?? cell.createdAt
+        return cell
     }
 
     /// OASIS defines no orientation for names. Their strings, layers and positions stay.

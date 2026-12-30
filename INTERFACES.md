@@ -44,11 +44,12 @@ Unknown fields are refused.
 | `reportLimit` | Largest number of violations that a check lists. The count is always exact | All except `export` |
 | `requiredChecks` | Measured checks that must also hold | Operations that publish a revision |
 | `operation` | The operation name | All |
-| `base` | Revision identity | `powerGrid`, `check`, `export` |
+| `base` | Identity of a revision that a recorded run published | `powerGrid`, `check`, `export` |
 | `parameters` | The values of the operation | See below |
 
 A file reference has `path`, `sha256` and `byteCount`. The path is relative to the
-project root and cannot leave it. A manifest asset needs `sha256` and `byteCount`.
+project root and cannot leave it. A manifest asset needs `sha256` and `byteCount`, and
+its role and format must both name the view that is read: `lef`, `gdsii` or `oasis`.
 
 ### `floorplan`
 
@@ -81,7 +82,7 @@ project root and cannot leave it. A manifest asset needs `sha256` and `byteCount
 
 | Field | Meaning |
 |---|---|
-| `checks` | Names of the checks to report |
+| `checks` | Names of the checks to report. Each outcome equals the one of the publication, except for the length of the violation list |
 
 ### `import`
 
@@ -95,7 +96,9 @@ DEF does not state the following values, so the caller supplies them.
 | `domains` | `name`, `region`, `pinNets` |
 | `supplySources` | `net`, `layer`, `rect` |
 
-A statement that the state cannot hold refuses the import. Component `SOURCE` gives
+A statement or attribute that the state cannot hold refuses the import, for example a
+net or pin with a `USE` other than `SIGNAL`, a pin whose net does not list it, or a group
+that does not have the name of its region. Component `SOURCE` gives
 the origin of an instance: `NETLIST` is mapped, `TIMING` an inserted buffer, `DIST`
 physical-only.
 

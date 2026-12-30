@@ -44,6 +44,7 @@ import Testing
         #expect(names == ["in", "out", "n1", "VGND", "VPWR"])
         #expect(references == 2)
         #expect(try writer.write(ReferenceDesign.state, layouts: [try layouts()]) == data)
+        if format == .gdsii { #expect(top.createdAt?.year == 1970 && top.modifiedAt == top.createdAt) }
     }
 
     @Test(arguments: Orientation.allCases) func streamTransformMatchesTheOrientation(_ orientation: Orientation) {

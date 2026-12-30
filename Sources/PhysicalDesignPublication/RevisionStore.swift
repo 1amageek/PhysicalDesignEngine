@@ -53,6 +53,19 @@ public struct RevisionStore: Sendable {
         return data
     }
 
+    /// Returns whether a recorded outcome satisfies `predicate`.
+    ///
+    /// - Complexity: O(n) in the number of runs.
+    public func containsOutcome(where predicate: (_ outcome: Data) throws -> Bool) throws -> Bool {
+        let directory = root.appending(path: "runs")
+        guard access(directory.path, F_OK) == 0 else { return false }
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() where !name.hasPrefix(".") {
+            guard let data = try contents(of: directory.appending(path: name)) else { continue }
+            if try predicate(data) { return true }
+        }
+        return false
+    }
+
     /// Records `data` as the outcome of a run unless one is already recorded.
     ///
     /// - Returns: The recorded outcome, which can come from another attempt.

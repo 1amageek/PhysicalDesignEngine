@@ -1,3 +1,4 @@
+import CircuiteFoundation
 import Darwin
 import Foundation
 import LEF
@@ -30,32 +31,40 @@ struct InputLoader {
         }
         let path = request.process.manifest.path
         let directory = path.lastIndex(of: "/").map { String(path[..<$0]) } ?? ""
-        let technology = try lef(asset(request.process.technology, manifest, directory, field: "process.technology"), "process.technology")
+        let technology = try lef(asset(request.process.technology, manifest, directory, formats: [.lef], field: "process.technology").data, "process.technology")
         guard !request.process.cells.isEmpty, Set(request.process.cells).count == request.process.cells.count else {
             throw Refusal.input("cell_views", field: "process.cells", "The cell views are absent or repeated.",
                                 correction: "Name each cell view asset once.")
         }
         let cells = try request.process.cells.enumerated().map { index, asset in
-            try lef(self.asset(asset, manifest, directory, field: "process.cells[\(index)]"), "process.cells[\(index)]")
+            try lef(self.asset(asset, manifest, directory, formats: [.lef], field: "process.cells[\(index)]").data, "process.cells[\(index)]")
         }
         let rules = try ProcessCompiler().compile(technology: technology, cells: cells)
         let design = try NetlistReader().read(netlist, top: request.design.top)
         return Inputs(rules: rules, design: design, manifest: manifest, manifestDirectory: directory)
     }
 
-    /// Returns the bytes of an asset that the manifest identifies exactly.
-    func asset(_ name: String, _ manifest: PDKManifest, _ directory: String, field: String) throws -> Data {
+    /// Returns the bytes and the format of an asset that the manifest identifies exactly.
+    ///
+    /// - Parameter formats: The formats that the use accepts. The role of the asset must be the same view.
+    func asset(_ name: String, _ manifest: PDKManifest, _ directory: String, formats: [ArtifactFormat],
+               field: String) throws -> (data: Data, format: ArtifactFormat) {
         let matches = manifest.assets.filter { $0.assetID == name }
         guard matches.count == 1, let asset = matches.first else {
             throw Refusal.input("unknown_asset", field: field, "The manifest has \(matches.count) assets named \(name).",
                                 correction: "Name one asset of the process manifest.")
+        }
+        guard formats.contains(asset.format), asset.role.rawValue == asset.format.rawValue.lowercased() else {
+            throw Refusal.input("asset_kind", field: field,
+                                "The manifest declares \(name) with role \(asset.role.rawValue) and format \(asset.format.rawValue).",
+                                correction: "Name an asset whose role and format are \(formats.map(\.rawValue).joined(separator: " or ")).")
         }
         guard let digest = asset.sha256.flatMap({ ObjectID($0) }), let byteCount = asset.byteCount else {
             throw Refusal.input("asset_without_identity", field: field, "The manifest states no digest or size for \(name).",
                                 correction: "Record the SHA-256 digest and the byte count of the asset in the manifest.")
         }
         let path = directory.isEmpty ? asset.path : "\(directory)/\(asset.path)"
-        return try bytes(FileReference(path: path, sha256: digest, byteCount: byteCount), field: field)
+        return (try bytes(FileReference(path: path, sha256: digest, byteCount: byteCount), field: field), asset.format)
     }
 
     /// Returns the bytes of a file after its size and digest were verified.

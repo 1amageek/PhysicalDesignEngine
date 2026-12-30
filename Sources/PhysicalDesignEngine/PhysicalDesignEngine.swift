@@ -17,7 +17,6 @@ public struct PhysicalDesignEngine: Sendable {
     private struct Product {
         var candidate: Candidate?
         var base: PhysicalState?
-        var changed: Set<StatePart> = []
         var output: PhysicalDesignResult.Output?
         var checks: [CheckOutcome] = []
     }
@@ -129,6 +128,9 @@ public struct PhysicalDesignEngine: Sendable {
         let budget = ExecutionBudget(request.limits)
         let inputs = try loader.load(request)
         try budget.observe()
+        // FIXME(INCOMPLETE_IMPLEMENTATION): No cell library source proves a buffer master yet, so the checker
+        // receives none and import refuses every inserted buffer. clockTree and eco must not be
+        // reported as available before the proven masters are supplied here.
         let checker = RevisionChecker(rules: inputs.rules, design: inputs.design, reportLimit: request.reportLimit ?? 0, budget: budget)
         var product = try construct(request, inputs, checker, budget)
         try budget.observe()
@@ -138,14 +140,15 @@ public struct PhysicalDesignEngine: Sendable {
         }
         let stateID = try store.stage(CanonicalJSON.encode(candidate.state.canonical()))
         let stored = try JSONDecoder().decode(PhysicalState.self, from: store.object(stateID))
-        product.checks = try checker.check(stored, base: product.base, changed: product.changed)
+        product.checks = try checker.check(stored, base: product.base, changed: Self.changedParts(by: request.operation.name))
         try require(product.checks, request)
+        // The last point at which a limit or a cancellation stops the publication.
+        try budget.observe()
         let revision = PhysicalRevision(
             package: Self.packageVersion, operation: request.operation.name, request: digest, base: request.operation.base, state: stateID,
             checks: try store.stage(CanonicalJSON.encode(product.checks)),
             statements: try store.stage(CanonicalJSON.encode(inputs.rules.statements)), design: request.design, process: request.process)
         let revisionID = try store.stage(CanonicalJSON.encode(revision))
-        try budget.observe()
         return PhysicalDesignResult(run: request.run, operation: request.operation.name, request: digest, status: .completed,
                                     publication: .committed, revision: revisionID, checks: product.checks,
                                     measurements: candidate.measurements, valueOrigins: candidate.origins)
@@ -170,23 +173,26 @@ public struct PhysicalDesignEngine: Sendable {
         case .floorplan(let parameters):
             return Product(candidate: try Floorplanner(rules: inputs.rules, design: inputs.design, budget: budget).floorplan(parameters))
         case .powerGrid(let base, let parameters):
-            let state = try self.state(of: base, for: request)
+            let state = try self.state(of: revision(base, for: request))
             guard state.nets.allSatisfy({ $0.wires.isEmpty && $0.vias.isEmpty }) else {
                 throw Refusal(.inputContract, code: "routed_base", subject: base.hexadecimal,
                               "The base revision has signal wires, which a new power grid could touch.")
             }
-            return Product(candidate: try PowerGridBuilder(rules: inputs.rules, budget: budget).build(parameters, on: state), base: state,
-                           changed: [.supply, .viaDefinitions])
+            return Product(candidate: try PowerGridBuilder(rules: inputs.rules, budget: budget).build(parameters, on: state), base: state)
         case .check(let base, let parameters):
+            // The comparison with the base of the revision repeats what its publication compared.
+            let revision = try self.revision(base, for: request)
+            let origin = try revision.base.map { try state(of: self.revision($0, for: request)) }
+            let outcomes = try checker.check(state(of: revision), base: origin, changed: Self.changedParts(by: revision.operation))
             let requested = Set(parameters.checks)
-            return Product(checks: try checker.check(try state(of: base, for: request)).filter { requested.contains($0.name) })
+            return Product(checks: outcomes.filter { requested.contains($0.name) })
         case .importDEF(let parameters):
             let source = try loader.bytes(parameters.source, field: "parameters.source")
             return Product(candidate: Candidate(state: try DEFReader(rules: inputs.rules).read(
                 source, core: parameters.core, tapRule: parameters.tapRule, domains: parameters.domains,
                 supplySources: parameters.supplySources)))
         case .export(let base, let parameters):
-            let state = try state(of: base, for: request)
+            let state = try state(of: revision(base, for: request))
             let data: Data, format: String
             switch parameters {
             case .def:
@@ -194,8 +200,14 @@ public struct PhysicalDesignEngine: Sendable {
                 data = try DEFWriter(rules: inputs.rules).write(state)
             case .stream(let kind, let layers, let layouts):
                 format = kind.rawValue
-                let cells = try layouts.enumerated().map {
-                    try loader.asset($1, inputs.manifest, inputs.manifestDirectory, field: "parameters.layouts[\($0)]")
+                let cells = try layouts.enumerated().map { index, name in
+                    let field = "parameters.layouts[\(index)]"
+                    let layout = try loader.asset(name, inputs.manifest, inputs.manifestDirectory, formats: [.gdsii, .oasis], field: field)
+                    guard StreamWriter.format(of: layout.data).rawValue == layout.format.rawValue.lowercased() else {
+                        throw Refusal.input("asset_kind", field: field, "The bytes of \(name) are no \(layout.format.rawValue) stream.",
+                                            correction: "Correct the format of the asset in the manifest.")
+                    }
+                    return layout.data
                 }
                 data = try StreamWriter(format: kind, layers: layers, rules: inputs.rules).write(state, layouts: cells)
             }
@@ -205,14 +217,31 @@ public struct PhysicalDesignEngine: Sendable {
         }
     }
 
-    /// Returns the state of a base revision that has the same design and process as the request.
-    private func state(of base: ObjectID, for request: PhysicalDesignRequest) throws -> PhysicalState {
+    /// The parts of its base that an operation may change.
+    private static func changedParts(by operation: OperationName) -> Set<StatePart> {
+        operation == .powerGrid ? [.supply, .viaDefinitions] : []
+    }
+
+    private func state(of revision: PhysicalRevision) throws -> PhysicalState {
+        try JSONDecoder().decode(PhysicalState.self, from: store.object(revision.state))
+    }
+
+    /// Returns a published revision that has the same design and process as the request.
+    ///
+    /// The object of an interrupted run can exist. Only a recorded outcome makes it a revision.
+    private func revision(_ base: ObjectID, for request: PhysicalDesignRequest) throws -> PhysicalRevision {
+        let name = Data(base.hexadecimal.utf8)
+        let isPublished = try store.containsOutcome { outcome in
+            guard outcome.range(of: name) != nil else { return false }
+            return try JSONDecoder().decode(PhysicalDesignResult.self, from: outcome).revision == base
+        }
+        guard isPublished else {
+            throw Refusal.input("unknown_base", field: "base", "No run of the store published \(base).",
+                                correction: "Name a revision that this store published.")
+        }
         let revision: PhysicalRevision
         do {
             revision = try JSONDecoder().decode(PhysicalRevision.self, from: store.object(base))
-        } catch PublicationError.missingObject {
-            throw Refusal.input("unknown_base", field: "base", "The store has no revision \(base).",
-                                correction: "Name a revision that this store published.")
         } catch is DecodingError {
             throw Refusal.input("unknown_base", field: "base", "The object \(base) is not a revision.",
                                 correction: "Name a revision that this store published.")
@@ -221,6 +250,6 @@ public struct PhysicalDesignEngine: Sendable {
             throw Refusal.input("base_inputs", field: "base", "The base revision has another design or process.",
                                 correction: "Supply the design and process of the base revision.")
         }
-        return try JSONDecoder().decode(PhysicalState.self, from: store.object(revision.state))
+        return revision
     }
 }
