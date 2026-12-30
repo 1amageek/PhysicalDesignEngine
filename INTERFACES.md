@@ -1,5 +1,9 @@
 # PhysicalDesignEngine Interface Contract
 
+> This document describes the implementation at its current revision. The
+> requirements are in [SPEC.md](SPEC.md), which governs wherever they differ.
+> [GOAL_STATUS.md](GOAL_STATUS.md) lists the differences.
+
 ## Engine Boundary
 
 `PhysicalDesignStageExecuting` refines CircuiteFoundation `Engine` with

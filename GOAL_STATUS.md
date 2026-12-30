@@ -1,67 +1,62 @@
 # PhysicalDesignEngine Goal Status
 
-Updated: 2026-10-01
+Assessed revision: `71e56e8`. Date: 2026-12-30.
 
-The native geometry subset is executable. Native production physical design is
-not implemented, and OpenROAD is not a backend of this package. External
-compatibility execution belongs to EDAInteroperability. Installing or qualifying
-OpenROAD alone cannot complete PhysicalDesignEngine.
+The implementation predates [SPEC.md](SPEC.md) and does not conform to it. It must
+not be used for a production, signoff or completeness statement. In particular,
+`geometry: verified` in its results only accompanies every completed run. It does
+not show that a design is free of shorts or violations.
 
-| Capability | Current claim | Evidence / remaining gap |
+| State | Meaning |
+|---|---|
+| Unmet | The requirement is absent or a counterexample exists |
+| Partial | Part of the behavior exists on the source-bound path |
+| Unassessed | Not examined for this assessment |
+
+| Requirement | State | Observation |
 |---|---|---|
-| Native stage API | Executable subset | `PhysicalDesignEngine` and stage wrappers delegate to the shared native executor |
-| Floorplan / power / placement | Deterministic geometry with optional scalar technology LEF | Exact manifest/LEF binding, non-square track extent and JSON/DEF persistence tests; pin/via/process-rule and timing-driven closure remain |
-| CTS | Geometry; model-bound PS estimate for newly constructed trees | Explicit track selection and branch re-execution tests; retained-tree re-characterization is blocked; full corner/load/slew closure remains |
-| Routing / ECO | Limited native Manhattan geometry with declared-grid admission | Phase/count/overflow checks, actual-layer spacing and rerouting-via regressions; off-grid pin access, obstacle search, process-legal via stacks and timing feedback remain |
-| Canonical artifacts | Immutable JSON, supported DEF, diff and manifest | Byte verification, tamper and review tests; DEF is not full execution-state serialization |
-| Developer CLI | Current schema-5 retained inputs | Actual CLI positive/missing-state/unsupported-production fixtures and digest verification |
-| Native production intent | Explicitly unsupported | `ProductionEvidenceTests.productionImplementationFailsClosed`; incomplete implementation marker retained |
-| Tool trust / release | Owned outside this package | Independent native-process correlation, complete signoff and exact human approval remain required |
+| PD-01 sources required | Unmet | A source-free path synthesizes tracks, layers and power pins |
+| PD-02 inputs verified | Unmet | Floorplan, placement, global routing and clock tree completed with absent design, constraint and process files. Process assets that are supplied are verified |
+| PD-03 design join | Partial | Only the logic handoff and characterized placement read the mapped design |
+| PD-04, 05, 06 request | Unmet | One shared configuration has defaults and unread values. A requested clock layer was replaced and a maximum clock length was not enforced |
+| PD-07, 08, 11 checks | Unmet | Verification can be turned off, checks run on constructor state, and one aggregate claim is published |
+| PD-09 rule coverage | Partial | Source-bound geometry refuses many unsupported statements. Coverage of a complete cell library is unassessed |
+| PD-10, 12 insertions and invalidation | Partial | Cell changes invalidate dependent routes and evidence. ECO can replace a master without a new mapped design |
+| PD-20 floorplan | Partial | No tap or end-cap cells and no regions |
+| PD-21 power grid | Unmet | Source-free grids overlap both supplies on one layer. The source-bound path routes existing special nets only |
+| PD-22 placement | Unmet | First-fit by cell name, then optional single-pass swaps for setup slack. Renaming 997 cells changed wirelength from 879,600 to 36,612,700 database units |
+| PD-23 clock tree | Partial | Direct wires or one buffer for each sink, measured by transient analysis. No balanced tree and no second measurement of an existing tree |
+| PD-24 global routing | Unmet | Returns the same wires as detailed routing |
+| PD-25 detailed routing | Partial | Source-bound search avoids obstacles. Each net is routed once in a fixed order, and one net without a path refuses the operation |
+| PD-26 ECO | Partial | One edit for each request |
+| PD-27, 28 repairs | Partial | Measured before and after with the native DRC engine |
+| PD-29 fill | Unmet | One layer, no minimum density, density over the whole core instead of windows |
+| PD-30 redundant vias | Partial | Source-bound fixed vias only |
+| PD-31 check | Unmet | No separate operation |
+| PD-32 import | Partial | Bounded DEF subset. Routed source-bound import is refused |
+| PD-33 export | Partial | Bounded DEF. No OASIS or GDSII |
+| PD-40 infeasible or exhausted | Partial | Distinguished in the router. Other operations are unassessed |
+| PD-41, 42 publication | Unmet | Cancellation after the write returned `cancelled` with four files stored |
+| PD-43 identity | Partial | Content identities exist. The manifest omits a list of checks |
+| PD-44, 45 determinism and names | Unmet | Names decide placement. Thread independence is unassessed |
+| PD-46, 47 limits and scaling | Partial | Some searches are budgeted. Placement checks compare all pairs |
+| PD-50, 53 interfaces | Partial | The command and API share one executor. Equality is unassessed for every stage |
+| PD-51 one schema | Unmet | Request schemas 7, 8 and 9 are accepted |
+| PD-52 command options | Partial | Existing process tests cover it. They were not run for this assessment |
+| PD-60, 61 distribution | Unassessed | Dependencies are public pinned revisions and a license exists. The complete run cannot exist yet |
+| Failure facts | Partial | Suggested actions are limited by the tests below. Metadata still contains values such as `requires_routing` |
 
-## Current Verification
+The observations for PD-02, 06, 07, 21, 22, 24 and 41 were executed on the
+source-free path. The remaining observations come from reading the source. No full
+test run belongs to this assessment.
 
-Verification uses Swift 6.4.0 on macOS arm64. All 56 package tests in five suites
-pass, including four retained CLI request cases, with a 30-second process timeout. The routing corrections fail against
-the old code and pass against the current code. Existing native API, artifact,
-review, stage and characterized-CTS regressions pass. SwiftPM builds the CLI together
-with the tests; CLI tests locate it from their own resource bundle's products
-directory. Reproducible commands and the synthetic fixture
-scope are documented in [Fixtures/README.md](Fixtures/README.md).
+## Existing evidence for the caller boundary
 
-On this already-built macOS snapshot, three paired CLI-suite runs measured a median
-3.479 seconds for separate CLI build + bin-path query + test, versus 1.661 seconds
-for a single timeout-bounded `swift test` (52.3% less preparation-inclusive time).
-The full test body measured about 0.25 seconds. These are warm workflow measurements,
-not clean-build or production performance claims. An isolated CLI test also passed
-after removing the built CLI: SwiftPM rebuilt it and ignored a stale products-path
-override. Fixture assertions and failure/digest checks are unchanged.
-Final cumulative verification used the improved command without a products-path
-override: all 56 tests passed in a 1.607-second preparation-inclusive workflow,
-and the retained technology CLI integration passed in 0.182 seconds. This warm
-full-suite test body measured 0.072 seconds; timing varies with build/system caches.
-
-The directional-track matrix covers 20 cases across global routing, detailed
-routing, ECO and CTS, including missing directions and excluded layers. CTS
-re-execution changes layer pairs without retaining stale vias or duplicating
-branches; a changed timing model cannot verify the preceding estimate.
-Actual CLI integration also passes for rectangular floorplan to exact retained
-JSON to global routing to exact retained JSON to detailed routing, using synthetic
-geometry inputs. Every output identity is verified, routes/vias are preserved,
-and missing directions and production intent fail without output artifacts.
-
-The native technology suite covers 29 scalar LEF cases, including source identity,
-layer ambiguity, unsupported projections, DBU precision, minimum geometry constraints,
-explicit-track compatibility and retained-stage omission. Declared-grid admission
-is verified by 24 cases across signal routing, ECO and CTS, including last-track
-acceptance and rejection of off-phase, pre-origin, past-count and overflowing offsets.
-
-The checked-in technology CLI integration replays exact saved manifest bindings
-through floorplan, global and detailed routing. It verifies every input/output
-identity, source-derived grids and preserved routes/vias. Wrong process, omitted
-or tampered source, off-grid access and production intent fail without artifacts.
-Technology availability survives source relocation; older non-technology schema-5
-manifests still decode without the additive technology field.
-
-No WASM, Embedded, foundry PDK, production timing closure or platform release claim
-is inferred from this macOS package verification. Remaining native implementation
-outcomes and acceptance evidence are tracked in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+| Contract | Verification |
+|---|---|
+| Refusals of placement, routing, ECO, fill and repair return facts and no action | `ToolAgentBoundaryTests.violationsReportFactsOnly` |
+| Encoded results contain no key for a follow-up | `ToolAgentBoundaryTests.completedResultHasNoFollowUp` |
+| Input-contract refusals name one correction | `ToolAgentBoundaryTests.inputErrorsNameTheirCorrection`, `malformedDEFNamesItsCorrection` |
+| A refused caller limit names its control and value | `ECOGeometryAdmissionTests.boundedRefusal`, `LegalPlacementTests.placementRejections` |
+| An omitted ECO region or antenna strategy is refused | `ToolAgentBoundaryTests.requestedBlockageRegion`, `NativeRepairMeasurementTests.strategyIsRequired` |
+| Unknown options and unusable requests run no stage | `PhysicalDesignCLIProcessTests` |

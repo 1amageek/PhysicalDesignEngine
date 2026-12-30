@@ -4,6 +4,11 @@ Protocol-first floorplan, placement, clock-tree, routing, ECO, antenna-repair, a
 
 ## Status
 
+This reference describes the current implementation, which does not meet the
+[specification](../SPEC.md). [GOAL_STATUS.md](../GOAL_STATUS.md) lists the differences.
+`Geometry verified` below accompanies every completed run and is not evidence that a
+design is free of shorts or violations.
+
 The package provides native geometry and source-bound characterized placement/CTS contracts. Native production implementation remains explicitly unsupported. External OpenROAD compatibility belongs to EDAInteroperability, not a callable backend or product in this package. The finite public-source prerequisite and exact dependency floor are defined in [DESIGN.md](../DESIGN.md#public-source-prerequisite-and-dependency-alignment).
 
 ```mermaid
@@ -105,7 +110,7 @@ with jobs 2. The affected prerequisite profile selects
 foundry, all-history, or release qualification. Existing geometry and other test
 receipts retain their original unchanged source/graph scope.
 
-See `DESIGN.md`, `INTERFACES.md`, `CAPABILITY.md`, and `GOAL_STATUS.md` for exact responsibility and maturity boundaries.
+See `SPEC.md`, `GOAL_STATUS.md`, `DESIGN.md` and `INTERFACES.md` for exact responsibility and maturity boundaries.
 
 
 ## Prior Public Dependency Consumer

@@ -1,5 +1,9 @@
 # PhysicalDesignEngine Design
 
+> This document describes the implementation at its current revision. The
+> requirements are in [SPEC.md](SPEC.md), which governs wherever they differ.
+> [GOAL_STATUS.md](GOAL_STATUS.md) lists the differences.
+
 ## Purpose and Scope
 
 PhysicalDesignEngine owns canonical physical state, native stage execution, and

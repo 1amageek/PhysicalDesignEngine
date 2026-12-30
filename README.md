@@ -9,12 +9,12 @@ physical ECO, and DFM operations over database-independent physical-design state
 |---|---|
 | Physical-design IR, transformations, validation, and diagnostics | Canonical DesignDatabase persistence |
 | Floorplan, placement, CTS, routing, ECO, antenna, density, and fill semantics | Layout format codecs or signoff DRC/LVS policy |
-| Deterministic native subset and typed unsupported production boundary | External OpenROAD process execution, owned by EDAInteroperability |
+| Native construction and its checks | External OpenROAD process execution, owned by EDAInteroperability |
 | Raw execution evidence and review packets | Workspace orchestration or human approval |
 
-The native subset is behaviorally verified but is not a full production closure flow.
-Unsupported production capability remains typed and cannot become
-`productionQualified` without external evidence.
+The current implementation does not meet the [specification](SPEC.md). A completed
+result does not show that a design is free of shorts or rule violations. See the
+[status](GOAL_STATUS.md) before using a result.
 
 ## Public products
 
@@ -38,5 +38,6 @@ swift run physical-design --help
 
 - [Detailed physical-design reference](docs/reference.md)
 - [Design](DESIGN.md)
-- [Requirements](REQUIREMENTS.md)
-- [Current work](REMAINING_TASKS.md)
+- [Specification](SPEC.md)
+- [Status against the specification](GOAL_STATUS.md)
+- [Implementation plan](IMPLEMENTATION_PLAN.md)

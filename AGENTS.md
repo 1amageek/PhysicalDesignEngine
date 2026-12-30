@@ -15,13 +15,13 @@ Implement floorplan, placement, cts, routing, eco, antenna repair and dfm mutati
 - Do not import Xcircuite or circuit-studio.
 - Preserve the direct Foundation request/result and artifact provenance contract.
 - Treat unavailable semantics as blocked, not passed.
-- Require native and external implementations to conform directly to the same stage protocol.
+- Do not invoke external placers or routers; EDAInteroperability owns them.
 - Keep tool qualification and production eligibility in ToolQualification and host flow policy.
 - Keep geometry DBU values separate from characterized timing PS values.
 
 ## Before implementation
 
-Read README.md, DESIGN.md, INTERFACES.md and IMPLEMENTATION_PLAN.md completely.
+Read SPEC.md first, then GOAL_STATUS.md, IMPLEMENTATION_PLAN.md, DESIGN.md and INTERFACES.md completely. SPEC.md governs when they differ.
 
 ## Definition of done
 
