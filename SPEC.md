@@ -105,7 +105,7 @@ of the operation with its scope, rule source, checked object count and one outco
 | PD-09 | Every statement in the selected process sources is classified as evaluated, irrelevant to physical construction, or unsupported. An unsupported statement that governs an object in the candidate refuses the operation. Statements are never dropped silently. |
 | PD-10 | The package never changes logic. It can insert only non-inverting buffers and physical-only cells, and records each with its reason and the net or row it belongs to. Contracting those buffers and removing those cells reproduces the mapped design exactly. Every other change of instance, master or connection arrives as a new mapped design that the caller supplies, as in PD-26. |
 | PD-11 | There is no aggregate geometry, timing or production claim. `completed` means only that a revision was committed and its required checks hold. |
-| PD-12 | When a signal pin moves, disappears or changes net, the wires, vias and guides of its net are removed, unless the request reroutes that net. The diff lists them and the net becomes `unrouted`. Supply shapes are kept; the common checks decide whether they are still legal and connected. Checks and measurements belong to one revision and are never carried to another. |
+| PD-12 | When a signal pin moves, disappears or changes net, the wires, patches, vias and guides of its net are removed, unless the request reroutes that net. The diff lists them and the net becomes `unrouted`. Supply shapes are kept; the common checks decide whether they are still legal and connected. Checks and measurements belong to one revision and are never carried to another. |
 
 Checks common to every published revision, all required:
 
@@ -150,7 +150,7 @@ extraction. Neither can be presented as the other.
 | Status | Meaning |
 |---|---|
 | `completed` | One immutable revision was committed, or a `check` or `export` finished |
-| `blocked` | No revision. The reason is one of: input contract, unsupported statement, unsupported operation, violated required check, proven infeasible, or exhausted limit |
+| `blocked` | No revision. When a check is the reason, the result contains the outcome of every check. The reason is one of: input contract, unsupported statement, unsupported operation, violated required check, proven infeasible, or exhausted limit |
 | `failed` | Storage, dependency or internal fault. It states whether publication is known not to have happened or is unknown |
 | `cancelled` | Cancelled before the commit point. No revision |
 

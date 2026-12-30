@@ -19,14 +19,14 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) awaits confirmation.
 | PD-04, 06 request fields | Partial | Unknown and unused fields are refused. The effect of each single field is not tested |
 | PD-05 value origins | Partial | Tracks from the technology are recorded. Other operations have no such value yet |
 | PD-07, 08, 11 checks | Met here | The checker target depends on the model only. `RevisionCheckerTests` and `ConditionalRuleTests` place defects that their check must find |
-| PD-09 rule coverage | Partial | Every statement of the sky130 and IHP SG13G2 technology, cell and memory views used here is classified, none as unsupported. `wellSupply` and `antennaRatio` are not evaluated |
+| PD-09 rule coverage | Partial | Every statement of the sky130 and IHP SG13G2 technology, cell and memory views used here is classified, none as unsupported. `AntennaTests`, `WellTests` and the comparisons below |
 | PD-10, 12 insertions | Partial | Contraction is checked. No source proves a buffer master yet |
 | PD-20 floorplan | Met here | `ConstructionTests`; twelve designs below |
 | PD-21 power grid | Met here | `ConstructionTests`; twelve designs below |
 | PD-22 to 30 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
-| PD-32 import | Partial | `DEFTests`; a DEF that OpenROAD wrote after placing gcd on each process. No routed DEF of another tool was tried |
-| PD-33 export | Partial | DEF, GDSII and OASIS are read back. No routed design exists to export |
+| PD-32 import | Partial | `DEFTests`; placed and routed DEF of OpenROAD for gcd on each process, placed DEF for tinyRocket on IHP |
+| PD-33 export | Partial | DEF, GDSII and OASIS are read back. The streams of imported routed designs passed the independent rule checks below |
 | PD-40 infeasible or exhausted | Met here | `OperationTests` |
 | PD-41, 42, 43 publication | Met here | A fault at every storage step, an interrupted run whose object is refused as a base, 16 concurrent attempts and process termination |
 | PD-44, 45 determinism | Partial | Repeated runs, equal GDSII bytes from two exports 61 seconds apart, and sorted declarations. Thread counts and renaming are not tested |
@@ -47,20 +47,58 @@ memories. `floorplan`, `powerGrid` and `export` completed for all twelve, and ea
 | jpeg, IHP | 79,238 | 2.5 s, 446 MB | 4.9 s, 613 MB |
 | jpeg, sky130 | 32,635 | 2.0 s, 255 MB | 3.2 s, 376 MB |
 
-Several runs shared the host, so the times are indicative. A second tool has checked
-design rules only on the gcd designs described below.
+Several runs shared the host, so the times are indicative. Other tools have checked
+design rules only on the gcd designs and on tinyRocket for IHP, as described below.
 The inputs are not in this repository. [Acceptance](Acceptance/README.md) reproduces them.
 
 ## Exchange with OpenROAD
 
 OpenROAD `26Q4-4490-g51b519df38` read the exported power grid of gcd on both processes.
+[Acceptance/route.sh](Acceptance/route.sh) repeats its part. Two runs gave equal routed DEF bytes.
 
 | Step | sky130 | IHP |
 |---|---|---|
 | `check_power_grid` of both supply nets, before and after placement | All shapes connected | All shapes connected |
-| `import` of the DEF that OpenROAD wrote after its placement | Completed. `wellSupply` is not evaluated, no other check is open | Completed. No check is open |
+| `import` of the DEF that OpenROAD wrote after its placement | Completed. 47 wells have no contact, see below | Completed. No check is open |
+| `import` of the DEF that OpenROAD wrote after detailed routing | Completed. 3 antenna ratios are too large, which OpenROAD also reports, and the same 47 wells | Completed. No check is open |
 
-This confirms connectivity and the exchange format. It is not a design rule check.
+### Antenna ratios
+
+`ReferenceAntennaTests` compares every ratio and limit at every gate, layer and kind with
+the report of `check_antennas`.
+
+| | sky130 | IHP |
+|---|---|---|
+| Compared values | 11,010 | 15,850 |
+| Differences beyond the two printed decimals | 0 | 0 |
+| Gates above a limit in both tools | 3 | 0 |
+
+The test removes the metal of the ports first, because OpenROAD does not count it. With that
+metal, 590 ratios are larger in this package, by 52 percent at most, and no limit differs. The standard counts all connected metal.
+No other difference is known.
+
+## Independent rule checks of routed designs
+
+The routed state was exported as GDSII with the cell layouts of each process.
+
+| Checker | Result |
+|---|---|
+| IHP: complete KLayout deck of IHP-Open-PDK `e73adb4045731ddec21634146d536380057f6a26` with its antenna rules, KLayout 0.30.5, 877 rule categories | No violation of width, spacing, area, enclosure, grid or antenna rules. 9 density results, because there is no fill, and 33 n well distances (`NW.b`) |
+| The same deck without density on tinyRocket for IHP, placed by OpenROAD, with macros and power grid | Only `NW.b`, 2,739 results. The residual rules of the deck, which its authors call unverified, were not finished |
+| sky130: Magic 8.3.652, style `drc(full)` | No violation on a metal or via layer. N well spacing, width, contact and tap distance results |
+
+Every `NW.b` result of gcd is a gap of at most one site between cells. Such gaps are closed by filler cells,
+which no implemented operation inserts after placement. The same holds for the sky130 wells.
+
+Magic reports 47 wells without a contact (`nwell.4`). `wellSupply` reports 47 wells with the same
+coordinates. For each deck, a copy of the stream with a narrow wire, a close pair, a small area and a cut
+without metal, and for IHP a gate with a large plate, was reported by the matching rules.
+
+The comparison with sky130 found an error in this package. `wireWidth` reported steps in the pins of
+flip-flops whose corners are 170.3 nm apart, with a limit of 170 nm. The rule now measures the distance
+between edges.
+
+## Minimal rule deck
 
 The placed IHP state was exported as GDSII and checked with the IHP minimal rule deck
 (`sg13g2_minimal_drc.py`, SHA-256 `069ca9e0e0e3776ba3ab106dcc6d97bb4d39c4c1d3dc55350d01120b29a6db43`,
@@ -70,7 +108,7 @@ KLayout 0.30.14).
 |---|---|
 | Width and spacing of every metal and via layer | 0 violations. A narrow and a crowded shape inserted as controls were reported |
 | Density | 15 violations. The state has no signal routing and no fill |
-| Via enclosure, metal area, distance in large via arrays | Not in this deck, so not independently checked |
+| Via enclosure, metal area, distance in large via arrays | Not in this deck. The complete deck above has them |
 
 ## Independent check on sky130
 

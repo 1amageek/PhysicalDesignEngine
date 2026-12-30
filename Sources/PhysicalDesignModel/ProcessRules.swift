@@ -92,12 +92,18 @@ public struct ProcessRules: Sendable {
         public var adjacentCutSpacing: AdjacentCutSpacing?
         public var wideMetalCuts: [WideMetalCuts]
         public var density: Density?
+        /// The metal thickness in microns.
+        public var thickness: Double?
+        public var antenna: [AntennaRules.Oxide: AntennaRules]
 
         public init(name: String, kind: Kind, direction: Direction? = nil, pitch: Point? = nil, offset: Point? = nil,
                     width: Int64, minimumWidth: Int64? = nil, maximumWidth: Int64? = nil,
                     parallelRunLengths: [Int64] = [0], spacingRows: [SpacingRow] = [], minimumArea: Int64? = nil,
                     minimumEnclosedArea: Int64? = nil, enclosures: [Enclosure] = [],
-                    adjacentCutSpacing: AdjacentCutSpacing? = nil, wideMetalCuts: [WideMetalCuts] = [], density: Density? = nil) {
+                    adjacentCutSpacing: AdjacentCutSpacing? = nil, wideMetalCuts: [WideMetalCuts] = [], density: Density? = nil,
+                    thickness: Double? = nil, antenna: [AntennaRules.Oxide: AntennaRules] = [:]) {
+            self.thickness = thickness
+            self.antenna = antenna
             self.adjacentCutSpacing = adjacentCutSpacing
             self.wideMetalCuts = wideMetalCuts
             self.name = name
@@ -178,13 +184,34 @@ public struct ProcessRules: Sendable {
             public var shapes: [LayerRect]
             /// Whether the source gives shapes only on layers that do not conduct between cells.
             public var isWellOnly: Bool
+            /// The areas behind the pin, or `nil` when the source declares none.
+            public var antenna: PinAntenna?
 
-            public init(name: String, direction: PortDirection, use: Use, shapes: [LayerRect], isWellOnly: Bool = false) {
+            public init(name: String, direction: PortDirection, use: Use, shapes: [LayerRect], isWellOnly: Bool = false,
+                        antenna: PinAntenna? = nil) {
+                self.antenna = antenna
                 self.name = name
                 self.direction = direction
                 self.use = use
                 self.shapes = shapes
                 self.isWellOnly = isWellOnly
+            }
+        }
+
+        /// A part of a well in master coordinates.
+        public struct Well: Sendable, Hashable, Comparable {
+            public enum Kind: String, Sendable, Hashable { case n, p }
+            public var kind: Kind
+            public var rect: Rect
+            /// The pin that the source gives the shape to.
+            public var pin: String?
+            public init(kind: Kind, rect: Rect, pin: String? = nil) {
+                self.kind = kind
+                self.rect = rect
+                self.pin = pin
+            }
+            public static func < (left: Self, right: Self) -> Bool {
+                (left.kind.rawValue, left.rect, left.pin ?? "") < (right.kind.rawValue, right.rect, right.pin ?? "")
             }
         }
 
@@ -217,13 +244,14 @@ public struct ProcessRules: Sendable {
         public var isSymmetricUnderRotation: Bool
         public var pins: [Pin]
         public var obstructions: [Obstruction]
+        public var wells: [Well]
         /// The layout cell and the position of its origin in master coordinates.
         public var layoutCell: String
         public var layoutOrigin: Point
 
         public init(name: String, kind: Class, width: Int64, height: Int64, site: String?,
                     isSymmetricAboutX: Bool, isSymmetricAboutY: Bool, isSymmetricUnderRotation: Bool,
-                    pins: [Pin], obstructions: [Obstruction], layoutCell: String, layoutOrigin: Point) {
+                    pins: [Pin], obstructions: [Obstruction], wells: [Well] = [], layoutCell: String, layoutOrigin: Point) {
             self.name = name
             self.kind = kind
             self.width = width
@@ -234,6 +262,7 @@ public struct ProcessRules: Sendable {
             self.isSymmetricUnderRotation = isSymmetricUnderRotation
             self.pins = pins
             self.obstructions = obstructions
+            self.wells = wells
             self.layoutCell = layoutCell
             self.layoutOrigin = layoutOrigin
         }

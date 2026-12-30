@@ -73,8 +73,10 @@ public struct RevisionChecker: Sendable {
                                               limit: reportLimit, budget: budget)
         outcomes.append(try connection.netStateOutcome())
         outcomes.append(try connection.supplyOutcome())
-        outcomes.append(connection.wellOutcome())
-        outcomes.append(connection.antennaOutcome())
+        outcomes.append(try WellChecks(state: state, rules: rules, limit: reportLimit, budget: budget,
+                                       isSupplied: connection.isSupplied(_:by:)).outcome())
+        outcomes.append(try AntennaChecks(state: state, rules: rules, conductors: conductors, metal: metal,
+                                          limit: reportLimit, budget: budget).outcome())
         return outcomes.sorted { $0.name < $1.name }
     }
 }

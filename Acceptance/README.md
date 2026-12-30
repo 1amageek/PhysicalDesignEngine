@@ -8,6 +8,7 @@ These files produce the inputs of [ACCEPTANCE_PROFILE.md](../ACCEPTANCE_PROFILE.
 | `prepare.tcl` | Replaces the buffers of the mapper before the netlist is written |
 | `tinyRocket/` | Configuration, constraints, memory wrappers and port declarations of the design with macros |
 | `sources.sha256` | Names and digests of the process views. They are not in this repository |
+| `route.sh`, `place.tcl`, `route.tcl` | Place and route a power grid with the reference tool. `ReferenceAntennaTests` compares its antenna report |
 | `run.py` | Executes `floorplan`, `powerGrid` and DEF export for each design |
 
 ```bash

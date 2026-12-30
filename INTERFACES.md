@@ -134,7 +134,7 @@ lose their orientation in that format only.
 | `publication` | `committed`, `none` or `unknown` |
 | `revision` | Identity of the committed revision |
 | `output` | `format`, `object`, `byteCount` of an export |
-| `checks` | Outcomes as below |
+| `checks` | Outcomes as below, also when one of them blocks the operation |
 | `measurements` | `name`, optional `subject`, `unit`, `value` |
 | `valueOrigins` | `field` and `source` of each value that a process source supplied |
 | `refusal` | `reason`, `code`, `subject`, `message`. `suggestedActions` corrects one input field and is empty for every other reason |
@@ -170,12 +170,17 @@ refused with `run_identity_conflict`.
 | `netState` | Recorded state of each signal net, isolated metal |
 | `supplyConnection` | Connection of grid shapes and supply pins to their source |
 | `preservation` | Objects outside the scope of the operation are unchanged |
-| `wellSupply`, `antennaRatio` | Measured. Not evaluated yet when the revision contains such objects |
+| `wellSupply` | Measured. Each n well, and the p wells as one substrate, reach a supplied contact and have one net. Not evaluated when a placed cell describes no well |
+| `antennaRatio` | Measured. Ratios at every gate pin of a cell on a routed net. Not evaluated when a cell states no gate area for a pin of the net |
 
 Each outcome has `name`, `scope`, `source`, `isRequired`, `checkedObjects`, `outcome`
 (`satisfied`, `violated`, `notApplicable`, `notEvaluated`), `violationCount`, `violations`
 and `reason`. A violation has `rule`, `objects`, `layer`, `region`, `measured` and
-`required`.
+`required`. Lengths and areas are in database units. `antennaRatio` gives thousandths of
+a ratio, the measured value rounded up and the limit rounded down.
+
+When a check stops a publication, `violationCount` and `violations` are in the `checks` of
+the blocked result.
 
 ## Store
 

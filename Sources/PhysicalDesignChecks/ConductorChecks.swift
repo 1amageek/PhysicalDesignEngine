@@ -380,18 +380,32 @@ struct ConductorChecks {
         }
         for cut in conductors.cuts {
             try budget.spend()
-            var joined: Int?
-            for layer in [cut.lower, cut.upper] {
-                for shape in indices[layer].indices(touching: cut.rect) where conductors.shapes[layer][shape].net == cut.net
-                    && conductors.shapes[layer][shape].rect.overlaps(cut.rect) {
-                    let component = membership[layer][shape]
-                    if let joined { sets.join(joined, component) } else { joined = component }
-                }
-            }
+            let joined = components(on: cut.lower, under: cut) + components(on: cut.upper, under: cut)
+            for component in joined.dropFirst() { sets.join(joined[0], component) }
         }
         let membership = membership
         return ((0..<offset).map { sets.find($0) }, conductors.terminals.indices.map { sets.find(offset + $0) },
                 { layer, shape in membership[layer][shape] })
+    }
+
+    /// Returns the merged metal of the net of a cut that overlaps the cut on one layer.
+    func components(on layer: Int, under cut: ConductorSet.Cut) -> [Int] {
+        indices[layer].indices(touching: cut.rect).filter {
+            conductors.shapes[layer][$0].net == cut.net && conductors.shapes[layer][$0].rect.overlaps(cut.rect)
+        }.map { membership[layer][$0] }
+    }
+
+    var componentCount: Int { components.count }
+
+    /// Returns the component of a shape.
+    func component(of shape: Int, on layer: Int) -> Int { membership[layer][shape] }
+
+    /// Returns area and edge length of a component.
+    func size(of component: Int) throws -> (area: Int64, perimeter: Int64) {
+        let metal = components[component].metal
+        // Metal of cell abstracts alone was not merged, because no rule of the checks needs its union.
+        let merged = components[component].isConstructed ? metal : try MergedMetal(metal.maximalRects, budget: budget)
+        return (merged.area, merged.perimeter)
     }
 
     // MARK: Regions

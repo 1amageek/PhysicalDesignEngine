@@ -5,6 +5,8 @@ struct MergedMetal {
     /// Every rectangle inside the union that cannot be enlarged.
     let maximalRects: [Rect]
     let area: Int64
+    /// The length of all edges, including those of holes.
+    let perimeter: Int64
     /// Areas of the holes in the union, with their bounding boxes.
     let holes: [(area: Int64, box: Rect)]
 
@@ -12,6 +14,7 @@ struct MergedMetal {
     init(drawn rects: [Rect]) {
         maximalRects = rects
         area = 0
+        perimeter = 0
         holes = []
     }
 
@@ -19,6 +22,7 @@ struct MergedMetal {
         if rects.count == 1 {
             maximalRects = rects
             area = rects[0].area
+            perimeter = 2 * (rects[0].width + rects[0].height)
             holes = []
             return
         }
@@ -28,6 +32,7 @@ struct MergedMetal {
         guard columns > 0, lines > 0 else {
             maximalRects = []
             area = 0
+            perimeter = 0
             holes = []
             return
         }
@@ -42,13 +47,19 @@ struct MergedMetal {
                 for column in left..<right { filled[line * columns + column] = true }
             }
         }
-        var total: Int64 = 0
+        var total: Int64 = 0, edges: Int64 = 0
         for line in 0..<lines {
             for column in 0..<columns where filled[line * columns + column] {
-                total += (xs[column + 1] - xs[column]) * (ys[line + 1] - ys[line])
+                let width = xs[column + 1] - xs[column], height = ys[line + 1] - ys[line]
+                total += width * height
+                if column == 0 || !filled[line * columns + column - 1] { edges += height }
+                if column == columns - 1 || !filled[line * columns + column + 1] { edges += height }
+                if line == 0 || !filled[(line - 1) * columns + column] { edges += width }
+                if line == lines - 1 || !filled[(line + 1) * columns + column] { edges += width }
             }
         }
         area = total
+        perimeter = edges
         maximalRects = Self.maximal(filled, xs: xs, ys: ys)
         holes = Self.holes(filled, xs: xs, ys: ys)
     }

@@ -85,10 +85,10 @@ technology source.
 
 | Part | Content |
 |---|---|
-| Frame | Die, core, rows, tracks, placement regions, blockages, tap rule |
+| Frame | Die, core, rows, tracks, global routing cells, placement regions, blockages, tap rule |
 | Instances | Master, pose, fixed state, and origin: `mapped`, `buffer` or `physicalOnly` |
 | Ports | Direction, signal net and shapes |
-| Signal nets | Terminals, parent net for a buffer output, state, guides, wires, vias |
+| Signal nets | Terminals, parent net for a buffer output, state, guides, wires, metal patches beside wires, vias |
 | Supply | Domains, supply nets, pin rules, sources, shapes, vias |
 | Via definitions | Fixed technology vias and arrays built from generate rules |
 | Fill | Metal shapes without a net |
@@ -129,7 +129,8 @@ The DEF codec skips words that it does not know. The reader therefore writes the
 decoded document again and compares how often each token occurs. A token that was lost
 refuses the import. A value that the codec holds and the state does not would pass this
 count. The reader therefore also writes the state as a DEF document and compares every
-attribute of nets, pins and components with the source. The writer reads its own bytes back and compares every section.
+attribute of nets, pins and components with the source. Before the count, it replaces each
+`*` in a route by the coordinate that the standard gives it. The writer reads its own bytes back and compares every section.
 Both the DEF and the stream writer sort the state first, so the declaration order has
 no effect on the bytes. A GDSII cell whose source states no time has the time
 1970-01-01, because the codec would otherwise write the current time.
@@ -152,9 +153,35 @@ evaluated on those, so a rule sees the merged metal and not the drawn pieces.
 |---|---|
 | Spacing between shapes of cell abstracts only | Not evaluated. The scope of the check says so |
 | Corner to corner spacing | Euclidean distance |
+| Width | Distance between opposite edges of merged metal. Edges that do not face each other are measured between their corners |
 | Same-net gaps | Violation unless metal of that net fills the gap |
 | Shorts | Any touch between two nets, or between constructed metal and an obstruction |
 | Connectivity | Components joined by via cuts and by the shapes of one pin |
+
+### Wells
+
+N well shapes of placed cells that share an edge or an area are one well. The abstracts
+mark only a point of the p well, so all p shapes are one substrate, and the scope of the
+check says so. A supply pin that has a well shape and metal is a contact. It counts only
+when its metal reaches a source of the net. The distance to a contact is the separate
+check `tapDistance`.
+
+### Antenna ratios
+
+The rules follow the LEF 5.7 reference, appendix C.
+
+| Subject | Rule |
+|---|---|
+| Conductor of a layer | Metal of the net on that layer that is joined by the layers built so far. Later vias and layers do not join it |
+| Area | Merged metal, cuts, and the inner areas that the pins state. Metal of ports counts |
+| Side area | Edge length of the merged metal times `THICKNESS` |
+| Gate area | Sum of the gates that reach the conductor at that time, for each oxide |
+| Cumulative ratio | Sum over the layers that the gate has seen, for metal and cuts separately. A stated inner ratio already contains the inner area |
+| Limit | The plain limit without diffusion. With diffusion, or without a plain limit, the diffusion limit, interpolated and constant beyond its ends |
+| Pin of a driver without a diffusion area | Diffusion of zero area, as the standard defines |
+| Unknown gate | An input pin with neither a gate nor a diffusion area makes the ratios of its net unknown |
+
+Metal and gates outside the design are unknown to the package. The scope says so.
 
 Spatial queries use a hierarchical grid. Work grows with local density and not with
 the square of the object count.

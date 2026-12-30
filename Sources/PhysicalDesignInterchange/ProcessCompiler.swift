@@ -39,7 +39,7 @@ public struct ProcessCompiler: Sendable {
             for property in source.properties {
                 // LEF58_TYPE names the kind of a well layer. Other properties can hold rules.
                 if property.name == "LEF58_TYPE", source.type == .masterslice {
-                    statements.add("LAYER PROPERTY LEF58_TYPE", scope: .layer, .irrelevant, "It names the kind of a well layer.")
+                    statements.add("LAYER PROPERTY LEF58_TYPE", scope: .layer, .evaluated, "It names the kind of a well layer.")
                 } else {
                     statements.add("LAYER PROPERTY \(property.name)", scope: .layer, subject: source.name, .unsupported,
                                    "The property can hold a rule that this package does not evaluate.")
@@ -48,6 +48,13 @@ public struct ProcessCompiler: Sendable {
         }
         // Only layers that take part in the metal stack are constructed on.
         let known = Set(layers.map(\.name))
+        let wells = Dictionary(uniqueKeysWithValues: technology.layers.compactMap { source -> (String, ProcessRules.Master.Well.Kind)? in
+            switch source.subtype {
+            case .nwell: (source.name, .n)
+            case .pwell: (source.name, .p)
+            default: nil
+            }
+        })
         var vias: [String: ViaDefinition] = [:]
         for source in technology.vias {
             if let via = try fixedVia(source, known, layers, scale, &statements) { vias[via.name] = via }
@@ -89,7 +96,7 @@ public struct ProcessCompiler: Sendable {
                     throw Refusal(.unsupportedStatement, code: "repeated_master", subject: source.name,
                                   "Two cell views define the master.")
                 }
-                masters[source.name] = try master(source, known, obstructionCondition, scale, &statements)
+                masters[source.name] = try master(source, known, wells, obstructionCondition, scale, &statements)
             }
         }
         return ProcessRules(databaseUnitsPerMicron: units, manufacturingGrid: grid, layers: layers, sites: sites,
@@ -146,7 +153,8 @@ public struct ProcessCompiler: Sendable {
             maximumWidth: try source.maxwidth.map { try scale.length($0, "MAXWIDTH") }, parallelRunLengths: runs,
             spacingRows: rows, minimumArea: try source.area.map { try scale.area($0, "AREA") },
             minimumEnclosedArea: try source.minimumEnclosedAreas.max().map { try scale.area($0, "MINENCLOSEDAREA") },
-            wideMetalCuts: wideMetalCuts, density: density)
+            wideMetalCuts: wideMetalCuts, density: density, thickness: source.thickness,
+            antenna: AntennaCompiler.rules(source.antennaStatements))
     }
 
     private func cut(_ source: LEFLayerDef, size: Int64?, _ scale: Scale, _ statements: inout Statements) throws -> ProcessRules.Layer {
@@ -197,7 +205,7 @@ public struct ProcessCompiler: Sendable {
         let spacing = try source.spacing.map { try scale.length($0, "SPACING") }
         return ProcessRules.Layer(name: source.name, kind: .cut, width: width,
                                   spacingRows: spacing.map { [.init(width: 0, spacings: [$0])] } ?? [], enclosures: enclosures,
-                                  adjacentCutSpacing: adjacent)
+                                  adjacentCutSpacing: adjacent, antenna: AntennaCompiler.rules(source.antennaStatements))
     }
 
     /// Returns the size of the square cuts that all vias of the technology have on a layer.
@@ -243,14 +251,15 @@ public struct ProcessCompiler: Sendable {
 
     // MARK: Masters
 
-    private func master(_ source: LEFMacroDef, _ known: Set<String>,
+    private func master(_ source: LEFMacroDef, _ known: Set<String>, _ wellLayers: [String: ProcessRules.Master.Well.Kind],
                         _ obstructionCondition: ProcessRules.Master.SpacingCondition?, _ scale: Scale,
                         _ statements: inout Statements) throws -> ProcessRules.Master {
         guard let width = source.width, let height = source.height else {
             throw missing("MACRO SIZE", "Master \(source.name) has no size.")
         }
         let origin = Point(try scale.length(source.origin?.x ?? 0, "ORIGIN"), try scale.length(source.origin?.y ?? 0, "ORIGIN"))
-        func shapes(_ ports: [LEFPort]) throws -> (metal: [ProcessRules.Master.Obstruction], other: Bool) {
+        var wells: [ProcessRules.Master.Well] = []
+        func shapes(_ ports: [LEFPort], pin: String? = nil) throws -> (metal: [ProcessRules.Master.Obstruction], other: Bool) {
             var metal: [ProcessRules.Master.Obstruction] = [], other = false
             for port in ports {
                 guard port.polygons.isEmpty, port.paths.isEmpty, port.vias.isEmpty else {
@@ -260,6 +269,9 @@ public struct ProcessCompiler: Sendable {
                 }
                 guard known.contains(port.layerName) else {
                     other = true
+                    if let kind = wellLayers[port.layerName] {
+                        wells += try port.rects.map { .init(kind: kind, rect: try scale.rect($0, "RECT").offset(by: origin), pin: pin) }
+                    }
                     continue
                 }
                 if port.admitsSupplyRouting {
@@ -279,7 +291,7 @@ public struct ProcessCompiler: Sendable {
         }
         var pins: [ProcessRules.Master.Pin] = []
         for pin in source.pins {
-            let found = try shapes(pin.ports)
+            let found = try shapes(pin.ports, pin: pin.name)
             let use: ProcessRules.Master.Use = switch pin.use {
             case .power: .power
             case .ground: .ground
@@ -298,7 +310,7 @@ public struct ProcessCompiler: Sendable {
                                "A spacing condition of a pin shape is not evaluated.")
             }
             if !pin.antennaStatements.isEmpty {
-                statements.add("PIN ANTENNA", scope: .master, .evaluated, "The antennaRatio check reports it for signal wires.")
+                statements.add("PIN ANTENNA", scope: .master, .evaluated, "Antenna ratios of signal nets.")
             }
             if pin.netExpression != nil {
                 statements.add("PIN NETEXPR", scope: .master, .irrelevant, "The supply domains of the request name the net of each supply pin.")
@@ -307,7 +319,8 @@ public struct ProcessCompiler: Sendable {
                 statements.add("PIN TAPERRULE", scope: .master, subject: source.name, .unsupported, "Taper rules are not applied.")
             }
             pins.append(.init(name: pin.name, direction: direction, use: use, shapes: found.metal.map(\.shape).sorted(),
-                              isWellOnly: found.metal.isEmpty && found.other))
+                              isWellOnly: found.metal.isEmpty && found.other,
+                              antenna: AntennaCompiler.pin(pin.antennaStatements)))
         }
         let kind: ProcessRules.Master.Class = switch (source.macroClass, source.subClass) {
         case (.core, "WELLTAP"): .wellTap
@@ -345,11 +358,13 @@ public struct ProcessCompiler: Sendable {
                                : "A note of the source tool; the standard gives it no meaning.")
         }
         let foreign = source.foreign?.point
+        let obstructions = try shapes(source.obs).metal
         return ProcessRules.Master(
             name: source.name, kind: kind, width: try scale.length(width, "SIZE"), height: try scale.length(height, "SIZE"),
             site: source.site, isSymmetricAboutX: source.symmetry.contains(.x), isSymmetricAboutY: source.symmetry.contains(.y),
             isSymmetricUnderRotation: source.symmetry.contains(.r90), pins: pins.sorted { $0.name < $1.name },
-            obstructions: try shapes(source.obs).metal.map { .init($0.shape, condition: $0.condition ?? obstructionCondition) }.sorted(), layoutCell: source.foreign?.cellName ?? source.name,
+            obstructions: obstructions.map { .init($0.shape, condition: $0.condition ?? obstructionCondition) }.sorted(),
+            wells: wells.sorted(), layoutCell: source.foreign?.cellName ?? source.name,
             layoutOrigin: Point(try scale.length(foreign?.x ?? 0, "FOREIGN") + origin.x,
                                 try scale.length(foreign?.y ?? 0, "FOREIGN") + origin.y))
     }
@@ -435,7 +450,12 @@ public struct ProcessCompiler: Sendable {
 
         mutating func electrical(_ layer: LEFLayerDef) {
             if !layer.antennaStatements.isEmpty {
-                add("LAYER ANTENNA", scope: .layer, .evaluated, "The antennaRatio check reports it for signal wires.")
+                add("LAYER ANTENNA", scope: .layer, .evaluated, "Antenna ratios of signal nets.")
+                let limitsSides = layer.antennaStatements.contains { if case .ratio(let kind, _) = $0 { kind.isSideArea } else { false } }
+                if limitsSides, layer.type != .routing || layer.thickness == nil {
+                    add("LAYER ANTENNASIDEAREARATIO without THICKNESS", scope: .layer, subject: layer.name, .unsupported,
+                        "The sidewall area of the layer is unknown.")
+                }
             }
             if !layer.currentDensityLimits.isEmpty {
                 add("LAYER CURRENTDENSITY", scope: .layer, .irrelevant, "Current limits belong to electrical signoff.")
@@ -444,7 +464,7 @@ public struct ProcessCompiler: Sendable {
                 add("LAYER RESISTANCE, CAPACITANCE", scope: .layer, .irrelevant, "Electrical values; they forbid no shape.")
             }
             if layer.thickness != nil || layer.height != nil {
-                add("LAYER THICKNESS, HEIGHT", scope: .layer, .irrelevant, "Vertical size; it forbids no shape.")
+                add("LAYER THICKNESS, HEIGHT", scope: .layer, .evaluated, "The thickness gives the sidewall area for antenna ratios.")
             }
         }
     }

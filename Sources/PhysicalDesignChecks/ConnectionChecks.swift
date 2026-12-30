@@ -10,6 +10,8 @@ struct ConnectionChecks {
     private let roots: [Int]
     private let terminalRoots: [Terminal: Int]
     private let componentOf: (Int, Int) -> Int
+    /// Roots that contain a declared source, for each supply net.
+    private let supplied: [Int: Set<Int>]
 
     init(state: PhysicalState, rules: ProcessRules, conductors: ConductorSet, metal: ConductorChecks, limit: Int,
          budget: ExecutionBudget) throws {
@@ -23,6 +25,18 @@ struct ConnectionChecks {
         componentOf = connectivity.componentOf
         terminalRoots = Dictionary(zip(conductors.terminals.map(\.terminal), connectivity.terminals),
                                    uniquingKeysWith: { first, _ in first })
+        var supplied: [Int: Set<Int>] = [:]
+        for net in state.supplyNets {
+            guard let index = conductors.netIndices[net.name] else { continue }
+            for source in net.sources {
+                guard let layer = rules.layerIndex(source.layer) else { continue }
+                for (shape, metal) in conductors.shapes[layer].enumerated()
+                where metal.net == index && metal.rect.overlaps(source.rect) {
+                    supplied[index, default: []].insert(connectivity.components[connectivity.componentOf(layer, shape)])
+                }
+            }
+        }
+        self.supplied = supplied
     }
 
     func netStateOutcome() throws -> CheckOutcome {
@@ -41,7 +55,7 @@ struct ConnectionChecks {
             let located = net.terminals.map { terminalRoots[$0] }
             let isJoined = net.terminals.count < 2 || (!located.contains(nil) && Set(located).count == 1)
             let actual: PhysicalState.Net.State = isJoined ? .connected
-                : !net.wires.isEmpty || !net.vias.isEmpty ? .partial
+                : net.isRouted ? .partial
                 : !net.guides.isEmpty ? .guided : .unrouted
             if actual != net.state {
                 log.add(.init(rule: "recordedState", objects: [net.name, net.state.rawValue, actual.rawValue]))
@@ -62,18 +76,9 @@ struct ConnectionChecks {
         guard !state.domains.isEmpty else {
             return log.outcome(.supplyConnection, scope: scope, source: "domains", absent: "The state has no supply domain.")
         }
-        // Roots that contain a declared source, for each supply net.
-        var supplied: [Int: Set<Int>] = [:]
         for net in state.supplyNets {
             guard let index = conductors.netIndices[net.name] else { continue }
             log.checkedObjects += 1
-            for source in net.sources {
-                guard let layer = rules.layerIndex(source.layer) else { continue }
-                for (shape, metal) in conductors.shapes[layer].enumerated()
-                where metal.net == index && metal.rect.overlaps(source.rect) {
-                    supplied[index, default: []].insert(roots[componentOf(layer, shape)])
-                }
-            }
             if supplied[index] == nil { log.add(.init(rule: "source", objects: [net.name])) }
         }
         let supply = Set(state.supplyNets.compactMap { conductors.netIndices[$0.name] })
@@ -95,12 +100,11 @@ struct ConnectionChecks {
                 try budget.spend()
                 log.checkedObjects += 1
                 let name = "\(instance.name)/\(pin.name)"
-                guard let net = domain?.pinNets[pin.name], let index = conductors.netIndices[net] else {
+                guard let net = domain?.pinNets[pin.name], conductors.netIndices[net] != nil else {
                     log.add(.init(rule: "pinWithoutNet", objects: [name]))
                     continue
                 }
-                guard let root = terminalRoots[.pin(instance: instance.name, pin: pin.name)],
-                      supplied[index]?.contains(root) == true else {
+                guard isSupplied(.pin(instance: instance.name, pin: pin.name), by: net) else {
                     log.add(.init(rule: "pinConnection", objects: [name, net]))
                     continue
                 }
@@ -109,26 +113,9 @@ struct ConnectionChecks {
         return log.outcome(.supplyConnection, scope: scope, source: "domains and declared sources")
     }
 
-    func wellOutcome() -> CheckOutcome {
-        // FIXME(INCOMPLETE_IMPLEMENTATION): Well continuity is not computed. RevisionChecker publishes
-        // this outcome for every state. It must not be reported as satisfied before the wells of
-        // every placed cell come from a source that describes them.
-        let count = state.instances.filter { instance in
-            instance.pose != nil && rules.masters[instance.master]?.pins.contains(where: \.isWellOnly) == true
-        }.count
-        return CheckOutcome(name: .wellSupply, scope: "Supply pins with well shapes only", source: "cell abstracts",
-                            isRequired: false, checkedObjects: count, outcome: count == 0 ? .notApplicable : .notEvaluated,
-                            reason: count == 0 ? "No placed cell has such a pin."
-                                : "The abstracts do not describe the wells of all cells, so well continuity is unknown.")
-    }
-
-    // FIXME(INCOMPLETE_IMPLEMENTATION): Antenna ratios are not computed. RevisionChecker
-    // publishes this outcome for every state. Routing and antennaRepair must not be
-    // reported as available until the ratio of every gate pin is measured here.
-    func antennaOutcome() -> CheckOutcome {
-        let count = state.nets.filter { !$0.wires.isEmpty }.count
-        return CheckOutcome(name: .antennaRatio, scope: "Gate pins on signal nets with wires", source: "LAYER ANTENNA",
-                            isRequired: false, checkedObjects: count, outcome: count == 0 ? .notApplicable : .notEvaluated,
-                            reason: count == 0 ? "No signal net has a wire." : "This version does not measure antenna ratios.")
+    /// Returns whether the metal of a terminal reaches a declared source of the net.
+    func isSupplied(_ terminal: Terminal, by net: String) -> Bool {
+        guard let index = conductors.netIndices[net], let root = terminalRoots[terminal] else { return false }
+        return supplied[index]?.contains(root) == true
     }
 }
