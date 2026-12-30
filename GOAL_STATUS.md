@@ -49,6 +49,9 @@ memories. `floorplan`, `powerGrid` and `export` completed for all twelve, and ea
 
 Several runs shared the host, so the times are indicative. Other tools have checked
 design rules only on the gcd designs and on tinyRocket for IHP, as described below.
+The [memory wrappers](Acceptance/tinyRocket) of tinyRocket were verified with the models of the
+macros: 5,136 random reads without a difference on each process, and a program on the core whose
+results equal those of a host build. Deliberately broken wrappers were found by both tests.
 The inputs are not in this repository. [Acceptance](Acceptance/README.md) reproduces them.
 
 ## Exchange with OpenROAD
@@ -84,11 +87,18 @@ The routed state was exported as GDSII with the cell layouts of each process.
 | Checker | Result |
 |---|---|
 | IHP: complete KLayout deck of IHP-Open-PDK `e73adb4045731ddec21634146d536380057f6a26` with its antenna rules, KLayout 0.30.5, 877 rule categories | No violation of width, spacing, area, enclosure, grid or antenna rules. 9 density results, because there is no fill, and 33 n well distances (`NW.b`) |
-| The same deck without density on tinyRocket for IHP, placed by OpenROAD, with macros and power grid | Only `NW.b`, 2,739 results. The residual rules of the deck, which its authors call unverified, were not finished |
+| The same deck without density on tinyRocket for IHP, placed by OpenROAD, with macros and power grid | 2,739 n well distances (`NW.b`) and 74 implant distances (`pSD.b`), all without filler cells. No other violation |
 | sky130: Magic 8.3.652, style `drc(full)` | No violation on a metal or via layer. N well spacing, width, contact and tap distance results |
 
-Every `NW.b` result of gcd is a gap of at most one site between cells. Such gaps are closed by filler cells,
-which no implemented operation inserts after placement. The same holds for the sky130 wells.
+The well, implant and tap results come from missing filler cells, which no implemented operation
+inserts yet. OpenROAD inserted them with [Acceptance/fill.tcl](Acceptance/fill.tcl), and this
+package imported and exported the designs again:
+
+| Design with filler cells | Result |
+|---|---|
+| gcd on sky130, Magic `drc(full)` | No violation. `wellSupply` is satisfied |
+| gcd on IHP, complete deck without density | No violation |
+| tinyRocket on IHP, tables `nwell` and `psd` | No violation |
 
 Magic reports 47 wells without a contact (`nwell.4`). `wellSupply` reports 47 wells with the same
 coordinates. For each deck, a copy of the stream with a narrow wire, a close pair, a small area and a cut

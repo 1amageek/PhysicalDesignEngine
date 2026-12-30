@@ -72,8 +72,8 @@ Cells include the macros.
 
 tinyRocket covers macros. The flow scripts have no configuration of it for these
 processes, so its [configuration and memory wrappers](Acceptance/tinyRocket) were
-written for this profile. The wrappers have not been verified functionally. That does
-not matter for physical construction, and no functional statement is made about it.
+written for this profile. [verify.sh](Acceptance/tinyRocket/verify.sh) verifies the
+wrappers with the models of the macros, alone and with a program that runs on the core.
 
 ## Machine and limits
 
