@@ -52,8 +52,12 @@ let package = Package(
     targets: [
         .target(name: "PhysicalDesignModel"),
         .target(name: "PhysicalDesignChecks", dependencies: ["PhysicalDesignModel"]),
+        .target(name: "PhysicalDesignConstruction", dependencies: ["PhysicalDesignModel"]),
         .target(name: "PhysicalDesignPublication"),
-        .testTarget(name: "PhysicalDesignChecksTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks"]),
+        .target(name: "PhysicalDesignTestSupport", dependencies: ["PhysicalDesignModel"], path: "Tests/PhysicalDesignTestSupport"),
+        .testTarget(name: "PhysicalDesignChecksTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks", "PhysicalDesignTestSupport"]),
+        .testTarget(name: "PhysicalDesignConstructionTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks",
+            "PhysicalDesignConstruction", "PhysicalDesignTestSupport"]),
         .testTarget(name: "PhysicalDesignPublicationTests", dependencies: ["PhysicalDesignPublication"]),
         .target(name: "PhysicalDesignLogicHandoff", dependencies: ["PhysicalDesignCore",
             .product(name: "CoreSpice", package: "CoreSpice"),

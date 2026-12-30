@@ -1,5 +1,6 @@
 import PhysicalDesignChecks
 import PhysicalDesignModel
+import PhysicalDesignTestSupport
 import Testing
 
 @Suite struct RevisionCheckerTests {

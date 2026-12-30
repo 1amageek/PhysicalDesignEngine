@@ -43,6 +43,8 @@ struct ConductorSet {
         for net in state.nets {
             for terminal in net.terminals { owner[terminal] = netIndices[net.name] }
         }
+        // Without a supply domain, supply pins of one name are one net and can abut.
+        var unassigned: [String: Int] = [:]
         let definitions = Dictionary(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
 
         for port in state.ports {
@@ -64,6 +66,14 @@ struct ConductorSet {
                     net = connected
                 } else if let supply = domain?.pinNets[pin.name], let connected = netIndices[supply] {
                     net = connected
+                } else if pin.use == .power || pin.use == .ground, domain == nil {
+                    if let shared = unassigned[pin.name] {
+                        net = shared
+                    } else {
+                        net = netNames.count
+                        unassigned[pin.name] = net
+                        netNames.append("\(pin.name) (no supply domain)")
+                    }
                 } else {
                     net = netNames.count
                     netNames.append("\(instance.name)/\(pin.name) (unconnected)")

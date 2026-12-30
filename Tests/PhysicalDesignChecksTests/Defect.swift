@@ -1,4 +1,5 @@
 import PhysicalDesignModel
+import PhysicalDesignTestSupport
 import Testing
 
 /// One change of the reference state with the exact set of checks that must reject it.

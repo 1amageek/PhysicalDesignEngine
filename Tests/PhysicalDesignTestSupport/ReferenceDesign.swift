@@ -1,10 +1,10 @@
 import PhysicalDesignModel
 
 /// A hand-drawn legal state of two inverters. No constructor takes part in it.
-enum ReferenceDesign {
-    static let rules: ProcessRules = {
+public enum ReferenceDesign {
+    public static let rules: ProcessRules = {
         func metal(_ name: String, _ direction: ProcessRules.Layer.Direction) -> ProcessRules.Layer {
-            .init(name: name, kind: .routing, direction: direction, width: 100, parallelRunLengths: [0],
+            .init(name: name, kind: .routing, direction: direction, pitch: Point(200, 200), offset: Point(100, 100), width: 100, parallelRunLengths: [0],
                   spacingRows: [.init(width: 0, spacings: [100]), .init(width: 300, spacings: [200])],
                   minimumArea: 20_000, minimumEnclosedArea: 20_000)
         }
@@ -28,16 +28,17 @@ enum ReferenceDesign {
         return ProcessRules(
             databaseUnitsPerMicron: 1000, manufacturingGrid: 5, layers: [metal("m1", .horizontal), cut, metal("m2", .vertical)],
             sites: ["unit": .init(name: "unit", width: 100, height: 1000)], vias: ["V": via("V", cuts: [Rect(-25, -25, 25, 25)])],
-            viaRules: [:], masters: Dictionary(uniqueKeysWithValues: masters.map { ($0.name, $0) }), statements: [])
+            viaRules: ["VR": .init(name: "VR", lower: "m1", cut: "v1", upper: "m2", lowerEnclosure: Point(20, 10),
+                                   upperEnclosure: Point(10, 20), cutRect: Rect(-25, -25, 25, 25), cutPitch: Point(110, 110))], masters: Dictionary(uniqueKeysWithValues: masters.map { ($0.name, $0) }), statements: [])
     }()
 
-    static let design = MappedDesign(
+    public static let design = MappedDesign(
         name: "pair",
         ports: [.init(name: "in", direction: .input, net: "in"), .init(name: "out", direction: .output, net: "out")],
         instances: [.init(name: "u1", master: "INV", connections: ["A": "in", "Y": "n1"]),
                     .init(name: "u2", master: "INV", connections: ["A": "n1", "Y": "out"])])
 
-    static let state: PhysicalState = {
+    public static let state: PhysicalState = {
         func wire(_ layer: String, _ from: Point, _ to: Point) -> PhysicalState.Wire {
             .init(layer: layer, from: from, to: to, width: 100, fromExtension: 0, toExtension: 0)
         }
@@ -67,7 +68,7 @@ enum ReferenceDesign {
             supplyNets: rails)
     }()
 
-    static func via(_ name: String, cuts: [Rect], metal: Rect = Rect(-50, -50, 50, 50)) -> ViaDefinition {
+    public static func via(_ name: String, cuts: [Rect], metal: Rect = Rect(-50, -50, 50, 50)) -> ViaDefinition {
         .init(name: name, lower: LayerRect("m1", metal), cutLayer: "v1", cuts: cuts, upper: LayerRect("m2", metal))
     }
 }
