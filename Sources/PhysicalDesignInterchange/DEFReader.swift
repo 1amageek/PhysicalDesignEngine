@@ -5,7 +5,7 @@ import PhysicalDesignModel
 
 /// Reads a DEF source into a state without dropping a statement.
 public struct DEFReader: Sendable {
-    /// A shape at which a supply net is supplied from outside. DEF does not state it.
+    /// A shape at which a supply net without a pin in the DEF source is supplied from outside.
     public struct SupplySource: Sendable, Hashable, Codable {
         public var net: String
         public var layer: String
@@ -64,10 +64,10 @@ public struct DEFReader: Sendable {
             return blockage.rects.map { PhysicalState.Blockage(layer: blockage.layerName, rect: Self.rect($0)) }
         }
         state.instances = try document.components.map(instance)
-        state.ports = try document.pins.map(port)
+        state.ports = try document.pins.filter { !Self.isSupply($0) }.map(port)
         state.nets = try document.nets.map(net)
         try setParents(&state)
-        try setSupply(&state, document.specialNets, supplySources)
+        try setSupply(&state, document.specialNets, pins: document.pins.filter(Self.isSupply), supplySources)
         state.fill = try document.fills.flatMap { fill in
             guard fill.polygons.isEmpty, !fill.opc else {
                 throw unsupported("unsupported_fill", "FILLS", "Only rectangles without OPC are supported.")
@@ -86,10 +86,20 @@ public struct DEFReader: Sendable {
     /// completely. This comparison finds every other value that the state does not hold,
     /// also a value that a later version of the codec adds.
     private func requireEveryAttribute(of source: DEFDocument, in state: PhysicalState) throws {
-        guard source.busbitChars ?? "[]" == "[]", source.dividerChar ?? "/" == "/" else {
-            throw unsupported("unsupported_names", "BUSBITCHARS, DIVIDERCHAR", "Only [] and / are supported.")
+        guard source.busbitChars ?? "[]" == "[]" else {
+            throw unsupported("unsupported_names", "BUSBITCHARS", "Only [] is supported.")
         }
-        let restored = try DEFWriter(rules: rules).document(state)
+        // Another divider has the same meaning as long as no name contains either character.
+        if let divider = source.dividerChar, divider != "/" {
+            let names = [source.components.map(\.name), source.nets.map(\.name), source.pins.map(\.name), source.specialNets.map(\.name)].joined()
+            if let name = names.first(where: { $0.contains("/") || $0.contains(divider) }) {
+                throw unsupported("unsupported_names", name, "The name contains / or the divider \(divider) of the source.")
+            }
+        }
+        var restored = try DEFWriter(rules: rules).document(state)
+        // The caller supplied the sources of the other supply nets.
+        let stated = Set(source.pins.filter(Self.isSupply).compactMap(\.netName))
+        restored.pins.removeAll { Self.isSupply($0) && !stated.contains($0.netName ?? "") }
         func compare<Object: Equatable>(_ section: String, _ path: KeyPath<DEFDocument, [Object]>, _ name: KeyPath<Object, String>,
                                         _ normalize: (inout Object) -> Void) throws {
             func objects(_ document: DEFDocument) -> [Object] {
@@ -112,6 +122,8 @@ public struct DEFReader: Sendable {
             // The rectangles were converted to die coordinates.
             (pin.x, pin.y, pin.orientation, pin.layerRects, pin.layerName) = (0, 0, .n, [], nil)
             pin.use = pin.use ?? .signal
+            // The position of a supply source has no state.
+            if Self.isSupply(pin) { (pin.special, pin.placementStatus) = (true, .fixed) }
         }
         try compare("COMPONENTS", \.components, \.name) { component in
             component.region = nil
@@ -123,7 +135,14 @@ public struct DEFReader: Sendable {
     /// The codec skips tokens that it does not know. A second encoding shows which ones it lost.
     private func requireEveryToken(of data: Data, in document: DEFDocument) throws {
         func census(_ data: Data) -> [String: Int] {
-            DEFTokenizer.tokenize(String(decoding: data, as: UTF8.self)).reduce(into: [:]) { $0[$1, default: 0] += 1 }
+            let tokens = DEFTokenizer.tokenize(String(decoding: data, as: UTF8.self))
+            var counts = tokens.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+            // One PORT is the port that a pin without the word has. The codec refuses a second one.
+            for (sign, word) in zip(tokens, tokens.dropFirst()) where sign == "+" && word == "PORT" {
+                counts["+", default: 0] -= 1
+                counts["PORT", default: 0] -= 1
+            }
+            return counts
         }
         let written: Data
         do {
@@ -132,8 +151,10 @@ public struct DEFReader: Sendable {
             throw unsupported("unsupported_statement", "DEF", "A statement cannot be represented: \(error)")
         }
         let source = census(data), known = census(written)
-        if let lost = source.keys.sorted().first(where: { source[$0, default: 0] > known[$0, default: 0] }) {
-            throw unsupported("unsupported_statement", lost, "The DEF source contains \(lost) in a place that is not supported.")
+        let lost = source.keys.filter { source[$0, default: 0] > known[$0, default: 0] }.sorted()
+        // Punctuation only accompanies the word that says what was lost.
+        if let name = lost.first(where: { $0.first?.isLetter == true }) ?? lost.first {
+            throw unsupported("unsupported_statement", name, "The DEF source contains \(name) in a place that is not supported.")
         }
     }
 
@@ -206,12 +227,10 @@ public struct DEFReader: Sendable {
                      reason: origin == .mapped ? "" : "DEF SOURCE \(component.source ?? "")")
     }
 
+    private static func isSupply(_ pin: DEFPin) -> Bool { pin.special || pin.use == .power || pin.use == .ground }
+
     private func port(_ pin: DEFPin) throws -> PhysicalState.Port {
-        guard pin.properties.isEmpty, !pin.special, !pin.layerRects.isEmpty,
-              pin.layerRects.allSatisfy({ !$0.rects.isEmpty }),
-              pin.placementStatus == .placed || pin.placementStatus == .fixed else {
-            throw unsupported("unsupported_pin", pin.name, "Only placed signal pins with rectangles are supported.")
-        }
+        let shapes = try metal(of: pin)
         let direction: PortDirection = switch pin.direction {
         case .input: .input
         case .output: .output
@@ -219,16 +238,24 @@ public struct DEFReader: Sendable {
         case .inout_: .bidirectional
         case nil: throw unsupported("unsupported_pin", pin.name, "The pin has no direction.")
         }
+        return .init(name: pin.name, direction: direction, shapes: shapes, isFixed: pin.placementStatus == .fixed)
+    }
+
+    /// Returns the rectangles of a pin in die coordinates.
+    private func metal(of pin: DEFPin) throws -> [LayerRect] {
+        guard pin.properties.isEmpty, !pin.layerRects.isEmpty, pin.layerRects.allSatisfy({ !$0.rects.isEmpty }),
+              pin.placementStatus == .placed || pin.placementStatus == .fixed else {
+            throw unsupported("unsupported_pin", pin.name, "Only placed pins with rectangles are supported.")
+        }
         // Pin rectangles turn about the pin position, not about an outline.
         let orientation = Self.orientation(pin.orientation)
         let center = orientation.apply(Point(0, 0), width: 0, height: 0)
-        let shapes = pin.layerRects.flatMap { layer in
+        return pin.layerRects.flatMap { layer in
             layer.rects.map { rect in
                 LayerRect(layer.layerName, orientation.apply(Self.rect(rect), width: 0, height: 0)
                     .offset(by: Point(Int64(pin.x) - center.x, Int64(pin.y) - center.y)))
             }
         }
-        return .init(name: pin.name, direction: direction, shapes: shapes, isFixed: pin.placementStatus == .fixed)
     }
 
     private func net(_ net: DEFNet) throws -> PhysicalState.Net {
@@ -279,11 +306,30 @@ public struct DEFReader: Sendable {
 
     // MARK: Supply
 
-    private func setSupply(_ state: inout PhysicalState, _ nets: [DEFSpecialNet], _ sources: [SupplySource]) throws {
+    private func setSupply(_ state: inout PhysicalState, _ nets: [DEFSpecialNet], pins: [DEFPin],
+                           _ sources: [SupplySource]) throws {
         let names = Set(nets.map(\.name))
+        var stated: [String: [LayerRect]] = [:]
+        for pin in pins {
+            guard let name = pin.netName, let net = nets.first(where: { $0.name == name }), net.use == pin.use else {
+                throw unsupported("unsupported_pin", pin.name, "A supply pin needs a special net with the same USE.")
+            }
+            stated[name, default: []] += try metal(of: pin)
+        }
+        if let repeated = sources.first(where: { stated[$0.net] != nil }) {
+            throw Refusal.input("repeated_supply", field: "parameters.supplySources", "The DEF source has a pin for \(repeated.net).",
+                                correction: "Name only supply nets without a pin in the DEF source.")
+        }
         if let unknown = sources.first(where: { !names.contains($0.net) }) {
             throw Refusal.input("unknown_supply", field: "parameters.supplySources", "\(unknown.net) is no special net of the DEF source.",
                                 correction: "Name supply nets of the DEF source.")
+        }
+        var domains: [String: PhysicalState.Domain] = [:]
+        if nets.contains(where: { $0.connections.contains { !["PIN", "*"].contains($0.componentName) } }) {
+            for instance in state.instances {
+                guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
+                domains[instance.name] = state.domain(at: master.outline(at: pose).center)
+            }
         }
         state.supplyNets = try nets.map { net in
             guard net.use == .power || net.use == .ground, net.properties.isEmpty, net.source == nil, net.weight == nil else {
@@ -324,14 +370,19 @@ public struct DEFReader: Sendable {
                     previous = next
                 }
             }
-            // Connections by wildcard repeat the pin rules of the domains.
-            guard net.connections.allSatisfy({ connection in
-                connection.componentName == "*" && state.domains.contains { $0.pinNets[connection.pinName] == net.name }
-            }) else {
-                throw unsupported("unsupported_special_net", net.name, "Connections must repeat the pin rules of parameters.domains.")
+            for connection in net.connections {
+                let isKnown = switch connection.componentName {
+                case "PIN": connection.pinName == net.name && stated[net.name] != nil
+                case "*": Set(state.domains.compactMap { $0.pinNets[connection.pinName] }) == [net.name]
+                default: domains[connection.componentName]?.pinNets[connection.pinName] == net.name
+                }
+                guard isKnown else {
+                    throw unsupported("unsupported_special_net", "\(net.name) \(connection.componentName) \(connection.pinName)",
+                                      "The connection differs from the supply pin of the net or from the pin rules of parameters.domains.")
+                }
             }
             return .init(name: net.name, use: net.use == .power ? .power : .ground,
-                         sources: sources.filter { $0.net == net.name }.map { LayerRect($0.layer, $0.rect) }, shapes: shapes, vias: vias)
+                         sources: stated[net.name] ?? sources.filter { $0.net == net.name }.map { LayerRect($0.layer, $0.rect) }, shapes: shapes, vias: vias)
         }
     }
 

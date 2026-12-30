@@ -246,6 +246,13 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
     }
 
+    /// Returns the domain that supplies a cell with its center at a point.
+    ///
+    /// - Complexity: O(n) in the number of domains.
+    public func domain(at center: Point) -> Domain? {
+        domains.first { $0.region.contains(Rect(center.x, center.y, center.x, center.y)) }
+    }
+
     public var designName: String
     public var databaseUnitsPerMicron: Int64
     public var die: Rect

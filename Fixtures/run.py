@@ -73,14 +73,13 @@ run("check", "completed", "check", base=revision, reportLimit=5, parameters={"ch
 output = run("export", "completed", "export", base=revision, parameters={"format": "def"})["output"]["object"]
 (root / "pair.def").write_bytes(stored(output))
 state = json.loads(stored(json.loads(stored(revision))["state"]))
-sources = [{"net": net["name"], "layer": shape["layer"], "rect": shape["rect"]} for net in state["supplyNets"] for shape in net["sources"]]
 run("import", "completed", "import", **PUBLISHES, parameters={
-    "source": reference("pair.def"), "core": state["core"], "tapRule": state["tapRule"], "domains": state["domains"], "supplySources": sources})
+    "source": reference("pair.def"), "core": state["core"], "tapRule": state["tapRule"], "domains": state["domains"]})
 
 run("refused-input", "inputContract", "floorplan", parameters=FLOORPLAN | {"effort": 3}, **PUBLISHES)
 (root / "guide.def").write_bytes(stored(output).replace(b"END DESIGN", b"SCANCHAINS 0 ;\nEND SCANCHAINS\nEND DESIGN"))
 run("refused-statement", "unsupportedStatement", "import", **PUBLISHES, parameters={
-    "source": reference("guide.def"), "core": state["core"], "domains": state["domains"], "supplySources": sources})
+    "source": reference("guide.def"), "core": state["core"], "domains": state["domains"]})
 run("refused-operation", "unsupportedOperation", "placement", **PUBLISHES)
 run("refused-check", "violatedCheck", "powerGrid", base=floorplan, parameters=grid(1100), **PUBLISHES)
 run("refused-infeasible", "infeasible", "floorplan", parameters=FLOORPLAN | {"taps": {"master": "TAP", "distance": 40}}, **PUBLISHES)

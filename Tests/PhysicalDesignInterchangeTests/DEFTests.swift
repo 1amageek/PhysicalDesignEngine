@@ -29,10 +29,8 @@ import Testing
         return state.canonical()
     }
 
-    private func read(_ data: Data, for state: PhysicalState) throws -> PhysicalState {
-        try DEFReader(rules: rules).read(
-            data, core: state.core, tapRule: state.tapRule, domains: state.domains,
-            supplySources: state.supplyNets.flatMap { net in net.sources.map { .init(net: net.name, layer: $0.layer, rect: $0.rect) } })
+    private func read(_ data: Data, for state: PhysicalState, supplySources: [DEFReader.SupplySource] = []) throws -> PhysicalState {
+        try DEFReader(rules: rules).read(data, core: state.core, tapRule: state.tapRule, domains: state.domains, supplySources: supplySources)
     }
 
     @Test func exportFollowedByImportKeepsTheState() throws {
@@ -40,6 +38,51 @@ import Testing
         let result = try read(data, for: state)
         #expect(result == state)
         #expect(try DEFWriter(rules: rules).write(result) == data)
+    }
+
+    /// Another tool states the single port of a pin and names its divider.
+    @Test func equalStatementsOfAnotherToolGiveTheSameState() throws {
+        var state = state
+        state.instances[state.instances.firstIndex { $0.name == "tap[0]/x" }!].name = "tap[0].x"
+        state = state.canonical()
+        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+            .replacingOccurrences(of: "DIVIDERCHAR \"/\"", with: "DIVIDERCHAR \"|\"")
+            .replacingOccurrences(of: "+ DIRECTION INPUT + USE SIGNAL", with: "+ DIRECTION INPUT + USE SIGNAL + PORT")
+            .replacingOccurrences(of: "+ USE POWER + SPECIAL", with: "+ USE POWER")
+        try #require(text.contains("+ PORT") && text.contains("\"|\""))
+        #expect(try read(Data(text.utf8), for: state) == state)
+    }
+
+    @Test func supplyPinsOfCellsAreConnectedInEveryDomain() throws {
+        var state = state
+        func text() throws -> String { String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self) }
+        #expect(try text().contains("- VPWR ( PIN VPWR ) ( * VP )"))
+
+        // The pin has another net in the second domain, so each cell is named.
+        let core = state.core, middle = (core.x0 + core.x1) / 2
+        let nets = try #require(state.domains.first).pinNets
+        state.supplyNets.append(.init(name: "VDD2", use: .power, sources: [], shapes: [], vias: []))
+        state.domains = [.init(name: "left", region: Rect(core.x0, core.y0, middle, core.y1), pinNets: nets),
+                         .init(name: "right", region: Rect(middle, core.y0, core.x1, core.y1), pinNets: nets.merging(["VP": "VDD2"]) { $1 })]
+        state = state.canonical()
+        let written = try text()
+        #expect(!written.contains("( * VP )") && written.contains("( u1 VP )") && written.contains("( * VN )"))
+        #expect(try read(Data(written.utf8), for: state) == state)
+        let moved = written.replacingOccurrences(of: "( u1 VP )", with: "").replacingOccurrences(of: "- VDD2", with: "- VDD2 ( u1 VP )")
+        #expect { try read(Data(moved.utf8), for: state) } throws: { ($0 as? Refusal)?.code == "unsupported_special_net" }
+    }
+
+    @Test func callerSuppliesOnlyTheSourcesThatTheDEFLacks() throws {
+        let text = String(decoding: try DEFWriter(rules: rules).write(state), as: UTF8.self)
+        let sources = state.supplyNets.flatMap { net in net.sources.map { DEFReader.SupplySource(net: net.name, layer: $0.layer, rect: $0.rect) } }
+        try #require(!sources.isEmpty)
+        #expect { try read(Data(text.utf8), for: state, supplySources: sources) } throws: { ($0 as? Refusal)?.code == "repeated_supply" }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let kept = lines.filter { !$0.contains("+ SPECIAL") }
+        let removed = lines.count - kept.count
+        let without = kept.joined(separator: "\n").replacingOccurrences(of: #"\( PIN V\w+ \) "#, with: "", options: .regularExpression).replacingOccurrences(of: "PINS \(state.ports.count + removed) ;", with: "PINS \(state.ports.count) ;")
+        #expect(try read(Data(without.utf8), for: state, supplySources: sources) == state)
+        #expect(try read(Data(without.utf8), for: state).supplyNets.allSatisfy(\.sources.isEmpty))
     }
 
     @Test func omittedWireExtensionIsHalfTheWidth() throws {
@@ -60,6 +103,9 @@ import Testing
         ("unsupported_attribute", "( u1 Y ) ( u2 A ) + USE SIGNAL", "( u1 Y ) ( u2 A ) + USE CLOCK"),
         ("unsupported_attribute", "- in + NET in", "- in + NET n1"),
         ("unsupported_attribute", "+ DIRECTION INPUT + USE SIGNAL", "+ DIRECTION INPUT + USE CLOCK"),
+        ("unsupported_names", "DIVIDERCHAR \"/\"", "DIVIDERCHAR \"|\""),
+        ("unsupported_pin", "+ USE POWER + SPECIAL", "+ USE GROUND + SPECIAL"),
+        ("unsupported_attribute", "- VPWR + NET VPWR", "- supply + NET VPWR"),
         ("unsupported_names", "BUSBITCHARS \"[]\"", "BUSBITCHARS \"<>\""),
         ("unsupported_group", "- fence u1", "- other u1"),
         ("invalid_def", "( 500 450 0 )", "( 500 x 0 )"),
@@ -84,6 +130,7 @@ import Testing
         #expect(try code { $0.nets[0].wires[0].width = 200 } == "wire_width_in_def")
         #expect(try code { $0.nets[0].guides = [LayerRect("m1", Rect(0, 0, 100, 100))] } == "guides_in_def")
         #expect(try code { $0.instances[0].name = "a b" } == "name_in_def")
+        #expect(try code { $0.supplyNets[0].name = $0.ports[0].name } == "supply_port_name")
         #expect(try code { $0.supplyNets[0].shapes[0].rect.y1 += 5 } == "odd_width_in_def")
     }
 }

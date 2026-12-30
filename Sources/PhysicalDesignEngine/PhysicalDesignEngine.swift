@@ -201,7 +201,7 @@ public struct PhysicalDesignEngine: Sendable {
             let source = try loader.bytes(parameters.source, field: "parameters.source")
             return Product(candidate: Candidate(state: try DEFReader(rules: inputs.rules).read(
                 source, core: parameters.core, tapRule: parameters.tapRule, domains: parameters.domains,
-                supplySources: parameters.supplySources)))
+                supplySources: parameters.supplySources ?? [])))
         case .export(let base, let parameters):
             let state = try state(of: revision(base, for: request))
             let data: Data, format: String

@@ -63,7 +63,7 @@ struct ConductorSet {
             guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
             try budget.spend(master.pins.count + master.obstructions.count)
             let center = Self.outline(of: master, at: pose).center
-            let domain = state.domains.first { $0.region.contains(Rect(center.x, center.y, center.x, center.y)) }
+            let domain = state.domain(at: center)
             for pin in master.pins where !pin.shapes.isEmpty {
                 let name = Terminal.pin(instance: instance.name, pin: pin.name)
                 let net: Int

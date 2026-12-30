@@ -100,10 +100,10 @@ DEF does not state the following values, so the caller supplies them.
 | `core` | Core outline |
 | `tapRule` | Optional `master`, `distance` |
 | `domains` | `name`, `region`, `pinNets` |
-| `supplySources` | `net`, `layer`, `rect` |
+| `supplySources` | Optional `net`, `layer`, `rect` for a supply net without a pin in the source |
 
 A statement or attribute that the state cannot hold refuses the import, for example a
-net or pin with a `USE` other than `SIGNAL`, a pin whose net does not list it, or a group
+signal net or pin with a `USE` other than `SIGNAL`, a pin whose net does not list it, or a group
 that does not have the name of its region. Component `SOURCE` gives
 the origin of an instance: `NETLIST` is mapped, `TIMING` an inserted buffer, `DIST`
 physical-only.

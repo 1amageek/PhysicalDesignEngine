@@ -42,8 +42,7 @@ import Testing
             let source = try project.write("import.def", project.store.object(output.object))
             let domain = PhysicalState.Domain(name: "core", region: Project.core, pinNets: Project.pinNets)
             let restored = await project.engine().execute(try project.request("import", .importDEF(.init(
-                source: source, core: Project.core, tapRule: .init(master: "TAP", distance: 1200), domains: [domain],
-                supplySources: project.supplySources(of: revision)))))
+                source: source, core: Project.core, tapRule: .init(master: "TAP", distance: 1200), domains: [domain]))))
             #expect(restored.status == .completed, "\(restored)")
             #expect(try project.state(restored.revision).supplyNets == project.state(revision).supplyNets)
         }

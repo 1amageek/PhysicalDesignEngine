@@ -25,7 +25,7 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) is a draft.
 | PD-21 power grid | Met here | `ConstructionTests`; twelve designs below |
 | PD-22 to 30 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
-| PD-32 import | Partial | `DEFTests`; sky130 gcd. Only DEF written by this package was imported. No source of another tool was tried |
+| PD-32 import | Partial | `DEFTests`; a DEF that OpenROAD wrote after placing gcd on each process. No routed DEF of another tool was tried |
 | PD-33 export | Partial | DEF, GDSII and OASIS are read back. No routed design exists to export |
 | PD-40 infeasible or exhausted | Met here | `OperationTests` |
 | PD-41, 42, 43 publication | Met here | A fault at every storage step, an interrupted run whose object is refused as a base, 16 concurrent attempts and process termination |
@@ -50,6 +50,17 @@ memories. `floorplan`, `powerGrid` and `export` completed for all twelve, and ea
 Several runs shared the host, so the times are indicative. No second tool has checked
 these grids against the rules of the processes; only the sky130 gcd below was checked.
 The inputs are not in this repository.
+
+## Exchange with OpenROAD
+
+OpenROAD `26Q4-4490-g51b519df38` read the exported power grid of gcd on both processes.
+
+| Step | sky130 | IHP |
+|---|---|---|
+| `check_power_grid` of both supply nets, before and after placement | All shapes connected | All shapes connected |
+| `import` of the DEF that OpenROAD wrote after its placement | Completed. `wellSupply` is not evaluated, no other check is open | Completed. No check is open |
+
+This confirms connectivity and the exchange format. It is not a design rule check.
 
 ## Independent check on sky130
 

@@ -5,8 +5,9 @@ import PhysicalDesignModel
 
 /// Writes a state as DEF and compares the bytes with the state after reading them back.
 ///
-/// DEF has no statement for the core outline, supply sources, the tap rule and the
-/// reason of an inserted cell. An import receives these values from its request.
+/// The sources of a supply net are the rectangles of a special pin with the name of the net.
+/// DEF has no statement for the core outline, the tap rule and the reason of an inserted
+/// cell. An import receives these values from its request.
 public struct DEFWriter: Sendable {
     let rules: ProcessRules
 
@@ -79,7 +80,6 @@ public struct DEFWriter: Sendable {
             guard let net = netOfPort[port.name], let first = port.shapes.first else {
                 throw inexpressible("port_without_net", port.name, "DEF needs a net and metal for each port.")
             }
-            let center = first.rect.center
             let direction: DEFPin.Direction = switch port.direction {
             case .input: .input
             case .output: .output
@@ -88,22 +88,41 @@ public struct DEFWriter: Sendable {
             }
             var pin = DEFPin(name: try token(port.name), direction: direction, netName: try token(net))
             pin.use = .signal
-            // The codec names the last layer again beside the rectangles.
-            pin.layerName = port.shapes.last?.layer
-            pin.x = try value(center.x)
-            pin.y = try value(center.y)
             pin.placementStatus = port.isFixed ? .fixed : .placed
-            pin.layerRects = try port.shapes.map {
-                DEFPinLayerRect(layerName: $0.layer, rects: [try rect($0.rect.offset(by: Point(-center.x, -center.y)))])
+            try setMetal(port.shapes, around: first.rect.center, of: &pin)
+            return pin
+        }
+        let portNames = Set(state.ports.map(\.name))
+        document.pins += try state.supplyNets.compactMap { net in
+            guard let first = net.sources.first else { return nil }
+            guard !portNames.contains(net.name) else {
+                throw inexpressible("supply_port_name", net.name, "A signal port has the name of the supply net, which names the supply pin.")
             }
+            var pin = DEFPin(name: try token(net.name), direction: .inout_, netName: net.name)
+            pin.use = net.use == .power ? .power : .ground
+            pin.special = true
+            pin.placementStatus = .fixed
+            try setMetal(net.sources, around: first.rect.center, of: &pin)
             return pin
         }
         let vias = rules.vias.merging(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             .mapValues(\.lower.layer)
         document.nets = try state.nets.map { try net($0, vias: vias) }
-        document.specialNets = try state.supplyNets.map { try supplyNet($0, vias: vias) }
+        let supplied = try suppliedPins(state)
+        document.specialNets = try state.supplyNets.map { try supplyNet($0, connections: supplied[$0.name] ?? [], vias: vias) }
         document.fills = try state.fill.map { DEFFill(layerName: $0.layer, rects: [try rect($0.rect)], polygons: [], opc: false) }
         return document
+    }
+
+    /// Places a pin at a point and describes its metal relative to that point.
+    private func setMetal(_ shapes: [LayerRect], around center: Point, of pin: inout DEFPin) throws {
+        // The codec names the last layer again beside the rectangles.
+        pin.layerName = shapes.last?.layer
+        pin.x = try value(center.x)
+        pin.y = try value(center.y)
+        pin.layerRects = try shapes.map {
+            DEFPinLayerRect(layerName: $0.layer, rects: [try rect($0.rect.offset(by: Point(-center.x, -center.y)))])
+        }
     }
 
     private func net(_ net: PhysicalState.Net, vias: [String: String]) throws -> DEFNet {
@@ -131,7 +150,29 @@ public struct DEFWriter: Sendable {
         }, use: .signal, routing: routing)
     }
 
-    private func supplyNet(_ net: PhysicalState.SupplyNet, vias: [String: String]) throws -> DEFSpecialNet {
+    /// Returns the supply pins of cells for each supply net.
+    ///
+    /// A pin name that has one net in every domain gives one statement for all cells.
+    private func suppliedPins(_ state: PhysicalState) throws -> [String: [DEFConnection]] {
+        var nets: [String: Set<String>] = [:]
+        for domain in state.domains { for (pin, net) in domain.pinNets { nets[pin, default: []].insert(net) } }
+        var result: [String: [DEFConnection]] = [:]
+        for (pin, names) in nets.sorted(by: { $0.key < $1.key }) where names.count == 1 {
+            for net in names { result[net, default: []].append(DEFConnection(componentName: "*", pinName: pin)) }
+        }
+        guard nets.values.contains(where: { $0.count > 1 }) else { return result }
+        for instance in state.instances {
+            guard let pose = instance.pose, let master = rules.masters[instance.master],
+                  let domain = state.domain(at: master.outline(at: pose).center) else { continue }
+            for pin in master.pins where nets[pin.name, default: []].count > 1 {
+                guard let net = domain.pinNets[pin.name] else { continue }
+                result[net, default: []].append(DEFConnection(componentName: try token(instance.name), pinName: pin.name))
+            }
+        }
+        return result
+    }
+
+    private func supplyNet(_ net: PhysicalState.SupplyNet, connections: [DEFConnection], vias: [String: String]) throws -> DEFSpecialNet {
         var routing: [DEFRouteSegment] = []
         func status() -> DEFRouteSegment.RouteStatus { routing.isEmpty ? .routed : .new_ }
         for metal in net.shapes {
@@ -151,7 +192,8 @@ public struct DEFWriter: Sendable {
                                            points: [DEFRoutePoint(x: try value(via.at.x), y: try value(via.at.y)),
                                                     DEFRoutePoint(viaName: via.definition)], shape: Self.shape(via.role)))
         }
-        return DEFSpecialNet(name: try token(net.name), connections: [], use: net.use == .power ? .power : .ground, routing: routing)
+        let source = net.sources.isEmpty ? [] : [DEFConnection(componentName: "PIN", pinName: net.name)]
+        return DEFSpecialNet(name: try token(net.name), connections: source + connections, use: net.use == .power ? .power : .ground, routing: routing)
     }
 
     private static func shape(_ role: PhysicalState.SupplyNet.Shape.Role?) -> DEFRouteSegment.RouteShape? {

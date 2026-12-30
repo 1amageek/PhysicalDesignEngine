@@ -72,10 +72,6 @@ struct Project {
         return try JSONDecoder().decode(PhysicalState.self, from: store.object(manifest.state))
     }
 
-    func supplySources(of revision: ObjectID) throws -> [DEFReader.SupplySource] {
-        try state(revision).supplyNets.flatMap { net in net.sources.map { .init(net: net.name, layer: $0.layer, rect: $0.rect) } }
-    }
-
     // MARK: Requests
 
     func request(_ run: String, _ operation: PhysicalDesignRequest.Operation,

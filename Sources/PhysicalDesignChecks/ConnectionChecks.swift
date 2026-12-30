@@ -90,7 +90,7 @@ struct ConnectionChecks {
         for instance in state.instances {
             guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
             let center = ConductorSet.outline(of: master, at: pose).center
-            let domain = state.domains.first { $0.region.contains(Rect(center.x, center.y, center.x, center.y)) }
+            let domain = state.domain(at: center)
             for pin in master.pins where (pin.use == .power || pin.use == .ground) && !pin.isWellOnly {
                 try budget.spend()
                 log.checkedObjects += 1

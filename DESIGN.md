@@ -121,6 +121,10 @@ concatenations. It names bits `name[index]`. The bit order of a vector pin comes
 from a module in the same source that declares the ports of the cell; it is never
 guessed. Every other construct is refused with its line.
 
+The sources of a supply net are the rectangles of one DEF pin with the name of the net,
+`SPECIAL` and `USE POWER` or `GROUND`. The special net names that pin and the supply pins
+of the cells, so another tool finds the complete supply connectivity in the file.
+
 The DEF codec skips words that it does not know. The reader therefore writes the
 decoded document again and compares how often each token occurs. A token that was lost
 refuses the import. A value that the codec holds and the state does not would pass this
