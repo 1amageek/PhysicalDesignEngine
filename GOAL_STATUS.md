@@ -90,7 +90,7 @@ The routed state was exported as GDSII with the cell layouts of each process.
 | The same deck without density on tinyRocket for IHP, placed by OpenROAD, with macros and power grid | 2,739 n well distances (`NW.b`) and 74 implant distances (`pSD.b`), all without filler cells. No other violation |
 | sky130: Magic 8.3.652, style `drc(full)` | No violation on a metal or via layer. N well spacing, width, contact and tap distance results |
 
-The well, implant and tap results come from missing filler cells, which no implemented operation
+The well and tap results come from missing filler cells, which no implemented operation
 inserts yet. OpenROAD inserted them with [Acceptance/fill.tcl](Acceptance/fill.tcl), and this
 package imported and exported the designs again:
 
@@ -98,8 +98,8 @@ package imported and exported the designs again:
 |---|---|
 | gcd on sky130, Magic `drc(full)` | No violation. `wellSupply` is satisfied |
 | gcd on IHP, complete deck without density | No violation |
-| tinyRocket on IHP, tables `nwell` and `psd` | No violation |
-| tinyRocket on sky130, Magic `drc(full)`, all layers | No result crosses or lies outside the outlines of the three memory macros. An inserted narrow and close wire was reported |
+| tinyRocket on IHP, n well rules | No violation. The implant distance `pSD.b` was not evaluated again |
+| tinyRocket on sky130, Magic `drc(full)`, all layers | No result crosses or lies outside the outlines of the three memory macros. The design is placed and filled, not routed. A narrow and a close wire, inserted into a copy with only metal, vias and wells of the macros, were reported |
 
 The devices inside the sky130 memory macros were not judged. The macro alone, as its supplier
 delivers it, gives 1,134,496 results in this Magic style.
@@ -137,7 +137,7 @@ KLayout 0.30.14).
 
 ## Independent check on sky130
 
-The design is gcd, mapped to `sky130_fd_sc_hd`: 252 instances and 54 ports.
+This earlier check used another netlist of gcd than the acceptance profile: 252 instances and 54 ports.
 
 | Observation | Result |
 |---|---|
@@ -148,4 +148,4 @@ The design is gcd, mapped to `sky130_fd_sc_hd`: 252 instances and 54 ports.
 | Termination of the command at 60 moments of a run | 44 while it was running, 2 of them after the commit. Each repeated request returned one and the same revision |
 
 The cells of the exported stream were placed by a packer of the test, not by an
-operation. Netgen LVS was not run, because no signal is routed.
+operation. Netgen LVS was not run on this layout, because no signal is routed.
