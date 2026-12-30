@@ -1,0 +1,94 @@
+import Darwin
+import Foundation
+import LEF
+import PDKCore
+import PhysicalDesignInterchange
+import PhysicalDesignModel
+import PhysicalDesignPublication
+
+/// Reads exact input files below one project root.
+struct InputLoader {
+    let root: URL
+
+    /// The verified sources of one request.
+    struct Inputs {
+        let rules: ProcessRules
+        let design: MappedDesign
+        let manifest: PDKManifest
+        let manifestDirectory: String
+    }
+
+    func load(_ request: PhysicalDesignRequest) throws -> Inputs {
+        let netlist = try bytes(request.design.netlist, field: "design.netlist")
+        let manifestData = try bytes(request.process.manifest, field: "process.manifest")
+        let manifest: PDKManifest
+        do {
+            manifest = try PDKManifestCodec.decode(data: manifestData)
+        } catch {
+            throw Refusal.input("invalid_process_manifest", field: "process.manifest", "The manifest cannot be read: \(error)",
+                                correction: "Supply a manifest of the PDKKit schema.")
+        }
+        let path = request.process.manifest.path
+        let directory = path.lastIndex(of: "/").map { String(path[..<$0]) } ?? ""
+        let technology = try lef(asset(request.process.technology, manifest, directory, field: "process.technology"), "process.technology")
+        guard !request.process.cells.isEmpty, Set(request.process.cells).count == request.process.cells.count else {
+            throw Refusal.input("cell_views", field: "process.cells", "The cell views are absent or repeated.",
+                                correction: "Name each cell view asset once.")
+        }
+        let cells = try request.process.cells.enumerated().map { index, asset in
+            try lef(self.asset(asset, manifest, directory, field: "process.cells[\(index)]"), "process.cells[\(index)]")
+        }
+        let rules = try ProcessCompiler().compile(technology: technology, cells: cells)
+        let design = try NetlistReader().read(netlist, top: request.design.top)
+        return Inputs(rules: rules, design: design, manifest: manifest, manifestDirectory: directory)
+    }
+
+    /// Returns the bytes of an asset that the manifest identifies exactly.
+    func asset(_ name: String, _ manifest: PDKManifest, _ directory: String, field: String) throws -> Data {
+        let matches = manifest.assets.filter { $0.assetID == name }
+        guard matches.count == 1, let asset = matches.first else {
+            throw Refusal.input("unknown_asset", field: field, "The manifest has \(matches.count) assets named \(name).",
+                                correction: "Name one asset of the process manifest.")
+        }
+        guard let digest = asset.sha256.flatMap({ ObjectID($0) }), let byteCount = asset.byteCount else {
+            throw Refusal.input("asset_without_identity", field: field, "The manifest states no digest or size for \(name).",
+                                correction: "Record the SHA-256 digest and the byte count of the asset in the manifest.")
+        }
+        let path = directory.isEmpty ? asset.path : "\(directory)/\(asset.path)"
+        return try bytes(FileReference(path: path, sha256: digest, byteCount: byteCount), field: field)
+    }
+
+    /// Returns the bytes of a file after its size and digest were verified.
+    func bytes(_ file: FileReference, field: String) throws -> Data {
+        let components = file.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !file.path.hasPrefix("/"), !components.contains(".."), !components.contains(".") , !components.contains("") else {
+            throw Refusal.input("input_path", field: field, "\(file.path) is not a plain path below the project root.",
+                                correction: "Supply a relative path without empty, . or .. components.")
+        }
+        let base = root.resolvingSymlinksInPath().path
+        let resolved = root.appending(path: file.path).resolvingSymlinksInPath()
+        guard resolved.path.hasPrefix(base.hasSuffix("/") ? base : base + "/") else {
+            throw Refusal.input("input_path", field: field, "\(file.path) leads outside the project root.",
+                                correction: "Supply a file below the project root.")
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: resolved)
+        } catch {
+            throw Refusal.input("missing_input", field: field, "\(file.path) cannot be read.", correction: "Supply an existing file.")
+        }
+        guard Int64(data.count) == file.byteCount, ObjectID(of: data) == file.sha256 else {
+            throw Refusal.input("input_identity", field: field, "\(file.path) has other bytes than the reference states.",
+                                correction: "Supply the size and SHA-256 digest of the current file.")
+        }
+        return data
+    }
+
+    private func lef(_ data: Data, _ field: String) throws -> LEFDocument {
+        do {
+            return try LEFLibraryReader.read(data)
+        } catch {
+            throw Refusal(.unsupportedStatement, code: "unreadable_process_view", subject: field, "The LEF view cannot be read: \(error)")
+        }
+    }
+}
