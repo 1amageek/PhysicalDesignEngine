@@ -93,7 +93,7 @@ refused with `undeclared_bit_order`.
 | `density` | `tile` and `maximumPPM`: in each square tile, cells that the request can move cover at most this part of the row area that blockages and all other placed instances leave free |
 | `objective` | `wirelength`, `congestion` and `timing`: weights from 0 to 1000, at least one of them positive. Only the ratio of positive weights matters |
 | `congestion` | `tile` and `layers` with `layer` and `capacityPPM`, the part of the tracks that signal nets can use |
-| `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. Required when timing is weighted |
+| `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. At least one corner. Required when timing is weighted |
 | `macroHalo` | Distance that other cells keep from a macro that moves. Required when a macro is movable |
 
 The first tile begins at the lower left corner of the core. The last tile of each axis contains the
@@ -103,7 +103,16 @@ remainder, so no tile is smaller than the stated size.
 |---|---|
 | `halfPerimeterWirelength` | Sum over the signal nets of the half perimeter of the box around the pins. A pin lies at the center of the box around its shapes |
 | `overflow` | For each layer, the estimated demand beyond the capacity, summed over the tiles, as track length. `overflowTiles` is the number of these tiles and `maximumUse` the largest use of a tile |
-| `worstSetupSlack`, `totalNegativeSetupSlack` | For each corner, with the wire model `halfPerimeter` |
+| `worstSetupSlack`, `totalNegativeSetupSlack` | For each corner, in femtoseconds, with the wire model `spanningTree`. Present when the request has `timing`, also when its weight is zero |
+| `unconstrainedEndpoints` | For each corner, the number of data pins and output ports that no constrained path reaches |
+
+The wire model `spanningTree` joins the pins of each net by a tree of least rectilinear length.
+Resistance and capacitance of a connection are its length times the values of the corner. Clocks
+are ideal. The term that `timing` weights is the sum over the corners of the total negative setup
+slack. It is zero when every endpoint meets its constraint, and then the weight has no effect.
+[SetupAnalysis](https://github.com/1amageek/TimingEngine/blob/main/Sources/SetupAnalysis/DESIGN.md)
+owns the analysis and the commands of the constraints that it accepts. Any other command,
+an unknown cell and a loop of gates are refused. Every pin of a net needs a position.
 
 ### `check`
 

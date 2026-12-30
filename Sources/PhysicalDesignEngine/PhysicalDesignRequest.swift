@@ -34,7 +34,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
     public enum Operation: Sendable, Hashable {
         case floorplan(FloorplanParameters)
         case powerGrid(base: ObjectID, PowerGridParameters)
-        case placement(base: ObjectID, PlacementParameters)
+        case placement(base: ObjectID, PlacementParameters, timing: TimingParameters? = nil)
         /// Evaluates a published revision and returns the outcomes of `checks`.
         case check(base: ObjectID, CheckParameters)
         case importDEF(ImportParameters)
@@ -56,7 +56,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
 
         public var base: ObjectID? {
             switch self {
-            case .powerGrid(let base, _), .placement(let base, _), .check(let base, _), .export(let base, _): base
+            case .powerGrid(let base, _), .placement(let base, _, _), .check(let base, _), .export(let base, _): base
             case .floorplan, .importDEF, .unavailable: nil
             }
         }
@@ -88,6 +88,20 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
         case schemaVersion, run, design, process, limits, reportLimit, requiredChecks, operation, base, parameters
     }
 
+    private enum TimingKeys: String, CodingKey { case timing }
+
+    /// The parameters of a placement with the timing sources in the same object.
+    private struct PlacementDocument: Encodable {
+        let parameters: PlacementParameters
+        let timing: TimingParameters?
+
+        func encode(to encoder: any Encoder) throws {
+            try parameters.encode(to: encoder)
+            var values = encoder.container(keyedBy: TimingKeys.self)
+            try values.encodeIfPresent(timing, forKey: .timing)
+        }
+    }
+
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let version = try values.decode(Int.self, forKey: .schemaVersion)
@@ -107,7 +121,9 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
         case .powerGrid: .powerGrid(base: try values.decode(ObjectID.self, forKey: .base),
                                     try values.decode(PowerGridParameters.self, forKey: .parameters))
         case .placement: .placement(base: try values.decode(ObjectID.self, forKey: .base),
-                                    try values.decode(PlacementParameters.self, forKey: .parameters))
+                                    try values.decode(PlacementParameters.self, forKey: .parameters),
+                                    timing: try values.nestedContainer(keyedBy: TimingKeys.self, forKey: .parameters)
+                                        .decodeIfPresent(TimingParameters.self, forKey: .timing))
         case .check: .check(base: try values.decode(ObjectID.self, forKey: .base),
                             try values.decode(CheckParameters.self, forKey: .parameters))
         case .importDEF: .importDEF(try values.decode(ImportParameters.self, forKey: .parameters))
@@ -132,7 +148,8 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
         switch operation {
         case .floorplan(let parameters): try values.encode(parameters, forKey: .parameters)
         case .powerGrid(_, let parameters): try values.encode(parameters, forKey: .parameters)
-        case .placement(_, let parameters): try values.encode(parameters, forKey: .parameters)
+        case .placement(_, let parameters, let timing):
+            try values.encode(PlacementDocument(parameters: parameters, timing: timing), forKey: .parameters)
         case .importDEF(let parameters): try values.encode(parameters, forKey: .parameters)
         case .export(_, let parameters): try values.encode(parameters, forKey: .parameters)
         case .check(_, let parameters): try values.encode(parameters, forKey: .parameters)

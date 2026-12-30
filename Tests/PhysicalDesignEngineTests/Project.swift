@@ -2,10 +2,12 @@ import CircuiteFoundation
 import Foundation
 import PDKCore
 import PhysicalDesignConstruction
-import PhysicalDesignEngine
+@testable import PhysicalDesignEngine
 import PhysicalDesignInterchange
 import PhysicalDesignModel
 import PhysicalDesignPublication
+import PhysicalDesignTestSupport
+import Testing
 
 /// A project directory with the retained sources of `Fixtures/pair`.
 struct Project {
@@ -15,13 +17,16 @@ struct Project {
     let root: URL
     let design: PhysicalDesignRequest.Design
     let process: PhysicalDesignRequest.Process
+    let constraints: FileReference
 
-    /// - Parameter cells: Changes the text of the cell view before the manifest identifies it.
-    static func with(cells: (String) -> String = { $0 }, _ body: (Project) async throws -> Void) async throws {
+    /// - Parameters:
+    ///   - cells: Changes the text of the cell view before the manifest identifies it.
+    ///   - library: Changes the text of the timing view before the manifest identifies it.
+    static func with(cells: (String) -> String = { $0 }, library: (String) -> String = { $0 }, _ body: (Project) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "project-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         do {
-            try await body(Project(root: root, cells: cells))
+            try await body(Project(root: root, cells: cells, library: library))
             try FileManager.default.removeItem(at: root)
         } catch {
             try FileManager.default.removeItem(at: root)
@@ -29,7 +34,7 @@ struct Project {
         }
     }
 
-    private init(root: URL, cells: (String) -> String) throws {
+    private init(root: URL, cells: (String) -> String, library: (String) -> String) throws {
         self.root = root
         func write(_ path: String, _ data: Data) throws -> FileReference {
             let file = root.appending(path: path)
@@ -37,13 +42,17 @@ struct Project {
             try data.write(to: file)
             return FileReference(path: path, sha256: ObjectID(of: data), byteCount: Int64(data.count))
         }
-        let assets = try ["technology", "cells"].map { name in
+        var assets = try ["technology", "cells"].map { name in
             let source = try Self.fixture("process/\(name).lef")
             let text = name == "cells" ? Data(cells(String(decoding: source, as: UTF8.self)).utf8) : source
             let file = try write("process/\(name).lef", text)
             return PDKAssetReference(assetID: name, role: .lef, path: "\(name).lef", kind: .technology, format: .lef,
                                      sha256: file.sha256.hexadecimal, byteCount: file.byteCount)
         }
+        let timing = try write("process/cells.lib", Data(library(String(decoding: Self.fixture("process/cells.lib"), as: UTF8.self)).utf8))
+        assets.append(PDKAssetReference(assetID: "timing", role: .liberty, path: "cells.lib", kind: .timingLibrary, format: .liberty,
+                                        sha256: timing.sha256.hexadecimal, byteCount: timing.byteCount))
+        constraints = try write("pair.sdc", Self.fixture("pair.sdc"))
         let manifest = try PDKManifestCodec.encode(PDKManifest(processID: "invented", version: "1", assets: assets))
         process = .init(manifest: try write("process/manifest.json", manifest), technology: "technology", cells: ["cells"])
         design = .init(netlist: try write("pair.v", Self.fixture("pair.v")), top: "pair")
@@ -72,6 +81,10 @@ struct Project {
         return try JSONDecoder().decode(PhysicalState.self, from: store.object(manifest.state))
     }
 
+    func rules() throws -> ProcessRules {
+        try InputLoader(root: root, budget: .ample).load(floorplan("rules")).rules
+    }
+
     // MARK: Requests
 
     func request(_ run: String, _ operation: PhysicalDesignRequest.Operation,
@@ -91,6 +104,20 @@ struct Project {
             taps: .init(master: "TAP", distance: tapDistance), endCaps: .init(left: "CAP", right: "CAP"))))
         change(&request)
         return request
+    }
+
+    /// Returns the revision of a placement on a new floorplan and grid.
+    func placed() async throws -> ObjectID {
+        let base = try #require(await engine().execute(try floorplan("floorplan")).revision)
+        let grid = try #require(await engine().execute(try grid("grid", base: base)).revision)
+        return try #require(await engine().execute(try placement("placed", base: grid, timing: nil)).revision)
+    }
+
+    func placement(_ run: String, base: ObjectID, movable: [String]? = nil, weight: Int64 = 0, timing: TimingParameters?) throws -> PhysicalDesignRequest {
+        let layers = ["m1", "m2"].map { RoutingCapacity.Layer(layer: $0, capacityPPM: 500_000) }
+        return try request(run, .placement(base: base, PlacementParameters(
+            movable: movable, density: .init(tile: 2000, maximumPPM: 800_000), objective: .init(wirelength: 1, congestion: 0, timing: weight),
+            congestion: .init(tile: 1000, layers: layers)), timing: timing))
     }
 
     func grid(_ run: String, base: ObjectID, railWidth: Int64 = 200) throws -> PhysicalDesignRequest {

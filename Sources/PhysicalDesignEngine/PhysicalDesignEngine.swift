@@ -205,9 +205,13 @@ public struct PhysicalDesignEngine: Sendable {
                               "The base revision has signal wires, which a new power grid could touch.")
             }
             return Product(candidate: try PowerGridBuilder(rules: inputs.rules, budget: budget).build(parameters, on: state), base: state)
-        case .placement(let base, let parameters):
+        case .placement(let base, let parameters, let timing):
             let state = try self.state(revision(base, for: request, budget).state, budget)
-            return Product(candidate: try Placer(rules: inputs.rules, budget: budget).place(parameters, on: state), base: state)
+            let slack = try timing.map {
+                try SetupSlackEstimator($0, state: state, top: request.design.top, manifest: inputs.manifest, directory: inputs.manifestDirectory,
+                                        loader: loader, budget: budget)
+            }
+            return Product(candidate: try Placer(rules: inputs.rules, budget: budget, slack: slack).place(parameters, on: state), base: state)
         case .check(let base, let parameters):
             // The comparison with the base of the revision repeats what its publication compared.
             let revision = try self.revision(base, for: request, budget)
@@ -258,7 +262,7 @@ public struct PhysicalDesignEngine: Sendable {
     }
 
     private static func placementScope(of operation: PhysicalDesignRequest.Operation) -> PlacementScope? {
-        guard case .placement(_, let parameters) = operation else { return nil }
+        guard case .placement(_, let parameters, _) = operation else { return nil }
         return PlacementScope(movable: parameters.movable.map(Set.init), density: parameters.density)
     }
 

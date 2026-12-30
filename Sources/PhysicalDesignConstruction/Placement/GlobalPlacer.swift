@@ -136,8 +136,15 @@ struct GlobalPlacer {
         }
         lengthX = SmoothWirelength(starts: problem.netStarts, cells: indices, offsets: offsetX)
         lengthY = SmoothWirelength(starts: problem.netStarts, cells: indices, offsets: offsetY)
-        pinWeights = [Double](repeating: 0, count: sources.count)
-        for pin in indices.indices where indices[pin] >= 0 { pinWeights[Int(indices[pin])] += weights[Int(problem.pinNets[pin])] }
+        setWeights(weights)
+    }
+
+    /// Replaces the importance of each net for later placements.
+    mutating func setWeights(_ weights: [Double]) {
+        self.weights = weights
+        var sums = [Double](repeating: 0, count: problem.widths.count)
+        for (pin, cell) in problem.pinCells.enumerated() where cell >= 0 { sums[Int(cell)] += weights[Int(problem.pinNets[pin])] }
+        pinWeights = sources.map { $0 < 0 ? 0 : sums[$0] }
     }
 
     /// Returns the lower left corner of each cell of the problem.

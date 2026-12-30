@@ -1,5 +1,5 @@
 {
-  "originHash" : "3e9439d10a7a72c6ee3c8fdeb043c552d5ec65b78ef8a4adbf5334c7b7c4cd12",
+  "originHash" : "8b60c5ef1f923b705a135e1ffb13fb0143914c36987bd525d2acdbebc8e00c9d",
   "pins" : [
     {
       "identity" : "circuitefoundation",
@@ -31,7 +31,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/LogicEngine.git",
       "state" : {
-        "revision" : "f093b76a92f03f4191c6c469903ace9cf5d23e10"
+        "revision" : "92da0f97955ed699eb47d49322440966e4a9d4a8"
       }
     },
     {
@@ -106,7 +106,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/1amageek/TimingEngine.git",
       "state" : {
-        "revision" : "be6c86c82ba272aad48954958438e8a6d5dbf1a3"
+        "revision" : "cc86d10e967e9fc700e9b024ab212a6e0613d5ba"
       }
     },
     {

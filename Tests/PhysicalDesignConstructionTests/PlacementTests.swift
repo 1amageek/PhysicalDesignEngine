@@ -62,6 +62,77 @@ import Testing
         #expect(congestion[3].overflow < congestion[0].overflow)
     }
 
+    // MARK: Timing
+
+    /// Every net fails by the length beyond a limit.
+    private struct LengthSlack: SlackEstimator {
+        var limit: Int64
+
+        func slacks(for trees: NetTrees) -> [CornerSlack] {
+            let nets = (0..<(trees.starts.count - 1)).map { net in
+                limit - trees.connections[trees.starts[net]..<trees.starts[net + 1]].reduce(0) { $0 + $1.length }
+            }
+            return [CornerSlack(corner: "length", worst: nets.min(), totalNegative: nets.reduce(0) { $0 + min(0, $1) }, unconstrainedEndpoints: 3, nets: nets)]
+        }
+    }
+
+    @Test(arguments: [Int64(0), 1]) func aLargerTimingWeightNeverWorsensTheSlack(_ congestion: Int64) throws {
+        let base = GeneratedPlacement.random(cells: 250, seed: 8)
+        func slack(_ timing: Int64) throws -> Int64 {
+            var parameters = parameters(congestion: congestion, capacity: 120_000)
+            parameters.objective.timing = timing
+            let candidate = try Placer(rules: ReferenceDesign.rules, budget: .ample, slack: LengthSlack(limit: 8000)).place(parameters, on: base)
+            #expect(try violations(candidate.state, base: base, parameters) == [])
+            #expect(value("unconstrainedEndpoints", candidate) == 3)
+            return value("totalNegativeSetupSlack", candidate)
+        }
+        // With congestion, the first weight for timing changes the sequence of solutions.
+        let slacks = try (congestion == 0 ? [0, 1, 10, 1000] : [1, 10, 1000]).map(slack)
+        #expect(zip(slacks, slacks.dropFirst()).allSatisfy { $0 <= $1 }, "\(slacks)")
+        if congestion == 0 { #expect(slacks[0] < slacks[3], "\(slacks)") }
+    }
+
+    @Test func slackNeedsASourceAndEveryPin() throws {
+        var base = GeneratedPlacement.random(cells: 40, seed: 1), weighted = parameters()
+        weighted.objective.timing = 1
+        #expect { try place(base, weighted) } throws: { ($0 as? Refusal)?.code == "timing_corners" }
+        base.ports[0].shapes = []
+        #expect { try Placer(rules: ReferenceDesign.rules, budget: .ample, slack: LengthSlack(limit: 0)).place(weighted, on: base) } throws: {
+            ($0 as? Refusal)?.code == "unplaced_pin"
+        }
+    }
+
+    @Test func onlyNetsWithNegativeSlackGainWeight() {
+        var weights = NetWeights(count: 5)
+        func corner(_ nets: [Int64?]) -> CornerSlack { .init(corner: "", worst: nil, totalNegative: 0, unconstrainedEndpoints: 0, nets: nets) }
+        weights.raise(for: [corner([nil, 0, 5, -100, -100]), corner([nil, 0, 5, 0, -1])])
+        #expect(weights.sixteenths == [16, 16, 16, 24, 24])
+        // A net that fails by far more than the others does not hide them.
+        weights.raise(for: [corner([nil, nil, nil, -1_000_000, -1000])])
+        #expect(weights.sixteenths[3] > 36 && weights.sixteenths[4] >= 24)
+        for _ in 0..<40 { weights.raise(for: [corner([nil, nil, nil, -1, -1])]) }
+        #expect(weights.sixteenths == [16, 16, 16, 256, 256])
+    }
+
+    /// Returns for each solution whether it became the best one, up to the end of the sequence.
+    private func selection(_ congestion: Int64, _ timing: Int64, _ solutions: [(Int64, Int64, Int64)]) -> [Bool] {
+        var selector = SolutionSelector(.init(wirelength: 1, congestion: congestion, timing: timing)), results: [Bool] = []
+        for (wirelength, overflow, slack) in solutions where selector.isOpen {
+            results.append(selector.add(.init(wirelength: wirelength, overflow: overflow, negativeSlack: slack)))
+        }
+        return results
+    }
+
+    @Test func selectionKeepsEveryWeightedTermAndEndsWithoutProgress() {
+        // The second sum is the smallest, but one term is worse than in the first solution.
+        let same = [(Int64, Int64, Int64)](repeating: (110, 50, 100), count: 9)
+        #expect(selection(1, 1, [(100, 100, 100), (100, 0, 101), (110, 50, 100)] + same) == [true, false, true, false, false, false])
+        #expect(selection(1, 1, [(100, 100, 100), (110, 50, 100)] + same) == [true, true, false, false, false, false])
+        #expect(selection(0, 1, [(1, 9, 0), (1, 0, 0)]) == [true])
+        #expect(selection(1, 1, [(9, 9, 0), (1, 0, 0), (1, 0, 0)]) == [true, true])
+        #expect(selection(0, 0, [(1, 9, 9), (1, 0, 0)]) == [true])
+    }
+
     /// The names decide the order of all sums, so another order gives other bits but no other quality.
     @Test func namesDoNotDecideTheQuality() throws {
         let base = GeneratedPlacement.random(cells: 700, seed: 11), length = value("halfPerimeterWirelength", try place(base, parameters()))

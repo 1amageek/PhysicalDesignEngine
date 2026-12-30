@@ -1,0 +1,20 @@
+library(pair) {
+  time_unit : "1ns"; capacitive_load_unit(1, pf);
+  lu_table_template(plane) {
+    variable_1 : input_net_transition; variable_2 : total_output_net_capacitance; index_1("0, 1"); index_2("0, 0.1");
+  }
+  /* The delay is 1 + transition + 10 * load, and the output transition is 0.1 + 10 * load. */
+  cell(INV) {
+    pin(A) { direction : input; capacitance : 0.001; }
+    pin(Y) {
+      direction : output; function : "!A";
+      timing() {
+        related_pin : "A"; timing_sense : negative_unate;
+        cell_rise(plane) { values("1, 2", "2, 3"); }
+        cell_fall(plane) { values("1, 2", "2, 3"); }
+        rise_transition(plane) { values("0.1, 1.1", "0.1, 1.1"); }
+        fall_transition(plane) { values("0.1, 1.1", "0.1, 1.1"); }
+      }
+    }
+  }
+}

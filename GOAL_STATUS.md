@@ -6,7 +6,7 @@ bytes for the grids of all twelve designs and for the routed and filled gcd and 
 tinyRocket on both processes.
 
 `floorplan`, `powerGrid`, `check`, `import` and `export` are implemented. `placement` is
-implemented for standard cells without the timing term. Every other operation is refused. The package cannot complete a design. No requirement is accepted.
+implemented for standard cells. Every other operation is refused. The package cannot complete a design. No requirement is accepted.
 The owner approved the [acceptance profile](ACCEPTANCE_PROFILE.md) on 2026-12-30, and its
 criteria have not been evaluated on the complete sequence.
 
@@ -28,7 +28,7 @@ criteria have not been evaluated on the complete sequence.
 | PD-13 number range | Met here | `StateEnumerationTests`, `ProcessCompilerTests`, `OperationTests` |
 | PD-20 floorplan | Met here | `ConstructionTests`, `TapArrangementTests`; twelve designs below |
 | PD-21 power grid | Met here | `ConstructionTests`, also for straps that no connection reaches; twelve designs below |
-| PD-22 placement | Partial | Standard cells for wirelength and congestion, see below. A weight for timing and movable macros are refused with `unsupportedOperation` |
+| PD-22 placement | Partial | Standard cells for wirelength, congestion and timing, see below. Movable macros are refused with `unsupportedOperation` |
 | PD-23 to 30 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
 | PD-32 import | Partial | `DEFTests`; placed and routed DEF of OpenROAD for gcd on each process, placed DEF for tinyRocket on IHP |

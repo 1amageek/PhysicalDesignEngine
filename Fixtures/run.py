@@ -21,14 +21,15 @@ def stored(identity):
     return (root / ".physical-design/objects" / identity[:2] / identity).read_bytes()
 
 
-def asset(name):
-    file = reference(f"process/{name}.lef")
-    return {"assetID": name, "role": "lef", "kind": "technology", "format": "lef", "path": f"{name}.lef", "required": True,
+def asset(name, path, role="lef", kind="technology"):
+    file = reference(f"process/{path}")
+    return {"assetID": name, "role": role, "kind": kind, "format": role, "path": path, "required": True,
             "sha256": file["sha256"], "byteCount": file["byteCount"], "cornerIDs": [], "metadata": {}}
 
 
 (root / "process/manifest.json").write_text(json.dumps({
-    "schemaVersion": 1, "processID": "invented", "version": "1", "assets": [asset("technology"), asset("cells")],
+    "schemaVersion": 1, "processID": "invented", "version": "1", 
+    "assets": [asset("technology", "technology.lef"), asset("cells", "cells.lef"), asset("timing", "cells.lib", "liberty", "timing-library")],
     "layers": [], "devices": [], "corners": [], "crossViewMappings": [], "metadata": {}}))
 
 INPUTS = {"schemaVersion": 1, "design": {"netlist": reference("pair.v"), "top": "pair"},
@@ -78,6 +79,9 @@ output = run("export", "completed", "export", base=revision, parameters={"format
 state = json.loads(stored(json.loads(stored(revision))["state"]))
 placed = run("placement", "completed", "placement", base=revision, parameters=PLACEMENT, **PUBLISHES)["revision"]
 run("check-placement", "completed", "check", base=placed, reportLimit=5, parameters={"checks": ["cellLegality", "placementDensity", "preservation"]})
+TIMING = {"constraints": reference("pair.sdc"), "corners": [{"name": "typical", "libraries": ["timing"], "resistance": 1000, "capacitance": 200}]}
+run("placement-timing", "completed", "placement", base=revision, **PUBLISHES,
+    parameters=PLACEMENT | {"objective": {"wirelength": 1, "congestion": 0, "timing": 1}, "timing": TIMING})
 run("import", "completed", "import", **PUBLISHES, parameters={
     "source": reference("pair.def"), "core": state["core"], "tapRule": state["tapRule"], "domains": state["domains"]})
 

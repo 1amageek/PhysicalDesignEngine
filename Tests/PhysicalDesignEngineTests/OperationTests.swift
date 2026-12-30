@@ -250,6 +250,8 @@ import Testing
             let requests: [PhysicalDesignRequest] = [
                 try project.floorplan("a"), try project.grid("b", base: base), try project.request("c", .check(base: grid, .init(checks: [.shorts]))),
                 try project.request("d", .export(base: grid, .def)),
+                try project.placement("p", base: grid, weight: 1, timing: .init(constraints: project.constraints, corners: [
+                    .init(name: "typical", libraries: ["timing"], resistance: 1000, capacitance: 200)])),
                 try project.request("e", .importDEF(.init(source: source, core: Project.core, tapRule: .init(master: "TAP", distance: 1200), domains: [domain]))),
             ]
             for original in requests {

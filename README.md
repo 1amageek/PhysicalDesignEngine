@@ -10,7 +10,7 @@ publishes an immutable revision or states why there is none.
 | Operation | State |
 |---|---|
 | `floorplan`, `powerGrid`, `check`, `import`, `export` | Implemented |
-| `placement` | Partial: standard cells, wirelength and congestion. A weight for timing and movable macros are refused |
+| `placement` | Partial: standard cells for wirelength, congestion and setup timing. Movable macros are refused |
 | `clockTree`, `globalRouting`, `detailedRouting`, `eco`, `antennaRepair`, `hotspotRepair`, `fill`, `redundantVia` | Refused with `unsupportedOperation` |
 
 The package cannot complete a design yet. [GOAL_STATUS.md](GOAL_STATUS.md) lists each
