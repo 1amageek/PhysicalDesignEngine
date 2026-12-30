@@ -6,7 +6,8 @@ import LogicEngineRuntime
 import LogicIR
 import LogicKernelCore
 import LogicProof
-import PhysicalDesignCore
+import PhysicalDesignModel
+import PhysicalDesignPublication
 import PhysicalDesignLogicHandoff
 import STAEngine
 import Testing
@@ -112,7 +113,7 @@ struct NormalPowerSTABindingTests {
         let engine = NativeLogicSynthesisEngine(artifactStore: FileSystemLogicArtifactStore(rootDirectory: root))
         let result = try await engine.execute(request)
         let baseline = try await engine.load(result.receipt, limits: helper.limits())
-        var cells: [PhysicalDesignSnapshot.Cell] = [], pins: [PhysicalDesignSnapshot.Pin] = [], nets: [PhysicalDesignSnapshot.Net] = []
+        var cells: [PhysicalConnectivity.Cell] = [], pins: [PhysicalConnectivity.Pin] = [], nets: [PhysicalConnectivity.Net] = []
         var instanceIDs: [DesignEntityID: String] = [:], netIDs: [DesignEntityID: String] = [:], portIDs: [DesignEntityID: [String]] = [:]
         try baseline.mapped.withTables { logicalNets, instances, connections, ports, bits, _ in
             var members = [[String]](repeating: [], count: logicalNets.count)
@@ -120,20 +121,20 @@ struct NormalPowerSTABindingTests {
                 let instance = instances[index], name = "physical-\(index)"
                 instanceIDs[instance.id] = name
                 let cell = try baseline.mapped.library.cell(at: instance.cell)
-                cells.append(.init(id: name, master: cell.name, width: 10, height: 10))
+                cells.append(.init(id: name, master: cell.name))
                 for offset in 0..<cell.pinCount {
                     let pin = try cell.pin(at: .init(offset)), id = name + "/" + pin.name
                     let net = connections[instance.pins.lowerBound + offset].rawValue
                     members[net].append(id)
                     pins.append(.init(id: id, cellID: name, name: pin.name, netID: "net-\(net)",
-                        direction: pin.direction == .input ? "input" : "output"))
+                        direction: pin.direction == .input ? .input : .output))
                 }
             }
             for port in ports {
                 let name = port.direction == .input ? "a" : "y", id = "port-" + name
                 let net = bits[port.bits.lowerBound].rawValue
                 portIDs[port.id] = [id]; members[net].append(id)
-                pins.append(.init(id: id, name: name, netID: "net-\(net)", direction: port.direction == .input ? "input" : "output"))
+                pins.append(.init(id: id, name: name, netID: "net-\(net)", direction: port.direction == .input ? .input : .output))
             }
             for index in logicalNets.indices {
                 let name = "net-\(index)"; netIDs[logicalNets[index].id] = name
@@ -145,13 +146,13 @@ struct NormalPowerSTABindingTests {
         let oldIndex = try #require(nets.firstIndex { $0.id == oldNet })
         pins[output].netID = "buffer-output"
         nets[oldIndex].pinIDs.removeAll { $0 == "port-y" }; nets[oldIndex].pinIDs.append("new-buffer/A")
-        cells.append(.init(id: "new-buffer", master: "BUF", width: 10, height: 10))
-        pins.append(.init(id: "new-buffer/A", cellID: "new-buffer", name: "A", netID: oldNet, direction: "input"))
-        pins.append(.init(id: "new-buffer/Y", cellID: "new-buffer", name: "Y", netID: "buffer-output", direction: "output"))
+        cells.append(.init(id: "new-buffer", master: "BUF"))
+        pins.append(.init(id: "new-buffer/A", cellID: "new-buffer", name: "A", netID: oldNet, direction: .input))
+        pins.append(.init(id: "new-buffer/Y", cellID: "new-buffer", name: "Y", netID: "buffer-output", direction: .output))
         nets.append(.init(id: "buffer-output", pinIDs: ["new-buffer/Y", "port-y"]))
         instanceIDs[try .init(rawValue: UInt64.max - 1)] = "new-buffer"
         netIDs[try .init(rawValue: UInt64.max - 2)] = "buffer-output"
-        let snapshot = PhysicalDesignSnapshot(topCell: "top", cells: cells, pins: pins, nets: nets)
+        let snapshot = PhysicalConnectivity(topCell: "top", cells: cells, pins: pins, nets: nets)
         let correspondence = PhysicalLogicECOCorrespondence(instanceIDs: instanceIDs, netIDs: netIDs,
             portPinIDs: portIDs, stateInstanceIDs: [:])
         var run = try context()
@@ -168,7 +169,7 @@ struct NormalPowerSTABindingTests {
             return TimingDesign.Instance(name: cell.id, cell: cell.master, connections: connections)
         }
         let timingPorts = try pins.filter { $0.cellID == nil }.map {
-            TimingDesign.Port(name: $0.name, direction: $0.direction == "input" ? .input : .output, net: try #require($0.netID))
+            TimingDesign.Port(name: $0.name, direction: $0.direction == .input ? .input : .output, net: try #require($0.netID))
         }
         return .init(root: root, baseline: baseline, assessment: assessment, library: library, manifest: manifest,
             design: .init(topDesignName: "top", ports: timingPorts, instances: timingInstances, nets: nets.map { .init(name: $0.id) }))

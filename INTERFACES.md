@@ -1,79 +1,179 @@
-# PhysicalDesignEngine Interface Contract
+# PhysicalDesignEngine Interface Reference
 
-> This document describes the implementation at its current revision. The
-> requirements are in [SPEC.md](SPEC.md), which governs wherever they differ.
-> [GOAL_STATUS.md](GOAL_STATUS.md) lists the differences.
+[SPEC.md](SPEC.md) governs. This file describes the encoded documents and the typed
+interface, which have the same fields. The [retained run](Fixtures/README.md) uses
+every implemented operation.
 
-## Engine Boundary
+## Command and typed interface
 
-`PhysicalDesignStageExecuting` refines CircuiteFoundation `Engine` with
-`PhysicalDesignRequest` and `PhysicalDesignResult`. Floorplan, placement, CTS,
-routing, ECO and DFM protocols refine the same engine contract. Their native
-implementations and `PhysicalDesignEngine` use `NativePhysicalDesignExecutor`.
-Canonical ownership, invariants and failure behavior are defined in [DESIGN.md](DESIGN.md).
+```text
+physical-design --request <file> --project-root <directory>
+physical-design --help
+```
 
-## Request Schema 9
+| Typed interface | Use |
+|---|---|
+| `PhysicalDesignEngine(projectRoot:store:)` | Creates an engine for the input files below one directory and one store |
+| `PhysicalDesignEngine.request(from:)` | Decodes a request document strictly |
+| `execute(_:)` | Executes a request or returns the recorded outcome of its run |
+| `PhysicalDesignEngine.data(of:)` | Encodes a result as the command prints it |
+
+The command stores revisions in `.physical-design` below the project root.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | `completed` |
+| 1 | `blocked`, also for an unusable option or document |
+| 2 | `failed` |
+| 3 | `cancelled` |
+
+## Request
+
+All lengths are integers in database units. A rectangle is `[x0, y0, x1, y1]` and a
+point is `[x, y]`. Orientations are `N`, `S`, `E`, `W`, `FN`, `FS`, `FE` and `FW`.
+Unknown fields are refused.
+
+| Field | Meaning | Present for |
+|---|---|---|
+| `schemaVersion` | `1` | All |
+| `run` | Name of the attempt: 1 to 128 letters, digits, dots, hyphens and underscores. It is not part of a revision | All |
+| `design.netlist`, `design.top` | File reference of the mapped Verilog netlist and its top module | All |
+| `process.manifest` | File reference of the PDKKit manifest | All |
+| `process.technology`, `process.cells` | Asset identifiers of the technology LEF and of the cell LEF views | All |
+| `limits.seconds`, `limits.work`, `limits.memoryBytes` | Positive limits. One unit of work is one visited object | All |
+| `reportLimit` | Largest number of violations that a check lists. The count is always exact | All except `export` |
+| `requiredChecks` | Measured checks that must also hold | Operations that publish a revision |
+| `operation` | The operation name | All |
+| `base` | Revision identity | `powerGrid`, `check`, `export` |
+| `parameters` | The values of the operation | See below |
+
+A file reference has `path`, `sha256` and `byteCount`. The path is relative to the
+project root and cannot leave it. A manifest asset needs `sha256` and `byteCount`.
+
+### `floorplan`
 
 | Field | Meaning |
 |---|---|
-| `inputs` / `inputBindings` | Content identities and separate artifact availability |
-| `design` | Mapped logical design identity and top cell |
-| `constraints` / `requestedModeIDs` | Retained SDC and explicit timing modes |
-| `pdk` | Checked immutable PDKReference schema 2, exact process manifest identity |
-| `initialSnapshot` / `inputLayout` | Initial physical state or retained JSON/DEF |
-| `configuration` | Deterministic geometry and repair controls. `ecoBlockage` is the region an `add_blockage` ECO inserts; `repairConstraints.antennaStrategy` selects the antenna repair. Neither has a default |
-| `executionIntent` | Geometry smoke, characterized pre-route placement/CTS, or explicitly unsupported native production |
-| `placementTimingProfile` | Immutable selected Liberty/LEF/corner cost profile and caller cumulative resource ceilings; [LegalPlacement](Sources/PhysicalDesignCore/LegalPlacement/DESIGN.md) owns scope and failure semantics |
-| `clockTimingModel` | Retained PDK/RC/Liberty/corner characterization |
-| `productionConfiguration` | Retained configuration data; not a callable external backend selector |
+| `outline` | `die` and `core`, or `utilizationPPM`, `heightPerWidthPPM` and `margins` (left, bottom, right, top) |
+| `site`, `firstRowOrientation` | Row site and the orientation of the lowest row. The next rows alternate |
+| `tracks` | Optional `layer`, `axis`, `start`, `step`, `count`. When absent, the technology pitch and offset define them |
+| `portEdges` | `edge`, `layer`, `from`, `to`, `width`, `depth`, `ports`: the ports are spread over the range in the given order |
+| `portShapes` | `port`, `layer`, `rect`: exact metal of a port |
+| `macros` | `instance`, `at`, `orientation` |
+| `regions` | `name`, `rects`, `instances` |
+| `blockages` | `rect` and optional `layer`. Without a layer it blocks placement |
+| `taps` | Optional `master` and largest `distance` from a point of a row to a tap |
+| `endCaps` | Optional `left` and `right` masters |
 
-The request decoder accepts current schema 9. Schema 8 is accepted only without
-`configuration.ecoBlockage`. Legacy schema 7 is also accepted only when
-`configuration.implementationConstraints?.sourceRoutingWidthPolicy` is absent or
-nil. Other request schema versions and schema-7 requests with an explicit policy
-are rejected. Native execution separately validates the request and its retained
-inputs; successful decoding alone does not admit execution. The canonical
-request compatibility contract is owned by
-[PhysicalDesignCore](Sources/PhysicalDesignCore/DESIGN.md#contracts-and-invariants).
-Native results and run manifests are at schema 8; the run-manifest decoder
-still accepts only its current schema. `PhysicalDesignArtifactBinding` separates a
-logical ID, content reference and availability. Inputs contain the referenced
-content identities rather than obsolete path-bearing artifact references.
+### `powerGrid`
 
-## Results and Persistence
+| Field | Meaning |
+|---|---|
+| `supplies` | `name` and `use` (`power` or `ground`) |
+| `domains[].name`, `region` | The region, or the core when absent |
+| `domains[].pinNets` | Supply net for each supply pin name |
+| `domains[].rails` | `layer`, `width` |
+| `domains[].straps` | `layer`, `nets`, `width`, `spacing`, `pitch`, `offset` |
+| `domains[].connections` | `from`, `to` and one generate rule for each cut layer |
+| `domains[].sources` | `net`, `layer`: the straps at which the net is supplied from outside |
 
-`PhysicalDesignResult` exposes status, diagnostics, execution provenance,
-artifact bindings and a domain payload. It names no follow-up stage; see
-[SPEC.md](SPEC.md#tool-and-agent-responsibility). A completed native stage writes
-`revision.json`, `revision.def`, `design-diff.json` and `run-manifest.json`.
-`PhysicalDesignRunManifest` is schema 8. JSON contains the complete execution
-state; DEF carries the supported interchange subset described by the design.
-The retained manifest field `technologyLEFs` retains exact input bindings
-and availability used by native technology preparation. Current-schema non-technology manifests may omit this field and decode it as an
-empty list; technology runs persist it. Legacy envelope schemas are rejected.
+### `check`
 
-Input-role bindings with kind `technology` and format `lef` activate native scalar
-technology preparation without adding a schema field. Their source/constraint
-contract and unsupported cases are owned by
-[TechnologyConstraints](Sources/PhysicalDesignCore/TechnologyConstraints/DESIGN.md).
-Prepared snapshots retain technology provenance and require those inputs in later
-stages; dropping them does not restore synthetic geometry defaults.
+| Field | Meaning |
+|---|---|
+| `checks` | Names of the checks to report |
 
-Geometry, timing and production claims are distinct observations. Their authority
-boundary is defined in [DESIGN.md](DESIGN.md#contracts-and-invariants).
-`PhysicalDesignClockTimingModelReference` identifies its model and source bytes;
-`LocalPhysicalDesignClockTimingModelLoader` verifies those bytes before decoding.
+### `import`
 
-## External Compatibility
+DEF does not state the following values, so the caller supplies them.
 
-There is no `OpenROADPhysicalDesignExecutor` in this package. Its old implementation
-was removed in commit `a3befb7`. Host-only OpenROAD execution now belongs to
-[EDAInteroperability](../EDAInteroperability/DESIGN.md), which produces compatibility
-and oracle observations. It does not satisfy the native production implementation gate.
+| Field | Meaning |
+|---|---|
+| `source` | File reference of the DEF source |
+| `core` | Core outline |
+| `tapRule` | Optional `master`, `distance` |
+| `domains` | `name`, `region`, `pinNets` |
+| `supplySources` | `net`, `layer`, `rect` |
 
-## Developer Entry Points
+A statement that the state cannot hold refuses the import. Component `SOURCE` gives
+the origin of an instance: `NETLIST` is mapped, `TIMING` an inserted buffer, `DIST`
+physical-only.
 
-The [retained fixtures](Fixtures/README.md) execute through `physical-design`.
-[CLI process tests](Tests/PhysicalDesignEngineTests/PhysicalDesignCLIProcessTests.swift)
-verify exact input bytes, successful immutable output bytes, missing-state rejection,
-and unsupported-native-production rejection through the actual executable.
+### `export`
+
+| Field | Meaning |
+|---|---|
+| `format` | `def`, `gdsii` or `oasis` |
+| `layers` | For a stream: `layer` with its `drawing`, optional `pin` and `label`, each as `layer` and `datatype` |
+| `layouts` | For a stream: manifest assets with the cell layouts |
+
+A stream needs a position for every instance. OASIS cannot rotate a text, so labels
+lose their orientation in that format only.
+
+### Unavailable operations
+
+`placement`, `clockTree`, `globalRouting`, `detailedRouting`, `eco`, `antennaRepair`,
+`hotspotRepair`, `fill` and `redundantVia` end with `unsupportedOperation`.
+
+## Result
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion`, `run`, `operation` | As in the request |
+| `request` | Digest of the request without its run name |
+| `status` | `completed`, `blocked`, `failed` or `cancelled` |
+| `publication` | `committed`, `none` or `unknown` |
+| `revision` | Identity of the committed revision |
+| `output` | `format`, `object`, `byteCount` of an export |
+| `checks` | Outcomes as below |
+| `measurements` | `name`, optional `subject`, `unit`, `value` |
+| `valueOrigins` | `field` and `source` of each value that a process source supplied |
+| `refusal` | `reason`, `code`, `subject`, `message`. `suggestedActions` corrects one input field and is empty for every other reason |
+| `failure` | `code`, `message` |
+
+| Refusal reason | Meaning |
+|---|---|
+| `inputContract` | A field or input file is absent, different or contradictory |
+| `unsupportedStatement` | A source contains a statement that cannot be represented or evaluated |
+| `unsupportedOperation` | The operation has no conforming implementation |
+| `violatedCheck` | A required check is violated or was not evaluated |
+| `infeasible` | No solution exists for the supplied values |
+| `exhaustedLimit` | A limit ended the work |
+
+`failed` with `unknown` publication can be repeated with the same request. It returns
+the recorded outcome when there is one. A run name that belongs to another request is
+refused with `run_identity_conflict`.
+
+## Checks
+
+| Name | Rule |
+|---|---|
+| `structure` | Identities, references, coordinate range |
+| `designCorrespondence` | Agreement with the mapped netlist after contraction of inserted buffers |
+| `containment` | Objects inside the die, the core or their region |
+| `cellLegality` | Site, row, orientation, overlap, blockage |
+| `tapDistance` | Distance from every point of a row to a tap |
+| `manufacturingGrid` | Coordinates on the manufacturing grid |
+| `wireWidth`, `metalSpacing`, `metalArea`, `enclosedArea` | Merged metal |
+| `cutSize`, `cutSpacing`, `cutEnclosure` | Vias |
+| `shorts` | Metal shared by two nets |
+| `netState` | Recorded state of each signal net, isolated metal |
+| `supplyConnection` | Connection of grid shapes and supply pins to their source |
+| `preservation` | Objects outside the scope of the operation are unchanged |
+| `wellSupply`, `antennaRatio` | Measured. Not evaluated yet when the revision contains such objects |
+
+Each outcome has `name`, `scope`, `source`, `isRequired`, `checkedObjects`, `outcome`
+(`satisfied`, `violated`, `notApplicable`, `notEvaluated`), `violationCount`, `violations`
+and `reason`. A violation has `rule`, `objects`, `layer`, `region`, `measured` and
+`required`.
+
+## Store
+
+| Object | Content |
+|---|---|
+| Revision | `schemaVersion`, `package`, `operation`, `request`, `base`, `state`, `checks`, `statements`, `design`, `process` |
+| `state` | The complete physical state |
+| `checks` | The outcomes of the revision |
+| `statements` | The class of every process statement: `evaluated`, `irrelevant` or `unsupported`, with its reason |
+
+An object with identity `<sha256>` is the file `objects/<first two digits>/<sha256>`.

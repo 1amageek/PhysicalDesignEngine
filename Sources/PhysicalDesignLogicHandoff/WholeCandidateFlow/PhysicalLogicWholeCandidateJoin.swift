@@ -1,6 +1,5 @@
 import CoreSpice
 import CoreSpiceIO
-import PhysicalDesignCore
 import STAEngine
 
 /// Cross-domain inclusion only; all electrical and family bounds come from their actual owners.
@@ -73,9 +72,9 @@ internal enum PhysicalLogicWholeCandidateJoin {
     }
     static func pin(at index: Int, assessment: PhysicalLogicECOAssessment,
         timing: STAConservativeSourceContext, request: PhysicalLogicWholeCandidateFlowRequest,
-        control: PhysicalLogicWholeCandidateControl) throws -> PhysicalDesignSnapshot.Pin {
+        control: PhysicalLogicWholeCandidateControl) throws -> PhysicalConnectivity.Pin {
         let association = try binding(at: index, request: request, control: control)
-        var found: PhysicalDesignSnapshot.Pin?
+        var found: PhysicalConnectivity.Pin?
         for pin in assessment.candidate.pins {
             try control.check()
             if pin.id == association.physicalPinID {
@@ -92,12 +91,12 @@ internal enum PhysicalLogicWholeCandidateJoin {
         switch source.origin {
         case .primaryPort:
             guard source.authority.sourceIsPort, pin.cellID == nil,
-                  try control.symbol(pin.direction, "input"), association.sourceDeviceName != nil else {
+                  pin.direction == .input, association.sourceDeviceName != nil else {
                 throw PhysicalLogicWholeCandidateFlowFailure.family(sourceIndex: index, reason: "Independent input is not an actual primary port")
             }
         case .prescribedCellOutput:
             guard !source.authority.sourceIsPort, pin.cellID != nil,
-                  try control.symbol(pin.direction, "output"), association.sourceDeviceName == nil else {
+                  pin.direction == .output, association.sourceDeviceName == nil else {
                 throw PhysicalLogicWholeCandidateFlowFailure.internalOutput(sourceIndex: index, reason: "Endogenous output cannot be prescribed")
             }
         }

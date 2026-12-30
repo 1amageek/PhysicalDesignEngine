@@ -4,7 +4,8 @@ import CircuiteFoundation
 import CoreSpice
 import CoreSpiceIO
 import LogicEngineRuntime
-import PhysicalDesignCore
+import PhysicalDesignModel
+import PhysicalDesignPublication
 import PhysicalDesignLogicHandoff
 import STAEngine
 import TimingCore
@@ -88,22 +89,15 @@ struct WholeCandidateFlowTests {
             var retainedSlices: SPICEAccountedCollection<STAConservativeSourceJointSlice>?
             do {
                 // Persist and reload the ACTUAL functional proof and candidate. A decoded snapshot is not authority.
-                let store = FileSystemPhysicalDesignArtifactStore(projectRoot: f.root)
+                let store = RevisionStore(root: f.root.appending(path: "store"))
                 let persistence = NativePhysicalLogicCheckedCandidatePersistence()
                 var write = try WholeCandidateFlowFixture.context()
-                let savedLayout = try await store.write(PhysicalDesignJSONCodec().encode(f.assessment.candidate),
-                    logicalID: "whole-candidate", relativePath: "candidate.json", kind: .layout, format: .json, runID: "whole-flow")
-                let artifacts = try await persistence.persist(f.assessment,
-                    candidateReference: .init(layoutArtifact: savedLayout, topCell: "top",
-                        layoutDigest: savedLayout.reference.digest.hexadecimalValue), store: store,
-                    runID: "whole-flow", relativeDirectory: "saved-candidate",
+                let manifest = try persistence.persist(f.assessment, store: store,
                     limits: WholeCandidateFlowFixture.handoffLimits(), maximumArtifactBytes: 8_388_608, context: &write)
-                // Read the actual bytes again through a fresh store and decode the public artifact record.
-                let record = try JSONDecoder().decode(PhysicalLogicCheckedCandidateArtifacts.self,
-                    from: JSONEncoder().encode(artifacts))
+                // Read the actual bytes again through a fresh store.
                 var read = try WholeCandidateFlowFixture.context()
-                let reloaded = try await persistence.reload(record, baseline: f.baseline,
-                    store: FileSystemPhysicalDesignArtifactStore(projectRoot: f.root),
+                let reloaded = try persistence.reload(manifest, baseline: f.baseline,
+                    store: RevisionStore(root: f.root.appending(path: "store")),
                     limits: WholeCandidateFlowFixture.handoffLimits(), maximumArtifactBytes: 8_388_608, context: &read)
                 try reloaded.requireBinding(to: f.assessment.candidate)
                 let request = try await f.request(sdk: sdk, resources: resources)

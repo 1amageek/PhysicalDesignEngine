@@ -3,12 +3,9 @@ import PhysicalDesignCLISupport
 
 @main
 struct PhysicalDesignCLIEntry {
-    static func main() async {
-        let command = PhysicalDesignCLICommand()
-        let result = await command.invoke(arguments: Array(CommandLine.arguments.dropFirst()))
-        print(result.output)
-        guard result.exitCode == 0 else {
-            Foundation.exit(result.exitCode)
-        }
+    static func main() async throws {
+        let outcome = await PhysicalDesignCommand().run(Array(CommandLine.arguments.dropFirst()))
+        try FileHandle.standardOutput.write(contentsOf: outcome.output)
+        exit(outcome.exitCode)
     }
 }

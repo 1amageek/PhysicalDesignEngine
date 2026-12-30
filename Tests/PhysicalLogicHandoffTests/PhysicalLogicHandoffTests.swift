@@ -5,7 +5,8 @@ import LogicEngineCore
 import LogicEngineRuntime
 import LogicIR
 import LogicKernelCore
-import PhysicalDesignCore
+import PhysicalDesignModel
+import PhysicalDesignPublication
 import PhysicalDesignLogicHandoff
 import Testing
 
@@ -48,20 +49,20 @@ struct PhysicalLogicHandoffTests {
         let engine = NativeLogicSynthesisEngine(artifactStore: FileSystemLogicArtifactStore(rootDirectory: root))
         let result = try await engine.execute(request(root: root))
         let verified = try await engine.load(result.receipt, limits: limits())
-        var cells: [PhysicalDesignSnapshot.Cell] = []; var pins: [PhysicalDesignSnapshot.Pin] = []
-        var nets: [PhysicalDesignSnapshot.Net] = []
+        var cells: [PhysicalConnectivity.Cell] = []; var pins: [PhysicalConnectivity.Pin] = []
+        var nets: [PhysicalConnectivity.Net] = []
         var instanceIDs: [DesignEntityID: String] = [:]; var portPins: [DesignEntityID: [String]] = [:]
         try verified.mapped.withTables { logicalNets, instances, connections, ports, bits, _ in
             var members = [[String]](repeating: [], count: logicalNets.count)
             for i in instances.indices {
                 let name = "physical-\(i)"; instanceIDs[instances[i].id] = name
                 let cell = try verified.mapped.library.cell(at: instances[i].cell)
-                cells.append(.init(id: name, master: cell.name, width: 10, height: 10))
+                cells.append(.init(id: name, master: cell.name))
                 for p in 0..<cell.pinCount {
                     let pin = try cell.pin(at: .init(p)); let id = "\(name)-\(pin.name)"
                     let n = connections[instances[i].pins.lowerBound + p].rawValue
                     members[n].append(id)
-                    pins.append(.init(id: id, cellID: name, name: pin.name, netID: "net-\(n)", direction: pin.direction == .input ? "input" : "output"))
+                    pins.append(.init(id: id, cellID: name, name: pin.name, netID: "net-\(n)", direction: pin.direction == .input ? .input : .output))
                 }
             }
             for p in ports.indices {
@@ -69,13 +70,13 @@ struct PhysicalLogicHandoffTests {
                 for b in 0..<ports[p].bits.count {
                     let id = "port-\(p)-\(b)"; let n = bits[ports[p].bits.lowerBound + b].rawValue
                     ids.append(id); members[n].append(id)
-                    pins.append(.init(id: id, name: id, netID: "net-\(n)", direction: ports[p].direction == .input ? "input" : "output"))
+                    pins.append(.init(id: id, name: id, netID: "net-\(n)", direction: ports[p].direction == .input ? .input : .output))
                 }
                 portPins[ports[p].id] = ids
             }
             nets = logicalNets.indices.map { .init(id: "net-\($0)", pinIDs: members[$0]) }
         }
-        let snapshot = PhysicalDesignSnapshot(topCell: "top", cells: cells, pins: pins, nets: nets)
+        let snapshot = PhysicalConnectivity(topCell: "top", cells: cells, pins: pins, nets: nets)
         let correspondence = PhysicalLogicCorrespondence(instanceIDs: instanceIDs, portPinIDs: portPins)
         let capacities = try PhysicalLogicHandoffLimits(maximumInstances: 100, maximumPins: 200, maximumNets: 100)
         let checker: any PhysicalLogicConnectivityChecking = NativePhysicalLogicConnectivityChecker()
@@ -87,7 +88,7 @@ struct PhysicalLogicHandoffTests {
         #expect(throws: PhysicalLogicHandoffError.self) { try checker.check(verified, snapshot: wrongPin, correspondence: correspondence, limits: capacities) }
         var rewired = snapshot
         let oldNet = try #require(rewired.pins[0].netID)
-        let newNet = try #require(rewired.pins.first { $0.cellID == cells[0].id && $0.direction == "output" }?.netID)
+        let newNet = try #require(rewired.pins.first { $0.cellID == cells[0].id && $0.direction == .output }?.netID)
         rewired.pins[0].netID = newNet
         for n in rewired.nets.indices {
             if rewired.nets[n].id == oldNet { rewired.nets[n].pinIDs.removeAll { $0 == rewired.pins[0].id } }
@@ -107,26 +108,26 @@ struct PhysicalLogicHandoffTests {
         let result = try await engine.execute(.init(runID: "physical-ties", sources: [.init(logicalName: "top.sv", artifact: source)],
             roots: ["top.sv"], top: "top", library: library, limits: limits(), realizationPolicy: .physicalCells))
         let verified = try await engine.load(result.receipt, limits: limits())
-        var cells: [PhysicalDesignSnapshot.Cell] = [], pins: [PhysicalDesignSnapshot.Pin] = [], nets: [PhysicalDesignSnapshot.Net] = []
+        var cells: [PhysicalConnectivity.Cell] = [], pins: [PhysicalConnectivity.Pin] = [], nets: [PhysicalConnectivity.Net] = []
         var instances: [DesignEntityID: String] = [:], portIDs: [DesignEntityID: [String]] = [:]
         try verified.mapped.withTables { logical, mapped, connections, ports, bits, _ in
             var members = [[String]](repeating: [], count: logical.count)
             for instance in mapped {
                 let cell = try verified.mapped.library.cell(at: instance.cell)
                 #expect(cell.name == "TIE" && cell.pinCount == 2)
-                instances[instance.id] = "T1"; cells.append(.init(id: "T1", master: cell.name, width: 100, height: 100))
+                instances[instance.id] = "T1"; cells.append(.init(id: "T1", master: cell.name))
                 for index in 0..<cell.pinCount {
                     let pin = try cell.pin(at: .init(index)); let net = connections[instance.pins.lowerBound + index].rawValue
-                    pins.append(.init(id: "T1/" + pin.name, cellID: "T1", name: pin.name, netID: "n\(net)", direction: "output")); members[net].append("T1/" + pin.name)
+                    pins.append(.init(id: "T1/" + pin.name, cellID: "T1", name: pin.name, netID: "n\(net)", direction: .output)); members[net].append("T1/" + pin.name)
                 }
             }
             for port in ports {
                 let id = "port-\(port.id)"; let net = bits[port.bits.lowerBound].rawValue
-                portIDs[port.id] = [id]; pins.append(.init(id: id, name: id, netID: "n\(net)", direction: "output")); members[net].append(id)
+                portIDs[port.id] = [id]; pins.append(.init(id: id, name: id, netID: "n\(net)", direction: .output)); members[net].append(id)
             }
             nets = logical.indices.map { .init(id: "n\($0)", pinIDs: members[$0]) }
         }
-        let snapshot = PhysicalDesignSnapshot(topCell: "top", cells: cells, pins: pins, nets: nets)
+        let snapshot = PhysicalConnectivity(topCell: "top", cells: cells, pins: pins, nets: nets)
         let checker = NativePhysicalLogicConnectivityChecker()
         let capacities = try PhysicalLogicHandoffLimits(maximumInstances: 2, maximumPins: 10, maximumNets: 4)
         #expect(try checker.check(verified, snapshot: snapshot, correspondence: .init(instanceIDs: instances, portPinIDs: portIDs), limits: capacities).snapshot == snapshot)
@@ -141,7 +142,7 @@ struct PhysicalLogicHandoffTests {
         let result = try await engine.execute(request(root: root, source: "module top(output y);assign y=1'b0;endmodule", realizationPolicy: .standardNetlist))
         let verified = try await engine.load(result.receipt, limits: limits())
         let portID = verified.mapped.withTables { _, _, _, ports, _, _ in ports[0].id }
-        let snapshot = PhysicalDesignSnapshot(topCell: "top", pins: [.init(id: "y", name: "y", netID: "zero", direction: "output")],
+        let snapshot = PhysicalConnectivity(topCell: "top", pins: [.init(id: "y", name: "y", netID: "zero", direction: .output)],
             nets: [.init(id: "zero", pinIDs: ["y"])])
         #expect(throws: PhysicalLogicHandoffError.unsupported("Physical handoff requires a checked physicalCells synthesis receipt")) {
             try NativePhysicalLogicConnectivityChecker().check(verified, snapshot: snapshot,

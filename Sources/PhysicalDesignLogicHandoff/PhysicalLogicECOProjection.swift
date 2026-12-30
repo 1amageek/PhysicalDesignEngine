@@ -3,10 +3,10 @@ import LogicEngineRuntime
 import LogicIR
 import LogicKernelCore
 import LogicProof
-import PhysicalDesignCore
+import PhysicalDesignModel
 
 internal enum PhysicalLogicECOProjection {
-    static func build(_ synthesis: LogicVerifiedSynthesis, candidate: PhysicalDesignSnapshot,
+    static func build(_ synthesis: LogicVerifiedSynthesis, candidate: PhysicalConnectivity,
                       correspondence: PhysicalLogicECOCorrespondence, limits: PhysicalLogicHandoffLimits,
                       context: inout LogicKernelContext) throws -> MappedGateDesign {
         try context.checkpoint()
@@ -18,7 +18,7 @@ internal enum PhysicalLogicECOProjection {
               correspondence.stateInstanceIDs.count <= limits.maximumInstances else {
             throw PhysicalLogicHandoffError.resourceLimit("ECO projection table capacity exceeded")
         }
-        guard candidate.schemaVersion == 2, candidate.topCell == synthesis.request.top,
+        guard candidate.topCell == synthesis.request.top,
               correspondence.instanceIDs.count == candidate.cells.count,
               correspondence.netIDs.count == candidate.nets.count,
               correspondence.portPinIDs.count == synthesis.original.portCount,
@@ -83,7 +83,7 @@ internal enum PhysicalLogicECOProjection {
         return matched
     }
 
-    private static func buildTables(_ synthesis: LogicVerifiedSynthesis, candidate: PhysicalDesignSnapshot,
+    private static func buildTables(_ synthesis: LogicVerifiedSynthesis, candidate: PhysicalConnectivity,
                                     correspondence: PhysicalLogicECOCorrespondence,
                                     context: inout LogicKernelContext) throws -> MappedGateDesign {
         var instanceIDs: [DesignEntityID] = [], netIDs: [DesignEntityID] = [], definitions: [LogicCellIndex] = []
@@ -153,13 +153,10 @@ internal enum PhysicalLogicECOProjection {
         }
         var used = [Bool](repeating: false, count: candidate.pins.count)
         var drivers = [MappedGateNet.Driver?](repeating: nil, count: candidate.nets.count)
-        func use(_ index: Int, cell: String?, direction: String, driver: MappedGateNet.Driver?) throws {
+        func use(_ index: Int, cell: String?, direction: PortDirection, driver: MappedGateNet.Driver?) throws {
             try context.charge(.workUnits)
             let pin = candidate.pins[index]
-            let correctDirection = pin.direction.utf8.elementsEqual(direction.utf8) { actual, expected in
-                actual == expected || (actual >= 65 && actual <= 90 && actual + 32 == expected)
-            }
-            guard !used[index], pin.cellID == cell, correctDirection else {
+            guard !used[index], pin.cellID == cell, pin.direction == direction else {
                 throw PhysicalLogicHandoffError.logicalMismatch("Candidate pin identity, direction or exclusive ownership differs")
             }
             used[index] = true
@@ -189,7 +186,7 @@ internal enum PhysicalLogicECOProjection {
                     }
                 }
                 guard let matched else { throw PhysicalLogicHandoffError.logicalMismatch("Missing exact actual-cell pin") }
-                try use(matched, cell: physical.id, direction: pin.direction == .input ? "input" : "output",
+                try use(matched, cell: physical.id, direction: pin.direction == .input ? .input : .output,
                     driver: pin.direction == .output ? .instanceOutput(.init(index), .init(offset)) : nil)
                 connections.append(.init(pinNets[matched]))
             }
@@ -206,7 +203,7 @@ internal enum PhysicalLogicECOProjection {
                 var connections: [MappedNetIndex] = []; connections.reserveCapacity(physicalPins.count)
                 for id in physicalPins {
                     let pin = try pinIndex(id)
-                    try use(pin, cell: nil, direction: port.direction == .input ? "input" : "output",
+                    try use(pin, cell: nil, direction: port.direction == .input ? .input : .output,
                             driver: port.direction == .input ? .input : nil)
                     connections.append(.init(pinNets[pin]))
                 }

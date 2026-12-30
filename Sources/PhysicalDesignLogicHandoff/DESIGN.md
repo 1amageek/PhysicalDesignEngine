@@ -22,7 +22,7 @@ positions, pin shapes or cell function are inferred or fabricated.
 | [Package](../../DESIGN.md) | parent | Physical boundary | Host handoff | Logical check only |
 | [CheckedCandidatePersistence](CheckedCandidatePersistence/DESIGN.md) | child | Atomic checked candidate export/reload | Exact standard source/proof artifact handoff | Raw references are not verified owners |
 | [WholeCandidateFlow](WholeCandidateFlow/DESIGN.md) | child | Actual whole-candidate Native producer and complete Timing/Native source join | Separate electrical-source/rail/time authority | No whole seal on unproved internal-output premises |
-| [PhysicalDesignCore](../PhysicalDesignCore/DESIGN.md) | depends on | PhysicalDesignSnapshot | Supplied physical state | Geometry requires independent admission |
+| [Package state](../../DESIGN.md#state) | depends on | PhysicalState and process masters | `PhysicalConnectivity` derives the signal connections of one state | Geometry requires independent admission |
 | [Runtime](../../../LogicEngine/Sources/LogicEngineRuntime/DESIGN.md) | depends on | LogicVerifiedSynthesis | Checked baseline actual cells | Legacy artifacts cannot construct this owner |
 | [LogicProof](../../../LogicEngine/Sources/LogicProof/DESIGN.md) | depends on | LogicEquivalenceProblem, check, independent RUP recheck | Candidate functional proof | Inconclusive never grants acceptance; proof owners remain exact |
 | [STA PreparedExecution](../../../TimingEngine/Sources/STAEngine/PreparedExecution/DESIGN.md) | depends on | PreparedSTAExecution checked design binding, STASourceEvidenceValidating | Exact candidate and saved strict timing evidence | Input-reference digests do not substitute for checked parsed connectivity |
@@ -61,15 +61,14 @@ Typed mismatch, unsupported and resource-limit failures. Caller-selected positiv
 limits bound instance, pin and net counts before table allocation. The baseline
 checker performs no search or implicit repair. ECO admission composes bounded
 existing SAT search and independent proof rechecking using the same kernel budget.
-Neither operation repairs a candidate. Geometry fields are retained but not
-traversed or certified.
+Neither operation repairs a candidate. The connectivity value has no
+geometry, so nothing about positions or shapes is certified.
 
 ## Verification and Change Impact
 PhysicalLogicHandoffTests checks source/save/reload followed by exact physical
 connectivity admission; wrong master, pin rewiring, missing correspondence and
 resource exhaustion fail. Runtime owns functional proof and physical owners own
-source-bound geometry/view validation. These existing operations add no direct
-Core dependency; electrical composition is owned by the
+source-bound geometry/view validation. Electrical composition is owned by the
 [WholeCandidateFlow child](WholeCandidateFlow/DESIGN.md).
 
 ## Exact LogicEngine Retirement Adoption
@@ -143,105 +142,6 @@ refusals, FF/latch control semantics and resource/cancellation failures. Existin
 `PhysicalLogicHandoffTests` continues to own unchanged baseline admission. This
 lower operation does not certify geometry, characterized timing, PEX, DRC, LVS,
 process qualification, release or the final same-candidate ECO feedback loop.
-
-## Native CTS Candidate Consumption
-
-The existing ECO checker also consumes actual Native CTS outputs. Original checked
-RTL, actual library functions, canonical state/port identities and total candidate
-correspondence remain authoritative. Per-FF physical buffer branches are retained
-and the lower derived clock lineage/proof contracts normalize only their logical
-clock action; simulation still evaluates physical carriers and local edges.
-
-```text
-checked RTL / actual Liberty / explicit TT process scope -> exact initial physical correspondence
-    -> Native CTS stage with source geometry and explicit PWL/RC profile
-    -> persisted candidate -> existing ECO projection and equivalence checker
-    -> independent RUP recheck / exact candidate binding
-    -> same saved candidate / source-coefficient pre-route star RC
-    -> strict TT STA / saved result replay / explicit normal-power STA binding
-```
-
-`NativeCTSLogicEquivalenceTests` owns primary-clock and derived-inversion CTS,
-source-bound buffer functions, wrong clock roots/functions/edges, saved/reloaded
-candidate binding and rejection evidence. Both actual API and bound built CLI run
-the primary and derived cases. The primary PORT-use preservation check applies only
-to the primary root; a derived internal-cell root has no top-level PORT.
-The retained CLI producer has separate primary and derived test wrappers over the
-same complete validation body. Each run uses an explicit 180-second child deadline
-and a 240-second outer test profile; prior two-case CTS API/CLI runs took 74.855
-and 69.213 seconds respectively. No kernel work or numerical allowance changes.
-The CLI candidate independently rejects duplicate exact qualified conductor
-footprints on the same net/layer before downstream use. This assertion observes
-published geometry rather than repeating the generated-route normalization owner.
-
-A fresh `native-cts-cli-9` cohort retains each actual-cts request/result and exact
-JSON/DEF artifacts. Its two saved candidates feed four fresh source-adoption
-subjects, new-manifest checked Logic baselines, then four independent routing and
-RUP/save/reload validations. Earlier CTS/routing/PEX evidence remains historical;
-changed conductor inventories require fresh downstream extraction and timing.
-No hand-authored clock tree substitutes
-for the Native producer. Selected source profiles disclose all omitted process
-rules and fixture RC assumptions; functional proof is separate from physical
-qualification and same-candidate PEX/STA/DRC/LVS gates.
-
-The selected fixture's PDK device inventory is a projection of the checked actual
-Liberty library's standard-cell names and validated functional pin tables. Terminal
-ordinals preserve those tables, directions preserve actual input/output semantics,
-and an FF control pin is marked as clock from the validated state definition.
-The same device IDs bind the existing LEF and Liberty views. This inventory does
-not declare transistor models, SPICE subcircuits, extraction recognition or PG
-terminal semantics; actual PG metal remains owned by the retained physical source.
-
-The request-seven baseline registers one exact Liberty `ArtifactReference` and one
-TT manifest before synthesis and retains an explicit `LogicOperatingProcessScope`
-without requesting a baseline STA measurement. The Physical and Logic consumers
-share those same references, rather than re-registering equal bytes under another
-descriptor.
-The manifest explicitly binds its Liberty asset and view to `tt`, with observed
-`tt_025C_1v80` source conditions. Every selected cell, including later CTS buffers,
-has caller-declared VPWR/VPB = one and VGND/VNB = zero, with the exact retained
-primary-power/ground and nwell/pwell source PG types. These conditional functional
-premises do not measure physical supply delivery.
-
-After each actual API/CLI candidate is saved and read back, the test independently
-builds its Physical-name signal graph and invokes the existing
-[explicit STA binding contract](#explicit-normal-power-sta-binding). The existing
-LegalPlacement source-coefficient projection generates a pre-route star network
-from that exact snapshot and the retained li1 sheet-resistance/area/edge-capacitance
-facts. Its technology asset, TT corner, profile, snapshot digest and finite budget
-are retained. A separately identified caller external load at each output PORT
-is equal to the retained dfxtp D-pin capacitance; it is an explicit test load,
-not a measurement of an external circuit or a second library pin load.
-Canonical SPEF preserves terminal identities. Actual propagated primary clocks,
-all five check kinds, all four explicit PG conditions, strict source evidence and
-its bounded replay bind the saved STA result to the already-proved candidate.
-The original CTS analytical extraction model, numerical profile and geometry are
-unchanged. The additive STA network is source-coefficient **pre-route** prediction;
-it is not routed extraction, process qualification or postroute timing closure.
-
-The fixture's caller spacing floor is 140 DBU. The router applies the maximum of
-that caller floor and each retained source rule, preserving li1's 170 DBU and
-met1's 140 DBU source spacing. The former uniform caller floors of 170 and 190 DBU
-cannot provide legal access through the actual macro PORT/OBS corridor; their raw
-refusal receipts are retained. The 190 DBU floor is also an explicit refusal profile.
-Distinct manual top-port rectangles use one flat source-port ordinal with a 500 DBU
-pitch and 200 DBU height. The primary clock rectangle is centered at the retained
-li1 track x = 16790 DBU, and every other top PORT is centered at the retained li1
-track x = 17710 DBU. The full source-width wire cap must fit inside every actual
-200 DBU PORT, checked against the retained track table and source WIDTH before
-CTS. The primary source electrode faces derive from that same retained rectangle.
-The former 50 DBU adjacent-port gap remains an explicit refusal regression.
-These placements and caller bounds do not change source tracks, WIDTH or spacing
-laws, or waive existing-material checks.
-
-The current request selects `sourceRoutingWidthPolicy: .sourceDefault`: generated
-ordinary CTS wires use each actual layer's declared WIDTH, li1 170 DBU and met1
-140 DBU. The scalar 170 remains present for the explicit `.uniform` refusal profile;
-it never replaces a source default. The legacy clock-model-v2 test still uses the
-current request schema and width policy, preserving the model's raw version and
-digest independently. Saved JSON segment widths and shared DEF-reader footprints
-are checked against the same source-default geometry. This verifies standard
-output/readback, not Native DEF intake or process qualification.
 
 ## Explicit Normal-Power STA Binding
 

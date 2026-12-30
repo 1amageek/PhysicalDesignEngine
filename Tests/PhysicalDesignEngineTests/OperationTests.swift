@@ -1,0 +1,164 @@
+import Foundation
+import PhysicalDesignCLISupport
+import PhysicalDesignConstruction
+import PhysicalDesignEngine
+import PhysicalDesignModel
+import PhysicalDesignPublication
+import Synchronization
+import Testing
+
+@Suite struct OperationTests {
+    private struct Injected: Error {}
+
+    @Test func floorplanGridCheckExportAndImport() async throws {
+        try await Project.with { project in
+            let floorplan = await project.engine().execute(try project.floorplan("fp"))
+            #expect(floorplan.status == .completed, "\(floorplan)")
+            let base = try #require(floorplan.revision)
+            #expect(floorplan.valueOrigins.map(\.field) == ["parameters.tracks"])
+
+            let grid = await project.engine().execute(try project.grid("pg", base: base))
+            #expect(grid.status == .completed, "\(grid)")
+            let revision = try #require(grid.revision)
+
+            let check = await project.engine().execute(try project.request("check", .check(base: revision, .init(checks: [.supplyConnection, .shorts]))))
+            #expect(check.status == .completed)
+            #expect(check.publication == .none)
+            #expect(check.checks.map(\.name.rawValue).sorted() == ["shorts", "supplyConnection"])
+            #expect(check.checks.allSatisfy { $0.outcome == .satisfied })
+
+            let export = await project.engine().execute(try project.request("def", .export(base: revision, .def)))
+            let output = try #require(export.output, "\(export)")
+            let source = try project.write("import.def", project.store.object(output.object))
+            let domain = PhysicalState.Domain(name: "core", region: Project.core, pinNets: Project.pinNets)
+            let restored = await project.engine().execute(try project.request("import", .importDEF(.init(
+                source: source, core: Project.core, tapRule: .init(master: "TAP", distance: 1200), domains: [domain],
+                supplySources: project.supplySources(of: revision)))))
+            #expect(restored.status == .completed, "\(restored)")
+            #expect(try project.state(restored.revision).supplyNets == project.state(revision).supplyNets)
+        }
+    }
+
+    @Test func repeatedRunReturnsTheRecordedOutcomeAndRevisionsDoNotDependOnTheRun() async throws {
+        try await Project.with { project in
+            let first = await project.engine().execute(try project.floorplan("a"))
+            #expect(await project.engine().execute(try project.floorplan("a")) == first)
+            let other = await project.engine().execute(try project.floorplan("b"))
+            #expect(other.revision == first.revision)
+            let conflict = await project.engine().execute(try project.floorplan("a") { $0.reportLimit = 3 })
+            #expect(conflict.refusal?.code == "run_identity_conflict")
+        }
+    }
+
+    @Test func refusalsStateTheirReasonAndPublishNothing() async throws {
+        try await Project.with { project in
+            func expect(_ reason: Refusal.Reason, _ code: String, _ request: PhysicalDesignRequest) async {
+                let result = await project.engine().execute(request)
+                #expect(result.status == .blocked && result.publication == .none && result.revision == nil)
+                #expect(result.refusal?.reason == reason && result.refusal?.code == code, "\(result)")
+                #expect(result.refusal?.reason == .inputContract || result.refusal?.suggestedActions == [])
+            }
+            await expect(.unsupportedOperation, "unsupported_operation", try project.request("r1", .unavailable(.placement)))
+            await expect(.inputContract, "input_identity", try project.floorplan("r2") { $0.design.netlist.byteCount += 1 })
+            await expect(.inputContract, "input_path", try project.floorplan("r3") { $0.design.netlist.path = "../x.v" })
+            await expect(.inputContract, "unknown_asset", try project.floorplan("r4") { $0.process.technology = "other" })
+            await expect(.exhaustedLimit, "exhausted_limit", try project.floorplan("r5") { $0.limits.work = 3 })
+            await expect(.inputContract, "unknown_base", try project.request("r6", .check(base: ObjectID(of: Data()), .init(checks: [.shorts]))))
+            await expect(.infeasible, "tap_distance", try project.floorplan("r7", tapDistance: 40))
+            await expect(.inputContract, "invalid_run_name", try project.floorplan("../r8"))
+            await expect(.inputContract, "invalid_limit", try project.floorplan("r10") { $0.limits.seconds = 0 })
+            await expect(.violatedCheck, "check_not_evaluated", try project.floorplan("r11") { $0.requiredChecks = [.wellSupply] })
+            let base = try #require(await project.engine().execute(try project.floorplan("base")).revision)
+            await expect(.inputContract, "repeated_check", try project.request("r12", .check(base: base, .init(checks: []))))
+            await expect(.inputContract, "report_limit", try project.request("r13", .export(base: base, .def)) { $0.reportLimit = 1 })
+            await expect(.inputContract, "required_checks", try project.request("r14", .export(base: base, .def)) { $0.requiredChecks = [.shorts] })
+            // Rails wider than a row touch each other. The checker rejects the constructed state.
+            await expect(.violatedCheck, "violated_check", try project.grid("r9", base: base, railWidth: 1100))
+        }
+    }
+
+    @Test func cancelledRunIsRecorded() async throws {
+        try await Project.with { project in
+            let request = try project.floorplan("c")
+            let task = Task { () -> PhysicalDesignResult in
+                while !Task.isCancelled { await Task.yield() }
+                return await project.engine().execute(request)
+            }
+            task.cancel()
+            let result = await task.value
+            #expect(result.status == .cancelled && result.publication == .none)
+            #expect(await project.engine().execute(request) == result)
+        }
+    }
+
+    @Test func storageFaultIsNeverReportedAsASuccess() async throws {
+        try await Project.with { project in
+            let count = Mutex(0)
+            let complete = await project.engine { _, _ in count.withLock { $0 += 1 } }.execute(try project.floorplan("probe"))
+            let total = count.withLock { $0 }
+            for fault in stride(from: 0, to: total, by: 3) {
+                let position = Mutex(0)
+                let request = try project.floorplan("f\(fault)")
+                let failed = await project.engine { _, _ in
+                    if position.withLock({ value in defer { value += 1 }; return value == fault }) { throw Injected() }
+                }.execute(request)
+                // Objects exist already, so a later run has fewer steps and can finish before the fault.
+                #expect(failed.status == .failed && failed.publication != .committed || failed.revision == complete.revision)
+                #expect(await project.engine().execute(request).revision == complete.revision)
+            }
+        }
+    }
+
+    @Test func requestsWithUnknownFieldsAreRefused() async throws {
+        try await Project.with { project in
+            let data = try JSONEncoder().encode(try project.floorplan("x"))
+            #expect(try PhysicalDesignEngine.request(from: data) == project.floorplan("x"))
+            func code(_ change: (inout [String: Any]) -> Void) throws -> (String, String)? {
+                var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+                change(&object)
+                do {
+                    _ = try PhysicalDesignEngine.request(from: JSONSerialization.data(withJSONObject: object))
+                    return nil
+                } catch let refusal as Refusal { return (refusal.code, refusal.subject) }
+            }
+            #expect(try code { $0["priority"] = 1 } ?? ("", "") == ("unknown_field", "priority"))
+            #expect(try code { object in
+                var parameters = object["parameters"] as? [String: Any] ?? [:]
+                parameters["effort"] = NSNull()
+                object["parameters"] = parameters
+            } ?? ("", "") == ("unknown_field", "parameters.effort"))
+            #expect(try code { $0["limits"] = nil } ?? ("", "") == ("invalid_request", "limits"))
+            #expect(try code { $0["reportLimit"] = 0 } ?? ("", "") == ("invalid_limit", "reportLimit"))
+            #expect(try code { $0["schemaVersion"] = 9 }?.0 == "invalid_request")
+            // The parameters of an unavailable operation are not examined.
+            var placement = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            placement["operation"] = "placement"
+            let decoded = try PhysicalDesignEngine.request(from: JSONSerialization.data(withJSONObject: placement))
+            #expect(decoded.operation == .unavailable(.placement))
+        }
+    }
+
+    @Test func commandAndEngineReturnTheSameResult() async throws {
+        try await Project.with { project in
+            let request = try project.floorplan("same")
+            let file = project.root.appending(path: "request.json")
+            try JSONEncoder().encode(request).write(to: file)
+            let command = await PhysicalDesignCommand().run(["--request", file.path, "--project-root", project.root.path])
+            #expect(command.exitCode == 0)
+            // The engine of the test uses another store, so it executes the request again.
+            let result = await project.engine().execute(request)
+            #expect(command.output == (try PhysicalDesignEngine.data(of: result)) + Data("\n".utf8))
+        }
+    }
+
+    @Test(arguments: [
+        (["--plan"], "unknown_option"), (["--request"], "option_value"), (["--request", "a", "--request", "b"], "option_value"),
+        ([], "missing_option"), (["--request", "/nowhere/request.json", "--project-root", "/nowhere"], "unreadable_request"),
+    ])
+    func unusableInvocationsRunNothing(_ arguments: [String], _ code: String) async throws {
+        let outcome = await PhysicalDesignCommand().run(arguments)
+        let object = try #require(try JSONSerialization.jsonObject(with: outcome.output) as? [String: Any])
+        #expect(outcome.exitCode == 1)
+        #expect((object["refusal"] as? [String: Any])?["code"] as? String == code)
+    }
+}

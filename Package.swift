@@ -12,54 +12,75 @@ let logicDesignDependency: Package.Dependency = .package(
 )
 
 let pdkKitDependency: Package.Dependency = .package(url: "https://github.com/1amageek/PDKKit.git",
-    revision: "8879f07079057e24e9e8521ed2c706ccedd877f8"
+    revision: "a0ff2e828bb3501aee1c55f32fa6cf425deeadf9"
 )
 
 let swiftMaskDataDependency: Package.Dependency = .package(
     url: "https://github.com/1amageek/swift-mask-data.git",
-    revision: "4d6f160e405707220589ea0fcbf71c959204b610"
+    revision: "236d749f66a37c0ddecf28a0fcacbe2728c8e6c4"
 )
 
 let package = Package(
     name: "PhysicalDesignEngine",
     platforms: [.macOS("27.0")],
     products: [
+        .library(name: "PhysicalDesignEngine", targets: ["PhysicalDesignEngine", "PhysicalDesignModel", "PhysicalDesignConstruction",
+                                                         "PhysicalDesignInterchange", "PhysicalDesignPublication"]),
         .library(name: "PhysicalDesignLogicHandoff", targets: ["PhysicalDesignLogicHandoff"]),
-        .library(name: "PhysicalDesignCore", targets: ["PhysicalDesignCore"]),
-        .library(name: "FloorplanEngine", targets: ["FloorplanEngine"]),
-        .library(name: "PlacementEngine", targets: ["PlacementEngine"]),
-        .library(name: "CTSEngine", targets: ["CTSEngine"]),
-        .library(name: "RoutingEngine", targets: ["RoutingEngine"]),
-        .library(name: "PhysicalECO", targets: ["PhysicalECO"]),
-        .library(name: "PhysicalDFM", targets: ["PhysicalDFM"]),
-        .library(name: "PhysicalDesignEngine", targets: ["PhysicalDesignEngine"]),
         .library(name: "PhysicalDesignCLISupport", targets: ["PhysicalDesignCLISupport"]),
         .executable(name: "physical-design", targets: ["PhysicalDesignCLI"]),
     ],
     dependencies: [
         .package(url: "https://github.com/1amageek/swift-osdi.git", exact: "2.0.0"),
-        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "ee9e0d1de4f09f86b1d8218b7f1c2fd6c346f15b"),
+        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "22af0f511bc502eb7f7231cb144c9576e3554341"),
         circuiteFoundationDependency,
         logicDesignDependency,
         pdkKitDependency,
         swiftMaskDataDependency,
         .package(url: "https://github.com/1amageek/CoreSpice.git", revision: "1c60e695ea2e98baedae1de844c28d7ffc620b99"),
-        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "ea504ca629048114524298476e2129914ea8fcf9"),
-        .package(url: "https://github.com/1amageek/DRCEngine.git", revision: "3bf2a6bca3f94fa752d80d47b741c960b2023c34"),
-        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "47240713861b8711d1e15529139afd32ec3ac707"),
-        .package(url: "https://github.com/1amageek/semiconductor-layout.git", revision: "0f0d5d556e8c130fbfeb2f8d427d8915b2823aa5"),
+        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "f9945f9b41ff1be46973df6a7532c1ab5d430ea4"),
+        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "9e12e01d7cc8341c6e99ad6ccd2d46eac715a6c1"),
     ],
     targets: [
         .target(name: "PhysicalDesignModel"),
         .target(name: "PhysicalDesignChecks", dependencies: ["PhysicalDesignModel"]),
         .target(name: "PhysicalDesignConstruction", dependencies: ["PhysicalDesignModel"]),
         .target(name: "PhysicalDesignPublication"),
+        .target(name: "PhysicalDesignInterchange", dependencies: [
+            "PhysicalDesignModel",
+            .product(name: "DEF", package: "swift-mask-data"),
+            .product(name: "GDSII", package: "swift-mask-data"),
+            .product(name: "LEF", package: "swift-mask-data"),
+            .product(name: "LayoutIR", package: "swift-mask-data"),
+            .product(name: "OASIS", package: "swift-mask-data"),
+            .product(name: "TechIR", package: "swift-mask-data"),
+        ]),
+        .target(name: "PhysicalDesignEngine", dependencies: [
+            "PhysicalDesignModel", "PhysicalDesignChecks", "PhysicalDesignConstruction", "PhysicalDesignInterchange",
+            "PhysicalDesignPublication",
+            .product(name: "LEF", package: "swift-mask-data"),
+            .product(name: "PDKCore", package: "PDKKit"),
+        ]),
+        .target(name: "PhysicalDesignCLISupport", dependencies: ["PhysicalDesignEngine", "PhysicalDesignModel", "PhysicalDesignPublication"]),
+        .executableTarget(name: "PhysicalDesignCLI", dependencies: ["PhysicalDesignCLISupport"]),
         .target(name: "PhysicalDesignTestSupport", dependencies: ["PhysicalDesignModel"], path: "Tests/PhysicalDesignTestSupport"),
         .testTarget(name: "PhysicalDesignChecksTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks", "PhysicalDesignTestSupport"]),
         .testTarget(name: "PhysicalDesignConstructionTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks",
             "PhysicalDesignConstruction", "PhysicalDesignTestSupport"]),
         .testTarget(name: "PhysicalDesignPublicationTests", dependencies: ["PhysicalDesignPublication"]),
-        .target(name: "PhysicalDesignLogicHandoff", dependencies: ["PhysicalDesignCore",
+        .testTarget(name: "PhysicalDesignInterchangeTests", dependencies: [
+            "PhysicalDesignInterchange", "PhysicalDesignModel", "PhysicalDesignTestSupport",
+            .product(name: "GDSII", package: "swift-mask-data"),
+            .product(name: "LayoutIR", package: "swift-mask-data"),
+            .product(name: "OASIS", package: "swift-mask-data"),
+        ]),
+        .testTarget(name: "PhysicalDesignEngineTests", dependencies: [
+            "PhysicalDesignCLISupport", "PhysicalDesignEngine", "PhysicalDesignModel", "PhysicalDesignConstruction",
+            "PhysicalDesignInterchange", "PhysicalDesignPublication",
+            .product(name: "PDKCore", package: "PDKKit"),
+            .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
+        ]),
+        .target(name: "PhysicalDesignLogicHandoff", dependencies: ["PhysicalDesignModel", "PhysicalDesignPublication",
             .product(name: "CoreSpice", package: "CoreSpice"),
             .product(name: "CoreSpiceIO", package: "CoreSpice"),
             .product(name: "PEXCore", package: "PEXEngine"),
@@ -72,10 +93,10 @@ let package = Package(
             .product(name: "LogicEngineRuntime", package: "LogicEngine"),
             .product(name: "LogicIR", package: "LogicDesign"),
             .product(name: "LogicKernelCore", package: "LogicDesign"),
-                .product(name: "LogicDesignSerialization", package: "LogicDesign"),
+            .product(name: "LogicDesignSerialization", package: "LogicDesign"),
             .product(name: "CircuiteFoundation", package: "CircuiteFoundation")], exclude: ["DESIGN.md", "CheckedCandidatePersistence/DESIGN.md", "WholeCandidateFlow/DESIGN.md"],
             swiftSettings: [.enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LifetimeDependence")]),
-        .testTarget(name: "PhysicalLogicHandoffTests", dependencies: ["PhysicalDesignLogicHandoff", "PhysicalDesignCore",
+        .testTarget(name: "PhysicalLogicHandoffTests", dependencies: ["PhysicalDesignLogicHandoff", "PhysicalDesignModel", "PhysicalDesignPublication", "PhysicalDesignTestSupport",
             .product(name: "CoreSpice", package: "CoreSpice"),
             .product(name: "CoreSpiceIO", package: "CoreSpice"),
             .product(name: "OSDIContracts", package: "swift-osdi"),
@@ -95,85 +116,5 @@ let package = Package(
             .product(name: "LogicEngineRuntime", package: "LogicEngine"),
             .product(name: "CircuiteFoundationCrypto", package: "CircuiteFoundation"),
             .product(name: "LogicIR", package: "LogicDesign")], resources: [.copy("Fixtures")]),
-        .target(
-            name: "PhysicalDesignCore",
-            dependencies: [
-                .product(name: "TimingCore", package: "TimingEngine"),
-                .product(name: "STAEngine", package: "TimingEngine"),
-                .product(name: "PEXNative", package: "PEXEngine"),
-                .product(name: "PEXCore", package: "PEXEngine"),
-                .product(name: "PEXParsers", package: "PEXEngine"),
-                .product(name: "DRCNative", package: "DRCEngine"),
-                .product(name: "DRCCore", package: "DRCEngine"),
-                .product(name: "CoreSpice", package: "CoreSpice"),
-                .product(name: "LayoutCore", package: "semiconductor-layout"),
-                .product(name: "LayoutTech", package: "semiconductor-layout"),
-                .product(name: "LayoutVerify", package: "semiconductor-layout"),
-                .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
-                .product(name: "CircuiteFoundationCrypto", package: "CircuiteFoundation"),
-                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
-                .product(name: "CircuiteFoundationFileSystem", package: "CircuiteFoundation"),
-                .product(name: "LogicIR", package: "LogicDesign"),
-                .product(name: "LogicDesignSerialization", package: "LogicDesign"),
-                .product(name: "PDKCore", package: "PDKKit"),
-                .product(name: "LEF", package: "swift-mask-data"),
-                .product(name: "DEF", package: "swift-mask-data"),
-                .product(name: "MaskGeometry", package: "swift-mask-data")
-            ],
-            exclude: ["DESIGN.md", "TechnologyConstraints/DESIGN.md", "ProcessInputs/DESIGN.md", "MasterGeometry/DESIGN.md", "ProcessGeometry/DESIGN.md", "LegalPlacement/DESIGN.md", "RoutingGeometry/DESIGN.md", "RoutingSourceAdoption/DESIGN.md", "ClockTreeSynthesis/DESIGN.md", "StandardLayoutExport/DESIGN.md", "RepairMeasurement/DESIGN.md", "DEFImport/DESIGN.md"]
-        ),
-        .target(
-            name: "FloorplanEngine",
-            dependencies: ["PhysicalDesignCore"]
-        ),
-        .target(
-            name: "PlacementEngine",
-            dependencies: ["PhysicalDesignCore"]
-        ),
-        .target(
-            name: "CTSEngine",
-            dependencies: ["PhysicalDesignCore"]
-        ),
-        .target(
-            name: "RoutingEngine",
-            dependencies: ["PhysicalDesignCore"]
-        ),
-        .target(
-            name: "PhysicalECO",
-            dependencies: ["PhysicalDesignCore"]
-        ),
-        .target(
-            name: "PhysicalDFM",
-            dependencies: ["PhysicalDesignCore"]
-        ),
-        .target(
-            name: "PhysicalDesignEngine",
-            dependencies: ["PhysicalDesignCore", "FloorplanEngine", "PlacementEngine", "CTSEngine", "RoutingEngine", "PhysicalECO", "PhysicalDFM"]
-        ),
-        .target(
-            name: "PhysicalDesignCLISupport",
-            dependencies: ["PhysicalDesignCore", "PhysicalDesignEngine"]
-        ),
-        .executableTarget(
-            name: "PhysicalDesignCLI",
-            dependencies: ["PhysicalDesignCLISupport"]
-        ),
-        .testTarget(
-            name: "PhysicalDesignEngineTests",
-            dependencies: [
-                "PhysicalDesignCore",
-                .product(name: "CircuiteFoundation", package: "CircuiteFoundation"),
-                .product(name: "CircuiteFoundationFoundation", package: "CircuiteFoundation"),
-                "FloorplanEngine",
-                "PlacementEngine",
-                "CTSEngine",
-                "RoutingEngine",
-                "PhysicalECO",
-                "PhysicalDFM",
-                "PhysicalDesignEngine",
-                "PhysicalDesignCLISupport"
-            ],
-            resources: [.copy("../../Fixtures")]
-        ),
     ]
 )

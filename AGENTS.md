@@ -2,7 +2,7 @@
 
 ## Goal
 
-Implement floorplan, placement, cts, routing, eco, antenna repair and dfm mutation contracts.
+Implement the operations of SPEC.md.
 
 ## Required boundaries
 
@@ -13,7 +13,8 @@ Implement floorplan, placement, cts, routing, eco, antenna repair and dfm mutati
 - Do not add `@unchecked Sendable`, `DispatchQueue` or `EventLoopFuture`.
 - Use actor only for ordered or suspending state; use Mutex for short in-memory critical sections.
 - Do not import Xcircuite or circuit-studio.
-- Preserve the direct Foundation request/result and artifact provenance contract.
+- Keep PhysicalDesignChecks independent of every constructor.
+- Publish only through PhysicalDesignPublication.
 - Treat unavailable semantics as blocked, not passed.
 - Do not invoke external placers or routers; EDAInteroperability owns them.
 - Keep tool qualification and production eligibility in ToolQualification and host flow policy.

@@ -35,7 +35,7 @@ a cell name, a source count or a raw receipt cannot substitute for that check.
 |---|---|---|---|
 | [Handoff](../DESIGN.md) | parent | Existing assessment and prepared-STA admission | Signal/Bool-PG binding does not prove full SPICE, numeric rails or setup |
 | [CheckedCandidatePersistence](../CheckedCandidatePersistence/DESIGN.md) | sibling | Actual candidate reload and independently rechecked proof | No raw manifest-to-owner promotion |
-| [PhysicalDesignCore](../../PhysicalDesignCore/DESIGN.md) | depends on | Exact supplied snapshot/process state | Geometry/PG delivery is not inferred from logical normal-power conditions |
+| [Package state](../../../DESIGN.md#state) | depends on | Exact candidate connectivity | Geometry/PG delivery is not inferred from logical normal-power conditions |
 | [Timing SourceFamilies](../../../../TimingEngine/Sources/STAEngine/NativeExecution/ConservativeCoupling/SourceFamilies/DESIGN.md) | depends on | Checked context and private-init jointSlice | Required published revision is `d6d0bec0ee5b97a25687ad0db02e127b6d3a9df0`; older local/public pins need explicit adoption |
 | [Timing PreparedExecution](../../../../TimingEngine/Sources/STAEngine/PreparedExecution/DESIGN.md) | depends on | Revalidated source context, exact process/observed characterization | Selected numeric voltage/temperature must be present; no inferred default |
 | [Core Native Flow](../../../../CoreSpice/Sources/CoreSpice/NativeExecution/PrescribedVoltageFlow/DESIGN.md) | depends on | Actual private-init conditional result and borrowed complete scope | Published Core revision `40eefa8efe9960def7d7151298e96f898cbebab2`; no family nonemptiness or Physical seal supplied by Core |

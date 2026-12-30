@@ -1,43 +1,42 @@
 # PhysicalDesignEngine
 
-PhysicalDesignEngine defines and executes floorplanning, placement, CTS, routing,
-physical ECO, and DFM operations over database-independent physical-design state.
+PhysicalDesignEngine constructs the physical implementation of a mapped gate-level
+design. The caller supplies every design decision. The package computes, checks the
+stored result with a module that does not share code with the constructors, and
+publishes an immutable revision or states why there is none.
 
-## Responsibility
+## State
 
-| PhysicalDesignEngine owns | PhysicalDesignEngine does not own |
+| Operation | State |
 |---|---|
-| Physical-design IR, transformations, validation, and diagnostics | Canonical DesignDatabase persistence |
-| Floorplan, placement, CTS, routing, ECO, antenna, density, and fill semantics | Layout format codecs or signoff DRC/LVS policy |
-| Native construction and its checks | External OpenROAD process execution, owned by EDAInteroperability |
-| Raw execution evidence and review packets | Workspace orchestration or human approval |
+| `floorplan`, `powerGrid`, `check`, `import`, `export` | Implemented |
+| `placement`, `clockTree`, `globalRouting`, `detailedRouting`, `eco`, `antennaRepair`, `hotspotRepair`, `fill`, `redundantVia` | Refused with `unsupportedOperation` |
 
-The current implementation does not meet the [specification](SPEC.md). A completed
-result does not show that a design is free of shorts or rule violations. See the
-[status](GOAL_STATUS.md) before using a result.
+The package cannot complete a design yet. [GOAL_STATUS.md](GOAL_STATUS.md) lists each
+requirement.
 
-## Public products
+## Products
 
-| Product group | Role |
+| Product | Role |
 |---|---|
-| `PhysicalDesignCore` | Portable physical state and contracts |
-| Floorplan/placement/CTS/routing products | Domain transformations |
-| `PhysicalECO`, `PhysicalDFM` | ECO and manufacturability operations |
-| `PhysicalDesignLogicHandoff` | Logic, timing, and extraction handoff for exact candidates |
-| `PhysicalDesignEngine` | High-level composition |
-| `PhysicalDesignCLISupport`, `physical-design` | CLI surfaces |
+| `PhysicalDesignEngine` | Typed operations and their result |
+| `physical-design`, `PhysicalDesignCLISupport` | The same operations as a command |
+| `PhysicalDesignLogicHandoff` | Functional, timing and extraction binding of an exact candidate |
 
-## Start here
+## Start
 
 ```bash
-swift build
-swift run physical-design --help
+swift build --product physical-design
+python3 Fixtures/run.py "$(swift build --show-bin-path)/physical-design" <new directory>
 ```
 
-## Documentation
+## Documents
 
-- [Detailed physical-design reference](docs/reference.md)
-- [Design](DESIGN.md)
-- [Specification](SPEC.md)
-- [Status against the specification](GOAL_STATUS.md)
-- [Implementation plan](IMPLEMENTATION_PLAN.md)
+| Document | Content |
+|---|---|
+| [SPEC.md](SPEC.md) | Requirements |
+| [DESIGN.md](DESIGN.md) | How the package meets them |
+| [INTERFACES.md](INTERFACES.md) | Every operation, field, check and status |
+| [GOAL_STATUS.md](GOAL_STATUS.md) | State of each requirement |
+| [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) | Order of the work |
+| [ACCEPTANCE_PROFILE.md](ACCEPTANCE_PROFILE.md) | Draft of the designs and limits for acceptance |

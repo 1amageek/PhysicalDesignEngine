@@ -1,17 +1,18 @@
 import LogicEngineRuntime
 import LogicKernelCore
-import PhysicalDesignCore
+import PhysicalDesignPublication
 
+/// Stores an assessed candidate and reconstructs its assessment from the stored bytes.
 public protocol PhysicalLogicCheckedCandidatePersisting: Sendable {
-    func persist(_ assessment: PhysicalLogicECOAssessment, candidateReference: PhysicalDesignReference,
-                 store: any PhysicalDesignArtifactStore, runID: String, relativeDirectory: String,
-                 limits: PhysicalLogicHandoffLimits, maximumArtifactBytes: UInt64,
-                 context: inout LogicKernelContext, isolation: isolated (any Actor)?)
-        async throws(PhysicalLogicCandidateArtifactError) -> PhysicalLogicCheckedCandidateArtifacts
+    /// Stores the candidate, its netlist and its proof, and returns the identity of their manifest.
+    ///
+    /// The manifest is stored last. An interrupted export returns no identity.
+    func persist(_ assessment: PhysicalLogicECOAssessment, store: RevisionStore, limits: PhysicalLogicHandoffLimits,
+                 maximumArtifactBytes: UInt64, context: inout LogicKernelContext)
+        throws(PhysicalLogicCandidateArtifactError) -> ObjectID
 
-    func reload(_ artifacts: PhysicalLogicCheckedCandidateArtifacts, baseline: LogicVerifiedSynthesis,
-                store: any PhysicalDesignArtifactStore, limits: PhysicalLogicHandoffLimits,
-                maximumArtifactBytes: UInt64, context: inout LogicKernelContext,
-                isolation: isolated (any Actor)?)
-        async throws(PhysicalLogicCandidateArtifactError) -> PhysicalLogicECOAssessment
+    /// Checks every stored object again and returns the assessment that they prove.
+    func reload(_ manifest: ObjectID, baseline: LogicVerifiedSynthesis, store: RevisionStore,
+                limits: PhysicalLogicHandoffLimits, maximumArtifactBytes: UInt64, context: inout LogicKernelContext)
+        throws(PhysicalLogicCandidateArtifactError) -> PhysicalLogicECOAssessment
 }

@@ -33,8 +33,10 @@ public struct RevisionStore: Sendable {
     }
 
     /// Returns the bytes of an object after their digest was verified.
-    public func object(_ identity: ObjectID) throws -> Data {
-        guard let data = try contents(of: objectURL(identity)) else { throw PublicationError.missingObject(identity.hexadecimal) }
+    ///
+    /// - Throws: `PublicationError.oversizedObject` before reading more than `maximumByteCount` bytes.
+    public func object(_ identity: ObjectID, maximumByteCount: Int64 = .max) throws -> Data {
+        guard let data = try contents(of: objectURL(identity), maximumByteCount: maximumByteCount) else { throw PublicationError.missingObject(identity.hexadecimal) }
         guard ObjectID(of: data) == identity else { throw PublicationError.corruptObject(identity.hexadecimal) }
         return data
     }
@@ -144,7 +146,7 @@ public struct RevisionStore: Sendable {
         guard status else { throw PublicationError.storage(step: .synchronizeDirectory, path: directory.path, code: error) }
     }
 
-    private func contents(of file: URL) throws -> Data? {
+    private func contents(of file: URL, maximumByteCount: Int64 = .max) throws -> Data? {
         try observe(.read, file.path)
         let descriptor = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard descriptor >= 0 else {
@@ -154,6 +156,7 @@ public struct RevisionStore: Sendable {
         defer { _ = close(descriptor) }
         var status = stat()
         guard fstat(descriptor, &status) == 0 else { throw failure(.read, file) }
+        guard status.st_size <= maximumByteCount else { throw PublicationError.oversizedObject(file.lastPathComponent, Int64(status.st_size)) }
         var data = Data(count: Int(status.st_size))
         let count = try data.withUnsafeMutableBytes { buffer in
             var offset = 0

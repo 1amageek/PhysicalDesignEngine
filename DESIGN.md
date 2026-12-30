@@ -104,6 +104,25 @@ the database grid is refused. Every statement kind gets one class.
 
 A statement that the LEF codec does not know refuses the source.
 
+## Netlist and DEF
+
+The netlist reader accepts flat structural Verilog: port and wire declarations with
+ranges, and instances with named single-bit connections. It names bits `name[index]`.
+Every other construct is refused with its line.
+
+The DEF codec skips words that it does not know. The reader therefore writes the
+decoded document again and compares how often each token occurs. A token that was lost
+refuses the import. The writer reads its own bytes back and compares every section.
+Both the DEF and the stream writer sort the state first, so the declaration order has
+no effect on the bytes.
+
+## Inserted buffers
+
+Contraction needs proof that a master is a non-inverting buffer. The checker receives
+the set of proven masters. No cell library source supplies that proof yet, so the set is
+empty and every inserted buffer is refused with the rule `bufferFunction`. The clock
+tree step has to supply it.
+
 ## Checks
 
 The checker builds a conductor set from the state and the cell abstracts. It joins
@@ -142,4 +161,5 @@ them.
 ## Logic handoff
 
 [PhysicalDesignLogicHandoff](Sources/PhysicalDesignLogicHandoff/DESIGN.md) keeps its
-own contract and has not been redesigned.
+own contract. It receives the signal connections of a state and stores its proofs in the
+same content store.

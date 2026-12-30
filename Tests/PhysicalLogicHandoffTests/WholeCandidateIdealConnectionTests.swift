@@ -4,7 +4,8 @@ import CircuiteFoundationCrypto
 import CoreSpice
 import CoreSpiceIO
 import PEXParsers
-import PhysicalDesignCore
+import PhysicalDesignModel
+import PhysicalDesignPublication
 import Testing
 @testable import PhysicalDesignLogicHandoff
 
@@ -334,21 +335,16 @@ struct WholeCandidateIdealConnectionTests {
             do {
                 // Persist/reload this SAME R0 candidate and reread its exact captured SPEF.
                 // A decoded live Flow owner is deliberately not constructed.
-                let store = FileSystemPhysicalDesignArtifactStore(projectRoot: f.root)
+                let store = RevisionStore(root: f.root.appending(path: "store"))
                 let persistence = NativePhysicalLogicCheckedCandidatePersistence()
-                let savedLayout = try await store.write(PhysicalDesignJSONCodec().encode(f.assessment.candidate),
-                    logicalID: "contact-candidate", relativePath: "contact-candidate.json", kind: .layout, format: .json, runID: "contact-flow")
                 var write = try WholeCandidateFlowFixture.context()
-                let artifacts = try await persistence.persist(f.assessment,
-                    candidateReference: .init(layoutArtifact: savedLayout, topCell: "top",
-                        layoutDigest: savedLayout.reference.digest.hexadecimalValue), store: store,
-                    runID: "contact-flow", relativeDirectory: "contact-saved", limits: WholeCandidateFlowFixture.handoffLimits(),
-                    maximumArtifactBytes: 8_388_608, context: &write)
-                let record = try JSONDecoder().decode(PhysicalLogicCheckedCandidateArtifacts.self, from: JSONEncoder().encode(artifacts))
+                let manifest = try persistence.persist(f.assessment, store: store,
+                    limits: WholeCandidateFlowFixture.handoffLimits(), maximumArtifactBytes: 8_388_608, context: &write)
+                // Read the actual bytes again through a fresh store.
                 var read = try WholeCandidateFlowFixture.context()
-                let reloaded = try await persistence.reload(record, baseline: f.baseline,
-                    store: FileSystemPhysicalDesignArtifactStore(projectRoot: f.root), limits: WholeCandidateFlowFixture.handoffLimits(),
-                    maximumArtifactBytes: 8_388_608, context: &read)
+                let reloaded = try persistence.reload(manifest, baseline: f.baseline,
+                    store: RevisionStore(root: f.root.appending(path: "store")),
+                    limits: WholeCandidateFlowFixture.handoffLimits(), maximumArtifactBytes: 8_388_608, context: &read)
                 try reloaded.requireBinding(to: f.assessment.candidate)
                 let rereadSPEF = try Data(contentsOf: f.root.appendingPathComponent("candidate.spef"))
                 #expect(rereadSPEF == f.spef)

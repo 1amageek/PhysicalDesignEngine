@@ -54,6 +54,7 @@ public struct StreamWriter: Sendable {
     ///
     /// - Parameter layouts: Streams that contain the layout cells of the placed masters.
     public func write(_ state: PhysicalState, layouts: [Data]) throws -> Data {
+        let state = state.canonical()
         if let instance = state.instances.first(where: { $0.pose == nil }) {
             throw Refusal(.inputContract, code: "unplaced_instance", subject: instance.name,
                           "A layout stream cannot represent an instance without a position.")

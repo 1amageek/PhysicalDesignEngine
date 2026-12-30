@@ -1,6 +1,5 @@
 import CoreSpice
 import CoreSpiceIO
-import PhysicalDesignCore
 import STAEngine
 
 /// Checks original root calls and every actual signal/PG terminal before Native preparation.
@@ -101,7 +100,7 @@ internal enum PhysicalLogicWholeCandidateSourceValidation {
             var matchedPins = 0
             for (index, port) in definition.ports.enumerated() {
                 try control.text(port)
-                var pin: PhysicalDesignSnapshot.Pin?
+                var pin: PhysicalConnectivity.Pin?
                 for item in candidate.pins {
                     try control.check()
                     if item.cellID == cell.id, try control.symbol(item.name, port) {

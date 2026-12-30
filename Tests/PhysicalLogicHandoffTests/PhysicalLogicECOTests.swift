@@ -6,7 +6,8 @@ import LogicIR
 import LogicKernelCore
 import LogicProof
 import LogicSimulation
-import PhysicalDesignCore
+import PhysicalDesignModel
+import PhysicalDesignPublication
 import PhysicalDesignLogicHandoff
 import Testing
 
@@ -37,7 +38,7 @@ struct PhysicalLogicECOTests {
     """
     private struct Fixture {
         let verified: LogicVerifiedSynthesis
-        let snapshot: PhysicalDesignSnapshot
+        let snapshot: PhysicalConnectivity
         let correspondence: PhysicalLogicECOCorrespondence
     }
     private func context(work: UInt64 = 1_000_000_000, proofBytes: UInt64 = 1_000_000_000,
@@ -60,7 +61,7 @@ struct PhysicalLogicECOTests {
         let result = try await engine.execute(.init(runID: "eco-source", sources: [.init(logicalName: "eco.sv", artifact: sourceBinding)],
             roots: ["eco.sv"], top: "top", library: library, limits: helper.limits(), realizationPolicy: .physicalCells))
         let verified = try await engine.load(result.receipt, limits: helper.limits())
-        var cells: [PhysicalDesignSnapshot.Cell] = [], pins: [PhysicalDesignSnapshot.Pin] = [], nets: [PhysicalDesignSnapshot.Net] = []
+        var cells: [PhysicalConnectivity.Cell] = [], pins: [PhysicalConnectivity.Pin] = [], nets: [PhysicalConnectivity.Net] = []
         var instances: [DesignEntityID: String] = [:], netIDs: [DesignEntityID: String] = [:]
         var ports: [DesignEntityID: [String]] = [:], states: [DesignEntityID: String] = [:]
         try verified.mapped.withTables { logicalNets, actual, connections, logicalPorts, bits, _ in
@@ -70,12 +71,12 @@ struct PhysicalLogicECOTests {
                 instances[instance.id] = id
                 if let state = instance.stateID { states[state] = id }
                 let cell = try verified.mapped.library.cell(at: instance.cell)
-                cells.append(.init(id: id, master: cell.name, width: 10, height: 10))
+                cells.append(.init(id: id, master: cell.name))
                 for offset in 0..<cell.pinCount {
                     let pin = try cell.pin(at: .init(offset)); let pinID = id + "/" + pin.name
                     let net = connections[instance.pins.lowerBound + offset].rawValue
                     pins.append(.init(id: pinID, cellID: id, name: pin.name, netID: "net-\(net)",
-                        direction: pin.direction == .input ? "input" : "output"))
+                        direction: pin.direction == .input ? .input : .output))
                     members[net].append(pinID)
                 }
             }
@@ -84,7 +85,7 @@ struct PhysicalLogicECOTests {
                 for bit in 0..<port.bits.count {
                     let id = "port-\(index)-\(bit)"; let net = bits[port.bits.lowerBound + bit].rawValue
                     physicalPins.append(id); members[net].append(id)
-                    pins.append(.init(id: id, name: id, netID: "net-\(net)", direction: port.direction == .input ? "input" : "output"))
+                    pins.append(.init(id: id, name: id, netID: "net-\(net)", direction: port.direction == .input ? .input : .output))
                 }
                 ports[port.id] = physicalPins
             }
@@ -96,16 +97,16 @@ struct PhysicalLogicECOTests {
         return .init(verified: verified, snapshot: .init(topCell: "top", cells: cells, pins: pins, nets: nets),
             correspondence: .init(instanceIDs: instances, netIDs: netIDs, portPinIDs: ports, stateInstanceIDs: states))
     }
-    private func buffered(_ fixture: Fixture, master: String) throws -> (PhysicalDesignSnapshot, PhysicalLogicECOCorrespondence) {
+    private func buffered(_ fixture: Fixture, master: String) throws -> (PhysicalConnectivity, PhysicalLogicECOCorrespondence) {
         var snapshot = fixture.snapshot
-        let output = try #require(snapshot.pins.firstIndex { $0.cellID == nil && $0.direction == "output" })
+        let output = try #require(snapshot.pins.firstIndex { $0.cellID == nil && $0.direction == .output })
         let oldNet = try #require(snapshot.pins[output].netID)
         let oldIndex = try #require(snapshot.nets.firstIndex { $0.id == oldNet })
         let newNet = "buffer-output"; let cell = "new-buffer"; let input = cell + "/A"; let out = cell + "/Z"
         let topPin = snapshot.pins[output].id
-        snapshot.cells.append(.init(id: cell, master: master, width: 10, height: 10))
-        snapshot.pins.append(.init(id: input, cellID: cell, name: "A", netID: oldNet, direction: "input"))
-        snapshot.pins.append(.init(id: out, cellID: cell, name: "Z", netID: newNet, direction: "output"))
+        snapshot.cells.append(.init(id: cell, master: master))
+        snapshot.pins.append(.init(id: input, cellID: cell, name: "A", netID: oldNet, direction: .input))
+        snapshot.pins.append(.init(id: out, cellID: cell, name: "Z", netID: newNet, direction: .output))
         snapshot.pins[output].netID = newNet
         snapshot.nets[oldIndex].pinIDs.removeAll { $0 == topPin }; snapshot.nets[oldIndex].pinIDs.append(input)
         snapshot.nets.append(.init(id: newNet, pinIDs: [out, topPin]))
@@ -167,7 +168,7 @@ struct PhysicalLogicECOTests {
         var missing = fixture.snapshot; missing.pins.removeLast()
         var unknown = fixture.snapshot; unknown.cells[0].master = "uncompiled-master"
         var wrongPin = fixture.snapshot; wrongPin.pins[0].name = "unknown"
-        var wrongDirection = fixture.snapshot; wrongDirection.pins[0].direction = "output"
+        var wrongDirection = fixture.snapshot; wrongDirection.pins[0].direction = .output
         var duplicate = fixture.snapshot; duplicate.nets[0].pinIDs.append(duplicate.nets[0].pinIDs[0])
         var undriven = fixture.snapshot
         undriven.nets.append(.init(id: "undriven", pinIDs: []))
@@ -180,7 +181,7 @@ struct PhysicalLogicECOTests {
         let aliasMap = PhysicalLogicECOCorrespondence(instanceIDs: fixture.correspondence.instanceIDs, netIDs: aliasedIDs,
             portPinIDs: fixture.correspondence.portPinIDs, stateInstanceIDs: [:])
         var multiplyDriven = fixture.snapshot
-        multiplyDriven.cells.append(.init(id: "extra-driver", master: "INV", width: 10, height: 10))
+        multiplyDriven.cells.append(.init(id: "extra-driver", master: "INV"))
         for pin in fixture.snapshot.pins where pin.cellID != nil {
             let id = "extra-driver/" + pin.name
             multiplyDriven.pins.append(.init(id: id, cellID: "extra-driver", name: pin.name, netID: pin.netID, direction: pin.direction))

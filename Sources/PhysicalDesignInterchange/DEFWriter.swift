@@ -14,7 +14,7 @@ public struct DEFWriter: Sendable {
 
     /// - Throws: `Refusal` when DEF cannot express a part of the state.
     public func write(_ state: PhysicalState) throws -> Data {
-        let document = try document(state)
+        let document = try document(state.canonical())
         let data = try DEFLibraryWriter.write(document)
         let stored = try DEFLibraryReader.read(data)
         guard try DEFLibraryWriter.write(stored) == data else { throw StreamMismatch(cell: "\(state.designName) bytes") }

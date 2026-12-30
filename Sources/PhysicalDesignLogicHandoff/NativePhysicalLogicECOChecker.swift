@@ -2,12 +2,11 @@ import LogicEngineRuntime
 import LogicIR
 import LogicKernelCore
 import LogicProof
-import PhysicalDesignCore
 
 public struct NativePhysicalLogicECOChecker: PhysicalLogicECOChecking {
     public init() {}
 
-    public func check(_ synthesis: LogicVerifiedSynthesis, candidate: PhysicalDesignSnapshot,
+    public func check(_ synthesis: LogicVerifiedSynthesis, candidate: PhysicalConnectivity,
                       correspondence: PhysicalLogicECOCorrespondence, limits: PhysicalLogicHandoffLimits,
                       context: inout LogicKernelContext) throws(PhysicalLogicHandoffError) -> PhysicalLogicECOAssessment {
         guard synthesis.request.realizationPolicy == .physicalCells else {

@@ -11,7 +11,8 @@ import LogicEngineRuntime
 import LogicIR
 import LogicKernelCore
 import LogicProof
-import PhysicalDesignCore
+import PhysicalDesignModel
+import PhysicalDesignPublication
 import PhysicalDesignLogicHandoff
 import PEXCore
 import PEXParsers
@@ -169,11 +170,11 @@ struct WholeCandidateFlowFixture {
             }
         }
         #expect(originalNet == "wire")
-        let candidate = PhysicalDesignSnapshot(topCell: "top", cells: [.init(id: "new-buffer", master: "BUF", width: 10, height: 10)],
-            pins: [.init(id: "port-a", name: "a", netID: "wire", direction: "input"),
-                .init(id: "new-buffer/A", cellID: "new-buffer", name: "A", netID: "wire", direction: "input"),
-                .init(id: "new-buffer/Y", cellID: "new-buffer", name: "Y", netID: "buffer-output", direction: "output"),
-                .init(id: "port-y", name: "y", netID: "buffer-output", direction: "output")],
+        let candidate = PhysicalConnectivity(topCell: "top", cells: [.init(id: "new-buffer", master: "BUF")],
+            pins: [.init(id: "port-a", name: "a", netID: "wire", direction: .input),
+                .init(id: "new-buffer/A", cellID: "new-buffer", name: "A", netID: "wire", direction: .input),
+                .init(id: "new-buffer/Y", cellID: "new-buffer", name: "Y", netID: "buffer-output", direction: .output),
+                .init(id: "port-y", name: "y", netID: "buffer-output", direction: .output)],
             nets: [.init(id: "wire", pinIDs: ["port-a", "new-buffer/A"]),
                 .init(id: "buffer-output", pinIDs: ["new-buffer/Y", "port-y"])])
         netIDs[try .init(rawValue: UInt64.max - 2)] = "buffer-output"

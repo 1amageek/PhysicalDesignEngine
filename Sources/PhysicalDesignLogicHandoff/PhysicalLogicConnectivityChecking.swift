@@ -1,8 +1,7 @@
 import LogicEngineRuntime
-import PhysicalDesignCore
 
 public protocol PhysicalLogicConnectivityChecking: Sendable {
-    func check(_ synthesis: LogicVerifiedSynthesis, snapshot: PhysicalDesignSnapshot,
+    func check(_ synthesis: LogicVerifiedSynthesis, snapshot: PhysicalConnectivity,
                correspondence: PhysicalLogicCorrespondence,
                limits: PhysicalLogicHandoffLimits) throws(PhysicalLogicHandoffError) -> CheckedPhysicalLogicHandoff
 }

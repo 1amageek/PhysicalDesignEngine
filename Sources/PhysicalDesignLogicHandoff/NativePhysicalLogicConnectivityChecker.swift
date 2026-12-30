@@ -2,11 +2,11 @@ import CircuiteFoundation
 import LogicEngineRuntime
 import LogicIR
 import LogicKernelCore
-import PhysicalDesignCore
+import PhysicalDesignModel
 
 public struct NativePhysicalLogicConnectivityChecker: PhysicalLogicConnectivityChecking {
     public init() {}
-    public func check(_ synthesis: LogicVerifiedSynthesis, snapshot: PhysicalDesignSnapshot,
+    public func check(_ synthesis: LogicVerifiedSynthesis, snapshot: PhysicalConnectivity,
                       correspondence: PhysicalLogicCorrespondence,
                       limits: PhysicalLogicHandoffLimits) throws(PhysicalLogicHandoffError) -> CheckedPhysicalLogicHandoff {
         let mapped = synthesis.mapped
@@ -26,7 +26,7 @@ public struct NativePhysicalLogicConnectivityChecker: PhysicalLogicConnectivityC
             default: throw .invalidMapping("Physical realization admission failed: \(error)")
             }
         } catch { throw .invalidMapping("Physical realization admission failed: \(error)") }
-        guard snapshot.schemaVersion == 2, snapshot.topCell == synthesis.request.top,
+        guard snapshot.topCell == synthesis.request.top,
               correspondence.instanceIDs.count == mapped.instanceCount, correspondence.portPinIDs.count == mapped.portCount,
               Set(correspondence.instanceIDs.values).count == mapped.instanceCount,
               snapshot.cells.count == mapped.instanceCount else { throw .invalidMapping("Instance/port correspondence is not total") }
@@ -36,8 +36,8 @@ public struct NativePhysicalLogicConnectivityChecker: PhysicalLogicConnectivityC
             guard !total.overflow, total.partialValue <= limits.maximumPins else { throw .resourceLimit("Physical net membership capacity exceeded") }
             membershipCount = total.partialValue
         }
-        var cells: [String: PhysicalDesignSnapshot.Cell] = [:]
-        var pins: [String: PhysicalDesignSnapshot.Pin] = [:]
+        var cells: [String: PhysicalConnectivity.Cell] = [:]
+        var pins: [String: PhysicalConnectivity.Pin] = [:]
         var cellPins: [String: [String: String]] = [:]
         var nets: [String: Set<String>] = [:]
         for cell in snapshot.cells {
@@ -61,9 +61,9 @@ public struct NativePhysicalLogicConnectivityChecker: PhysicalLogicConnectivityC
         }
         guard membership.count == pins.count else { throw .logicalMismatch("Unconnected physical pin") }
         var matched = Set<String>(); var netMap: [Int: String] = [:]; var reverseNets: [String: Int] = [:]
-        func bind(_ pinID: String, net: Int, cell: String?, name: String?, direction: String) throws(PhysicalLogicHandoffError) {
+        func bind(_ pinID: String, net: Int, cell: String?, name: String?, direction: PortDirection) throws(PhysicalLogicHandoffError) {
             guard let pin = pins[pinID], pin.cellID == cell, name == nil || pin.name == name,
-                  pin.direction.lowercased() == direction, let actualNet = membership[pinID], matched.insert(pinID).inserted else {
+                  pin.direction == direction, let actualNet = membership[pinID], matched.insert(pinID).inserted else {
                 throw .logicalMismatch("Physical pin identity or direction differs")
             }
             guard netMap[net] == nil || netMap[net] == actualNet,
@@ -80,14 +80,14 @@ public struct NativePhysicalLogicConnectivityChecker: PhysicalLogicConnectivityC
                         let pin = try cell.pin(at: .init(p))
                         guard let physicalPin = cellPins[physicalID]?[pin.name] else { throw PhysicalLogicHandoffError.logicalMismatch("Missing real cell pin") }
                         try bind(physicalPin, net: connections[instances[i].pins.lowerBound + p].rawValue,
-                                 cell: physicalID, name: pin.name, direction: pin.direction == .input ? "input" : "output")
+                                 cell: physicalID, name: pin.name, direction: pin.direction == .input ? .input : .output)
                     }
                 }
                 for p in ports.indices {
                     guard let physicalPins = correspondence.portPinIDs[ports[p].id], physicalPins.count == ports[p].bits.count else { throw PhysicalLogicHandoffError.invalidMapping("Missing port bit identity") }
                     for b in physicalPins.indices {
                         try bind(physicalPins[b], net: bits[ports[p].bits.lowerBound + b].rawValue,
-                                 cell: nil, name: nil, direction: ports[p].direction == .input ? "input" : "output")
+                                 cell: nil, name: nil, direction: ports[p].direction == .input ? .input : .output)
                     }
                 }
             }
