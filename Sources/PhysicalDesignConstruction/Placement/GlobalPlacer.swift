@@ -244,10 +244,10 @@ struct GlobalPlacer {
             multiplier *= min(1.05, max(1, pow(1.05, 1 - growth)))
             lastLength = wirelength
             if overflow < lowest * 0.99 { (lowest, lastProgress) = (overflow, iteration) }
-            // Without spare area the outlines of the cells leave an overlap that no step removes.
-            if overflow <= Self.finalOverflow || (lowest < 0.25 && iteration - lastProgress >= 50) {
-                break
-            }
+            // Without spare area the outlines of the cells leave an overlap that no step removes. A cell can also
+            // rest on an obstacle where the field has no direction. Legalization resolves both.
+            let patience = lowest < 0.25 ? 50 : Self.longestStagnation
+            if overflow <= Self.finalOverflow || iteration - lastProgress >= patience { break }
             if saved == nil, overflow <= Self.savedOverflow { saved = Start(x: ux, y: uy, multiplier: multiplier, step: step) }
             smoothing = Self.smoothing(overflow, bin)
             combine()
@@ -288,6 +288,9 @@ struct GlobalPlacer {
     private static let initialRatio = 8e-5
     private static let referenceGrowth = 0.002
     private static let finalOverflow = 0.07
+    /// The density needs about 200 steps to outweigh the wirelength from the initial ratio, and every step without
+    /// progress can raise its weight. After this number of steps no more weight helps.
+    private static let longestStagnation = 500
 
     /// The smoothing shrinks with the remaining overlap, so that early steps see a wide view.
     private static func smoothing(_ overflow: Double, _ bin: Double) -> Double {

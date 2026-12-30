@@ -27,7 +27,7 @@ flowchart LR
 | W8 | Every acceptance criterion on the complete design set, reproducible distribution | All, including PD-60 and 61 | W3 to W7 |
 
 W1 to W3 are implemented. The owner approved
-[ACCEPTANCE_PROFILE.md](ACCEPTANCE_PROFILE.md) on 2026-12-30, so W4 can start.
+[ACCEPTANCE_PROFILE.md](ACCEPTANCE_PROFILE.md) on 2026-12-30. W4 is in progress: the timing term and movable macros are missing.
 [GOAL_STATUS.md](GOAL_STATUS.md) states what is verified. An operation without a
 conforming implementation is refused with `unsupportedOperation`.
 

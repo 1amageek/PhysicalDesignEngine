@@ -73,8 +73,7 @@ extension StateChecks {
             let isMoved = old.terminals.contains { terminal in
                 if case .pin(let instance, _) = terminal { moved.contains(instance) } else { false }
             }
-            let isStripped = isMoved && (old.isRouted || !old.guides.isEmpty)
-            if new != (isStripped ? old.unrouted() : old) { log.add(.init(rule: "preserved", objects: [old.name])) }
+            if new != (isMoved ? old.unrouted() : old) { log.add(.init(rule: "preserved", objects: [old.name])) }
         }
     }
 }

@@ -211,7 +211,9 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         public var isRouted: Bool { !wires.isEmpty || !patches.isEmpty || !vias.isEmpty }
 
         /// Returns the net without metal and guides.
-        public func unrouted() -> Net { Net(name: name, terminals: terminals, parent: parent, state: .unrouted) }
+        ///
+        /// A net with fewer than two terminals needs no metal, so its state is `connected`.
+        public func unrouted() -> Net { Net(name: name, terminals: terminals, parent: parent, state: terminals.count < 2 ? .connected : .unrouted) }
         public init(name: String, terminals: [Terminal], parent: String? = nil, state: State,
                     guides: [LayerRect] = [], wires: [Wire] = [], patches: [LayerRect] = [], vias: [Via] = []) {
             self.name = name

@@ -5,8 +5,8 @@ OpenROAD below were obtained with streams of revision `cefee52`. The present cod
 bytes for the grids of all twelve designs and for the routed and filled gcd and the filled
 tinyRocket on both processes.
 
-`floorplan`, `powerGrid`, `check`, `import` and `export` are implemented. Every other
-operation is refused. The package cannot complete a design. No requirement is accepted.
+`floorplan`, `powerGrid`, `check`, `import` and `export` are implemented. `placement` is
+implemented for standard cells without the timing term. Every other operation is refused. The package cannot complete a design. No requirement is accepted.
 The owner approved the [acceptance profile](ACCEPTANCE_PROFILE.md) on 2026-12-30, and its
 criteria have not been evaluated on the complete sequence.
 
@@ -28,7 +28,8 @@ criteria have not been evaluated on the complete sequence.
 | PD-13 number range | Met here | `StateEnumerationTests`, `ProcessCompilerTests`, `OperationTests` |
 | PD-20 floorplan | Met here | `ConstructionTests`, `TapArrangementTests`; twelve designs below |
 | PD-21 power grid | Met here | `ConstructionTests`, also for straps that no connection reaches; twelve designs below |
-| PD-22 to 30 | Absent | Refused with `unsupportedOperation` |
+| PD-22 placement | Partial | Standard cells for wirelength and congestion, see below. A weight for timing and movable macros are refused with `unsupportedOperation` |
+| PD-23 to 30 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
 | PD-32 import | Partial | `DEFTests`; placed and routed DEF of OpenROAD for gcd on each process, placed DEF for tinyRocket on IHP |
 | PD-33 export | Partial | DEF, GDSII and OASIS are read back. The streams of imported routed designs passed the independent rule checks below |
@@ -83,6 +84,39 @@ tinyRocket on IHP is the densest case. Its import takes 6.7 s and 588 MB.
 | `import` of the filled design on IHP | 13 of 14 | 29 ms | 128 ms |
 
 Every interrupted run ended as `cancelled` without a publication. The others had completed.
+
+## Placement
+
+The reference values are those of `Acceptance/reference_place.sh` with the five seeds of the
+profile. `Acceptance/measure.py` measured all placements from their DEF. Each design used the
+density of the reference run as limit, in tiles of 50 um, and no weight for congestion.
+
+| Design | Wirelength / mean of the reference, sky130 | IHP |
+|---|---|---|
+| gcd | 0.933 | 0.942 |
+| riscv32i | 0.931 | 0.930 |
+| aes | 0.889 | 0.901 |
+| ibex | 0.918 | 0.908 |
+| tinyRocket | 0.950 | 0.943 |
+| jpeg | 0.931 | 0.856 |
+
+Every result is shorter than the best seed of the reference. The reference also weighted routability
+and timing, so this is no comparison for one objective. Its overflow is zero for the two gcd
+designs, and there it is zero here too. Without a weight for congestion the overflow of most other
+designs is larger than that of the reference. `check_placement` of OpenROAD accepted twelve
+placements of an earlier state of this step.
+
+| Chains of inverters with known least wirelength | Wirelength / least |
+|---|---|
+| 10 of 10 cells | 1.45 |
+| 30 of 30 cells | 2.46 |
+| 50 of 40 cells | 2.61 |
+
+The least value needs every chain in a row of its own. In the largest case 22% of the connections
+lead to another row, and each of them costs five times its least length.
+
+Not shown yet: the effect of the weights on the geometric mean over the design set, work for
+each cell on the scaling set, and equal bytes from different processes.
 
 ## Exchange with OpenROAD
 

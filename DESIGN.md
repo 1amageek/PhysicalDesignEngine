@@ -188,8 +188,15 @@ flowchart LR
 | Global placement | Weighted-average wirelength and an electrostatic density potential, solved with a cosine transform and minimized with Nesterov's method. Each placement region has its own field |
 | Legalization | Cells in ascending position enter the row with the least displacement. The cells of a row then take the positions with the least squared displacement |
 | Detailed improvement | Exact integer wirelength. Moves and swaps between rows, reordering in windows, optimal positions for a fixed order, assignment of independent cells of one width, mirroring |
-| Congestion | Demand of each net from its spanning tree, spread over the two shortest bends, against the tracks that supply metal and macros leave |
+| Congestion | Demand of each net from its spanning tree, spread over the two shortest bends, against the tracks that supply metal and macros leave. Cells of crowded tiles are widened and the global placement continues from a saved point, which gives a sequence of legal solutions |
 | Timing | Slack from TimingEngine. Construction receives it through a protocol and turns it into net weights |
+
+The weights have no influence on the sequence of solutions. They select the one with the least
+weighted sum of measured terms, each relative to the first solution. So a larger positive weight
+never worsens its term. With weight zero for congestion only the first solution is built, and no
+solution with more overflow than the first is a choice. So a first positive weight never worsens
+congestion either. A later solution can be shorter than the first by chance, so a request without a
+weight for congestion does not always have the least wirelength.
 
 No step uses a random number. Sums run in the order of the state, so equal inputs give equal
 bits. The operation ends when the density target is reached and a pass of the detailed

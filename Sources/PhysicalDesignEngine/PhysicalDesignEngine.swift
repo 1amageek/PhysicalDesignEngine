@@ -127,7 +127,7 @@ public struct PhysicalDesignEngine: Sendable {
     /// - Parameter content: The bytes that the digest identifies.
     private func perform(_ request: PhysicalDesignRequest, _ digest: ObjectID, _ content: Data) throws -> PhysicalDesignResult {
         if case .unavailable(let name) = request.operation {
-            // FIXME(INCOMPLETE_IMPLEMENTATION): Placement, clock tree, routing, ECO, repair, fill and
+            // FIXME(INCOMPLETE_IMPLEMENTATION): Clock tree, routing, ECO, repair, fill and
             // redundant vias have no conforming implementation. Every request for them ends here.
             // They must not be reported as available before the acceptance profile of each one passes.
             throw Refusal(.unsupportedOperation, code: "unsupported_operation", subject: name.rawValue,

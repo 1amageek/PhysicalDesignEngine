@@ -39,8 +39,9 @@ public struct Placer: Sendable {
             return try measured(finish(global.place(), problem, base, parameters, congestion: nil).state, parameters)
         }
         var map = try CongestionMap(base, capacity: parameters.congestion, rules: rules, budget: budget)
-        // The weights select one of the solutions and have no influence on them. So a larger weight
-        // never leads to a worse value of its term.
+        // The weights select one of the solutions and have no influence on them. So a larger positive weight
+        // never leads to a worse value of its term. The first solution is the one without a weight for
+        // congestion. No solution with more overflow is a choice, so the step from zero has the same property.
         var first: Solution?, best: (cost: Double, state: PhysicalState)?, least = Double.infinity
         while true {
             var solution = try finish(global.place(), problem, base, parameters, congestion: first == nil ? nil : map)
@@ -50,7 +51,7 @@ public struct Placer: Sendable {
             first = scale
             let cost = Double(parameters.objective.wirelength) * Double(solution.wirelength) / Double(max(1, scale.wirelength))
                 + Double(parameters.objective.congestion) * Double(solution.overflow) / Double(max(1, scale.overflow))
-            if best.map({ cost < $0.cost }) ?? true { best = (cost, solution.state) }
+            if solution.overflow <= scale.overflow, best.map({ cost < $0.cost }) ?? true { best = (cost, solution.state) }
             guard solution.overflow > 0, Double(solution.overflow) < least * 0.99, global.widenCells(in: map) else { break }
             least = Double(solution.overflow)
         }
@@ -74,7 +75,7 @@ public struct Placer: Sendable {
                                                 orientation: place.isMirrored ? orientation.mirroredAboutY : orientation)
         }
         let moved = Set(problem.instances.lazy.filter { state.instances[$0].pose != base.instances[$0].pose }.map { state.instances[$0].name })
-        for index in state.nets.indices where state.nets[index].isRouted || !state.nets[index].guides.isEmpty {
+        for index in state.nets.indices {
             let isMoved = state.nets[index].terminals.contains { terminal in
                 if case .pin(let instance, _) = terminal { moved.contains(instance) } else { false }
             }

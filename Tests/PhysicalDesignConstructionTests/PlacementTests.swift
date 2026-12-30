@@ -36,7 +36,8 @@ import Testing
         #expect(try place(base, parameters).state == candidate.state)
     }
 
-    /// The ratio is 1 when every chain lies in one row. Acceptance/README.md reports the ratios.
+    /// The ratio is 1 when every chain lies in one row. A change of the row costs five times the least length of
+    /// a connection. GOAL_STATUS.md records the ratios, and the bound here only detects a loss of quality.
     @Test(arguments: [(10, 10), (30, 30), (50, 40)]) func chainsComeCloseToTheKnownOptimum(_ count: Int, _ length: Int) throws {
         let (base, optimum) = GeneratedPlacement.chains(count, length: length, spareSites: Int64(length))
         let candidate = try place(base, parameters(density: .init(tile: 1_000_000, maximumPPM: 1_000_000)))
@@ -46,14 +47,57 @@ import Testing
         #expect(ratio < 3)
     }
 
-    @Test func aLargerWeightNeverWorsensItsTerm() throws {
-        let base = GeneratedPlacement.random(cells: 500, seed: 9)
-        let candidates = try [0, 1, 10, 1000].map { try place(base, parameters(congestion: $0, capacity: 120_000)) }
-        let overflow = candidates.map { value("overflow", $0) }, length = candidates.map { value("halfPerimeterWirelength", $0) }
-        #expect(overflow == overflow.sorted(by: >), "\(overflow)")
-        // The three requests with both weights choose from the same solutions.
-        #expect(length[1...].elementsEqual(length[1...].sorted()), "\(length)")
-        #expect(overflow[3] < overflow[0])
+    /// In the first two designs a later solution is shorter than the first. In the last two the terms disagree.
+    @Test(arguments: [(150, UInt64(3)), (250, 8), (250, 1)]) func aLargerWeightNeverWorsensItsTerm(_ cells: Int, _ seed: UInt64) throws {
+        let base = GeneratedPlacement.random(cells: cells, seed: seed)
+        func values(_ wirelength: Int64, _ congestion: Int64) throws -> (length: Int64, overflow: Int64) {
+            var parameters = parameters(congestion: congestion, capacity: 120_000)
+            parameters.objective.wirelength = wirelength
+            let candidate = try place(base, parameters)
+            return (value("halfPerimeterWirelength", candidate), value("overflow", candidate))
+        }
+        let congestion = try [0, 1, 10, 1000].map { try values(1, $0) }, wirelength = try [0, 1, 1000].map { try values($0, 1) }
+        #expect(zip(congestion, congestion.dropFirst()).allSatisfy { $0.overflow >= $1.overflow }, "\(congestion)")
+        #expect(zip(wirelength, wirelength.dropFirst()).allSatisfy { $0.length >= $1.length }, "\(wirelength)")
+        #expect(congestion[3].overflow < congestion[0].overflow)
+    }
+
+    /// The names decide the order of all sums, so another order gives other bits but no other quality.
+    @Test func namesDoNotDecideTheQuality() throws {
+        let base = GeneratedPlacement.random(cells: 700, seed: 11), length = value("halfPerimeterWirelength", try place(base, parameters()))
+        for seed in UInt64(1)...3 {
+            var generator = SeededGenerator(seed: seed), state = base
+            let order = (0..<700).shuffled(using: &generator)
+            func renamed(_ name: String) -> String { name.first == "c" ? "c\(order[Int(name.dropFirst())!])" : name }
+            for index in state.instances.indices { state.instances[index].name = renamed(state.instances[index].name) }
+            for index in state.regions.indices { state.regions[index].instances = state.regions[index].instances.map(renamed) }
+            for index in state.nets.indices {
+                state.nets[index].terminals = state.nets[index].terminals.map {
+                    if case .pin(let instance, let pin) = $0 { .pin(instance: renamed(instance), pin: pin) } else { $0 }
+                }
+            }
+            let other = value("halfPerimeterWirelength", try place(state.canonical(), parameters()))
+            print("renaming \(seed): \(Double(other) / Double(length))")
+            #expect(abs(Double(other) / Double(length) - 1) < 0.05)
+        }
+    }
+
+    /// The nets of a moved pin lose their metal and guides. All others keep them.
+    @Test(arguments: [["u1"], ["u2"], ["u1", "u2"]]) func movedPinsLoseTheirMetal(_ movable: [String]) throws {
+        var base = ReferenceDesign.state
+        base.nets[0].terminals = [.pin(instance: "u1", pin: "A")]
+        base.nets[1].guides = [LayerRect("m1", Rect(0, 0, 1000, 1000))]
+        let parameters = parameters(density: .init(tile: 2000, maximumPPM: 1_000_000), movable: movable), candidate = try place(base, parameters).state
+        #expect(try violations(candidate, base: base, parameters) == [])
+        let moved = Set(zip(base.instances, candidate.instances).filter { $0 != $1 }.map(\.0.name))
+        #expect(!moved.isEmpty)
+        for (net, users) in zip(candidate.nets.indices, [["u1"], ["u1", "u2"], ["u2"]]) {
+            let isMoved = !moved.isDisjoint(with: users)
+            #expect(candidate.nets[net].isRouted == !isMoved)
+            // A net with one pin needs no metal.
+            #expect(candidate.nets[net].state == (isMoved && net != 0 ? .unrouted : .connected))
+            #expect(!isMoved || candidate.nets[net].guides.isEmpty)
+        }
     }
 
     @Test func onlyNamedInstancesMove() throws {
@@ -68,8 +112,11 @@ import Testing
     @Test func impossibleDemandsAreRefused() throws {
         let base = GeneratedPlacement.random(cells: 300, seed: 5)
         #expect { try place(base, parameters(density: .init(tile: 4000, maximumPPM: 300_000))) } throws: { ($0 as? Refusal)?.reason == .infeasible }
+        var unknownLayer = parameters(), cutLayer = parameters()
+        unknownLayer.congestion.layers[0].layer = "m9"
+        cutLayer.congestion.layers[0].layer = "v1"
         for change in [parameters(density: .init(tile: 0, maximumPPM: 1)), parameters(density: .init(tile: 1, maximumPPM: 500_000)), parameters(movable: ["fixed"]),
-                       parameters(movable: ["c1", "c1"]), parameters(movable: ["none"]), parameters(capacity: 2_000_000), parameters(congestion: -1)] {
+                       parameters(movable: ["c1", "c1"]), parameters(movable: ["none"]), unknownLayer, cutLayer, parameters(capacity: 2_000_000), parameters(congestion: -1)] {
             #expect { try place(base, change) } throws: { ($0 as? Refusal)?.reason == .inputContract }
         }
     }

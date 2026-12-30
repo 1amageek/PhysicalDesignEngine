@@ -90,8 +90,8 @@ refused with `undeclared_bit_order`.
 | Field | Meaning |
 |---|---|
 | `movable` | Optional names of the instances to move. When absent, all that are not fixed. An empty list moves nothing and measures the base |
-| `density` | `tile` and `maximumPPM`: in each square tile, cells cover at most this part of the row area that blockages and macros leave free |
-| `objective` | `wirelength`, `congestion` and `timing`: weights from 0 to 1000. Only their ratio matters, and at least one is positive |
+| `density` | `tile` and `maximumPPM`: in each square tile, cells that the request can move cover at most this part of the row area that blockages and all other placed instances leave free |
+| `objective` | `wirelength`, `congestion` and `timing`: weights from 0 to 1000, at least one of them positive. Only the ratio of positive weights matters |
 | `congestion` | `tile` and `layers` with `layer` and `capacityPPM`, the part of the tracks that signal nets can use |
 | `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. Required when timing is weighted |
 | `macroHalo` | Distance that other cells keep from a macro that moves. Required when a macro is movable |

@@ -65,7 +65,7 @@ public struct Floorplanner: Sendable {
         instances += added
         let nets = try design.terminals().map { name, terminals in
             try budget.spend(terminals.count + 1)
-            return PhysicalState.Net(name: name, terminals: terminals.sorted(), state: terminals.count < 2 ? .connected : .unrouted)
+            return PhysicalState.Net(name: name, terminals: terminals.sorted(), state: .unrouted).unrouted()
         }
         let state = PhysicalState(
             designName: design.name, databaseUnitsPerMicron: rules.databaseUnitsPerMicron, die: die, core: core,

@@ -29,15 +29,21 @@ import Testing
             #expect(check.checks.map(\.name.rawValue).sorted() == ["shorts", "supplyConnection"])
             #expect(check.checks.allSatisfy { $0.outcome == .satisfied })
 
-            let placement = await project.engine().execute(try project.request("place", .placement(base: revision, .init(
+            var parameters = PlacementParameters(
                 density: .init(tile: 2000, maximumPPM: 800_000), objective: .init(wirelength: 1, congestion: 1, timing: 0),
-                congestion: .init(tile: 1000, layers: [.init(layer: "m1", capacityPPM: 500_000), .init(layer: "m2", capacityPPM: 500_000)])))))
+                congestion: .init(tile: 1000, layers: [.init(layer: "m1", capacityPPM: 500_000), .init(layer: "m2", capacityPPM: 500_000)]))
+            let placement = await project.engine().execute(try project.request("place", .placement(base: revision, parameters)))
             let placed = try #require(placement.revision, "\(placement)")
             #expect(try project.state(placed).instances.allSatisfy { $0.pose != nil })
             #expect(Set(placement.measurements.map(\.name)) == ["halfPerimeterWirelength", "overflow", "overflowTiles", "maximumUse"])
 
+            // Only one named cell can move. The later check reads the name from the stored request.
+            parameters.movable = [try #require(project.state(placed).instances.first { !$0.isFixed }).name]
+            let partial = await project.engine().execute(try project.request("place-one", .placement(base: placed, parameters)))
+            let improved = try #require(partial.revision, "\(partial)")
+
             // A check repeats every outcome of the publication, also the comparison with the base.
-            for published in [base, revision, placed] {
+            for published in [base, revision, placed, improved] {
                 let all = await project.engine().execute(try project.request("all-\(published)", .check(base: published, .init(checks: CheckName.allCases))))
                 let record = try JSONDecoder().decode(PhysicalRevision.self, from: project.store.object(published))
                 let stored = try JSONDecoder().decode([CheckOutcome].self, from: project.store.object(record.checks))
