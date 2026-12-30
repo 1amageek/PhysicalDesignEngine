@@ -1,0 +1,313 @@
+/// The physical implementation of one mapped design.
+public struct PhysicalState: Sendable, Hashable, Codable {
+    /// A row of placement sites.
+    public struct Row: Sendable, Hashable, Codable, Comparable {
+        public var name: String
+        public var site: String
+        public var origin: Point
+        public var orientation: Orientation
+        public var count: Int64
+        public init(name: String, site: String, origin: Point, orientation: Orientation, count: Int64) {
+            self.name = name
+            self.site = site
+            self.origin = origin
+            self.orientation = orientation
+            self.count = count
+        }
+        public static func < (left: Self, right: Self) -> Bool {
+            (left.origin.y, left.origin.x, left.name) < (right.origin.y, right.origin.x, right.name)
+        }
+    }
+
+    /// Equally spaced routing tracks of one layer.
+    public struct Tracks: Sendable, Hashable, Codable, Comparable {
+        public enum Axis: String, Sendable, Hashable, Codable { case x, y }
+        public var layer: String
+        /// The axis on which the track positions lie.
+        public var axis: Axis
+        public var start: Int64
+        public var step: Int64
+        public var count: Int64
+        public init(layer: String, axis: Axis, start: Int64, step: Int64, count: Int64) {
+            self.layer = layer
+            self.axis = axis
+            self.start = start
+            self.step = step
+            self.count = count
+        }
+        public static func < (left: Self, right: Self) -> Bool {
+            (left.layer, left.axis.rawValue, left.start, left.step)
+                < (right.layer, right.axis.rawValue, right.start, right.step)
+        }
+    }
+
+    /// A region that contains or excludes instances.
+    public struct Region: Sendable, Hashable, Codable, Comparable {
+        public var name: String
+        public var rects: [Rect]
+        public var instances: [String]
+        public init(name: String, rects: [Rect], instances: [String]) {
+            self.name = name
+            self.rects = rects
+            self.instances = instances
+        }
+        public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
+    }
+
+    /// An area without placement, or without metal on one layer.
+    public struct Blockage: Sendable, Hashable, Codable, Comparable {
+        /// The routing layer, or `nil` for placement.
+        public var layer: String?
+        public var rect: Rect
+        public init(layer: String?, rect: Rect) {
+            self.layer = layer
+            self.rect = rect
+        }
+        public static func < (left: Self, right: Self) -> Bool {
+            (left.layer ?? "", left.rect) < (right.layer ?? "", right.rect)
+        }
+    }
+
+    /// The largest distance from a point in a row to a well tap.
+    public struct TapRule: Sendable, Hashable, Codable {
+        public var master: String
+        public var distance: Int64
+        public init(master: String, distance: Int64) {
+            self.master = master
+            self.distance = distance
+        }
+    }
+
+    /// A cell in the implementation.
+    public struct Instance: Sendable, Hashable, Codable, Comparable {
+        public enum Origin: String, Sendable, Hashable, Codable { case mapped, buffer, physicalOnly }
+        /// The lower left corner of the oriented outline.
+        public struct Pose: Sendable, Hashable, Codable {
+            public var at: Point
+            public var orientation: Orientation
+            public init(at: Point, orientation: Orientation) {
+                self.at = at
+                self.orientation = orientation
+            }
+        }
+        public var name: String
+        public var master: String
+        public var pose: Pose?
+        public var isFixed: Bool
+        public var origin: Origin
+        /// Why the package inserted the instance; empty for mapped instances.
+        public var reason: String
+        public init(name: String, master: String, pose: Pose? = nil, isFixed: Bool = false,
+                    origin: Origin = .mapped, reason: String = "") {
+            self.name = name
+            self.master = master
+            self.pose = pose
+            self.isFixed = isFixed
+            self.origin = origin
+            self.reason = reason
+        }
+        public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
+    }
+
+    /// A signal port of the design.
+    public struct Port: Sendable, Hashable, Codable, Comparable {
+        public var name: String
+        public var direction: PortDirection
+        public var shapes: [LayerRect]
+        public init(name: String, direction: PortDirection, shapes: [LayerRect]) {
+            self.name = name
+            self.direction = direction
+            self.shapes = shapes
+        }
+        public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
+    }
+
+    /// A wire with a center line.
+    public struct Wire: Sendable, Hashable, Codable, Comparable {
+        public var layer: String
+        public var from: Point
+        public var to: Point
+        public var width: Int64
+        /// Metal beyond each end of the center line.
+        public var fromExtension: Int64
+        public var toExtension: Int64
+        public init(layer: String, from: Point, to: Point, width: Int64, fromExtension: Int64, toExtension: Int64) {
+            self.layer = layer
+            self.from = from
+            self.to = to
+            self.width = width
+            self.fromExtension = fromExtension
+            self.toExtension = toExtension
+        }
+        /// The metal of the wire.
+        public var rect: Rect {
+            let half = width / 2
+            if from.y == to.y {
+                let forward = from.x <= to.x
+                return Rect(min(from.x, to.x) - (forward ? fromExtension : toExtension), from.y - half,
+                            max(from.x, to.x) + (forward ? toExtension : fromExtension), from.y + width - half)
+            }
+            let forward = from.y <= to.y
+            return Rect(from.x - half, min(from.y, to.y) - (forward ? fromExtension : toExtension),
+                        from.x + width - half, max(from.y, to.y) + (forward ? toExtension : fromExtension))
+        }
+        public static func < (left: Self, right: Self) -> Bool {
+            (left.layer, left.from, left.to, left.width) < (right.layer, right.from, right.to, right.width)
+        }
+    }
+
+    /// A placed via.
+    public struct Via: Sendable, Hashable, Codable, Comparable {
+        public var definition: String
+        public var at: Point
+        public init(definition: String, at: Point) {
+            self.definition = definition
+            self.at = at
+        }
+        public static func < (left: Self, right: Self) -> Bool {
+            (left.at, left.definition) < (right.at, right.definition)
+        }
+    }
+
+    /// A signal net.
+    public struct Net: Sendable, Hashable, Codable, Comparable {
+        public enum State: String, Sendable, Hashable, Codable { case unrouted, guided, partial, connected }
+        public var name: String
+        public var terminals: [Terminal]
+        /// The net that drives the inserted buffer of this net.
+        public var parent: String?
+        public var state: State
+        public var guides: [LayerRect]
+        public var wires: [Wire]
+        public var vias: [Via]
+        public init(name: String, terminals: [Terminal], parent: String? = nil, state: State,
+                    guides: [LayerRect] = [], wires: [Wire] = [], vias: [Via] = []) {
+            self.name = name
+            self.terminals = terminals
+            self.parent = parent
+            self.state = state
+            self.guides = guides
+            self.wires = wires
+            self.vias = vias
+        }
+        public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
+    }
+
+    /// A region with one supply net for each supply pin name.
+    public struct Domain: Sendable, Hashable, Codable, Comparable {
+        public var name: String
+        public var region: Rect
+        /// Supply net for each supply pin name of the cells in the region.
+        public var pinNets: [String: String]
+        public init(name: String, region: Rect, pinNets: [String: String]) {
+            self.name = name
+            self.region = region
+            self.pinNets = pinNets
+        }
+        public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
+    }
+
+    /// A power or ground net.
+    public struct SupplyNet: Sendable, Hashable, Codable, Comparable {
+        public enum Use: String, Sendable, Hashable, Codable { case power, ground }
+        public struct Shape: Sendable, Hashable, Codable, Comparable {
+            public enum Role: String, Sendable, Hashable, Codable { case rail, strap, patch }
+            public var layer: String
+            public var rect: Rect
+            public var role: Role
+            public init(layer: String, rect: Rect, role: Role) {
+                self.layer = layer
+                self.rect = rect
+                self.role = role
+            }
+            public static func < (left: Self, right: Self) -> Bool {
+                (left.layer, left.rect, left.role.rawValue) < (right.layer, right.rect, right.role.rawValue)
+            }
+        }
+        public var name: String
+        public var use: Use
+        /// Shapes at which the net is supplied from outside the design.
+        public var sources: [LayerRect]
+        public var shapes: [Shape]
+        public var vias: [Via]
+        public init(name: String, use: Use, sources: [LayerRect], shapes: [Shape], vias: [Via]) {
+            self.name = name
+            self.use = use
+            self.sources = sources
+            self.shapes = shapes
+            self.vias = vias
+        }
+        public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
+    }
+
+    public var designName: String
+    public var databaseUnitsPerMicron: Int64
+    public var die: Rect
+    public var core: Rect
+    public var rows: [Row]
+    public var tracks: [Tracks]
+    public var regions: [Region]
+    public var blockages: [Blockage]
+    public var tapRule: TapRule?
+    public var instances: [Instance]
+    public var ports: [Port]
+    public var nets: [Net]
+    public var domains: [Domain]
+    public var supplyNets: [SupplyNet]
+    /// Via definitions that the technology source does not contain.
+    public var viaDefinitions: [ViaDefinition]
+    public var fill: [LayerRect]
+
+    public init(designName: String, databaseUnitsPerMicron: Int64, die: Rect, core: Rect, rows: [Row] = [],
+                tracks: [Tracks] = [], regions: [Region] = [], blockages: [Blockage] = [], tapRule: TapRule? = nil,
+                instances: [Instance] = [], ports: [Port] = [], nets: [Net] = [], domains: [Domain] = [],
+                supplyNets: [SupplyNet] = [], viaDefinitions: [ViaDefinition] = [], fill: [LayerRect] = []) {
+        self.designName = designName
+        self.databaseUnitsPerMicron = databaseUnitsPerMicron
+        self.die = die
+        self.core = core
+        self.rows = rows
+        self.tracks = tracks
+        self.regions = regions
+        self.blockages = blockages
+        self.tapRule = tapRule
+        self.instances = instances
+        self.ports = ports
+        self.nets = nets
+        self.domains = domains
+        self.supplyNets = supplyNets
+        self.viaDefinitions = viaDefinitions
+        self.fill = fill
+    }
+
+    /// Returns the state with every collection in identity order.
+    public func canonical() -> PhysicalState {
+        var state = self
+        state.rows.sort()
+        state.tracks.sort()
+        state.regions = regions.map { Region(name: $0.name, rects: $0.rects.sorted(), instances: $0.instances.sorted()) }
+            .sorted()
+        state.blockages.sort()
+        state.instances.sort()
+        state.ports = ports.map { Port(name: $0.name, direction: $0.direction, shapes: $0.shapes.sorted()) }.sorted()
+        state.nets = nets.map { net in
+            var net = net
+            net.terminals.sort()
+            net.guides.sort()
+            net.wires.sort()
+            net.vias.sort()
+            return net
+        }.sorted()
+        state.domains.sort()
+        state.supplyNets = supplyNets.map { net in
+            var net = net
+            net.sources.sort()
+            net.shapes.sort()
+            net.vias.sort()
+            return net
+        }.sorted()
+        state.viaDefinitions.sort()
+        state.fill.sort()
+        return state
+    }
+}

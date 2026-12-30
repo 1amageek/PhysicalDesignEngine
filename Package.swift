@@ -50,6 +50,11 @@ let package = Package(
         .package(url: "https://github.com/1amageek/semiconductor-layout.git", revision: "0f0d5d556e8c130fbfeb2f8d427d8915b2823aa5"),
     ],
     targets: [
+        .target(name: "PhysicalDesignModel"),
+        .target(name: "PhysicalDesignChecks", dependencies: ["PhysicalDesignModel"]),
+        .target(name: "PhysicalDesignPublication"),
+        .testTarget(name: "PhysicalDesignChecksTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks"]),
+        .testTarget(name: "PhysicalDesignPublicationTests", dependencies: ["PhysicalDesignPublication"]),
         .target(name: "PhysicalDesignLogicHandoff", dependencies: ["PhysicalDesignCore",
             .product(name: "CoreSpice", package: "CoreSpice"),
             .product(name: "CoreSpiceIO", package: "CoreSpice"),

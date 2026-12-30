@@ -1,0 +1,144 @@
+import PhysicalDesignModel
+
+/// All conducting shapes of a state, with the net that each one belongs to.
+struct ConductorSet {
+    enum Source { case constructed, pin, obstruction }
+
+    struct Shape {
+        let rect: Rect
+        /// An index into `netNames`; every unconnected pin has its own net and an obstruction has none.
+        let net: Int
+        let source: Source
+        /// The instance that contributes an abstract shape, or -1.
+        let instance: Int
+        /// The terminal that owns the shape, or -1.
+        let terminal: Int
+    }
+
+    struct Cut {
+        let layer: Int
+        let rect: Rect
+        let net: Int
+        let lower: Int
+        let upper: Int
+    }
+
+    static let noNet = -1
+
+    private(set) var netNames: [String] = []
+    private(set) var netIndices: [String: Int] = [:]
+    /// Shapes of each process layer.
+    private(set) var shapes: [[Shape]]
+    private(set) var cuts: [Cut] = []
+    /// Terminal of each signal net and supply pin, with the net it belongs to.
+    private(set) var terminals: [(terminal: Terminal, net: Int)] = []
+
+    init(_ state: PhysicalState, rules: ProcessRules, budget: ExecutionBudget) throws {
+        shapes = Array(repeating: [], count: rules.layers.count)
+        for name in state.nets.map(\.name) + state.supplyNets.map(\.name) where netIndices[name] == nil {
+            netIndices[name] = netNames.count
+            netNames.append(name)
+        }
+        var owner: [Terminal: Int] = [:]
+        for net in state.nets {
+            for terminal in net.terminals { owner[terminal] = netIndices[net.name] }
+        }
+        let definitions = Dictionary(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+
+        for port in state.ports {
+            let net = owner[.port(port.name)] ?? Self.noNet
+            let terminal = addTerminal(.port(port.name), net: net)
+            for shape in port.shapes {
+                add(shape, rules: rules, net: net, source: .constructed, instance: -1, terminal: terminal)
+            }
+        }
+        for (index, instance) in state.instances.enumerated() {
+            guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
+            try budget.spend(master.pins.count + master.obstructions.count)
+            let center = Self.outline(of: master, at: pose).center
+            let domain = state.domains.first { $0.region.contains(Rect(center.x, center.y, center.x, center.y)) }
+            for pin in master.pins where !pin.shapes.isEmpty {
+                let name = Terminal.pin(instance: instance.name, pin: pin.name)
+                let net: Int
+                if let connected = owner[name] {
+                    net = connected
+                } else if let supply = domain?.pinNets[pin.name], let connected = netIndices[supply] {
+                    net = connected
+                } else {
+                    net = netNames.count
+                    netNames.append("\(instance.name)/\(pin.name) (unconnected)")
+                }
+                let terminal = addTerminal(name, net: net)
+                for shape in pin.shapes {
+                    add(LayerRect(shape.layer, Self.place(shape.rect, of: master, at: pose)), rules: rules, net: net,
+                        source: .pin, instance: index, terminal: terminal)
+                }
+            }
+            for shape in master.obstructions {
+                add(LayerRect(shape.layer, Self.place(shape.rect, of: master, at: pose)), rules: rules, net: Self.noNet,
+                    source: .obstruction, instance: index, terminal: -1)
+            }
+        }
+        for blockage in state.blockages {
+            guard let layer = blockage.layer else { continue }
+            add(LayerRect(layer, blockage.rect), rules: rules, net: Self.noNet, source: .obstruction, instance: -1, terminal: -1)
+        }
+        for net in state.nets {
+            try budget.spend(net.wires.count + net.vias.count)
+            let index = netIndices[net.name] ?? Self.noNet
+            for wire in net.wires { addMetal(LayerRect(wire.layer, wire.rect), rules: rules, net: index) }
+            for via in net.vias { addVia(via, definitions: definitions, rules: rules, net: index) }
+        }
+        for net in state.supplyNets {
+            try budget.spend(net.shapes.count + net.vias.count)
+            let index = netIndices[net.name] ?? Self.noNet
+            for shape in net.shapes { addMetal(LayerRect(shape.layer, shape.rect), rules: rules, net: index) }
+            for via in net.vias { addVia(via, definitions: definitions, rules: rules, net: index) }
+        }
+        for (index, shape) in state.fill.enumerated() {
+            netNames.append("fill \(index)")
+            addMetal(shape, rules: rules, net: netNames.count - 1)
+        }
+    }
+
+    static func outline(of master: ProcessRules.Master, at pose: PhysicalState.Instance.Pose) -> Rect {
+        let rotated = pose.orientation.isRotated
+        return Rect(pose.at.x, pose.at.y, pose.at.x + (rotated ? master.height : master.width),
+                    pose.at.y + (rotated ? master.width : master.height))
+    }
+
+    static func place(_ rect: Rect, of master: ProcessRules.Master, at pose: PhysicalState.Instance.Pose) -> Rect {
+        pose.orientation.apply(rect, width: master.width, height: master.height).offset(by: pose.at)
+    }
+
+    func name(of net: Int) -> String { net == Self.noNet ? "obstruction" : netNames[net] }
+
+    private mutating func addTerminal(_ terminal: Terminal, net: Int) -> Int {
+        terminals.append((terminal, net))
+        return terminals.count - 1
+    }
+
+    private mutating func addMetal(_ shape: LayerRect, rules: ProcessRules, net: Int) {
+        add(shape, rules: rules, net: net, source: .constructed, instance: -1, terminal: -1)
+    }
+
+    private mutating func add(_ shape: LayerRect, rules: ProcessRules, net: Int, source: Source, instance: Int,
+                              terminal: Int) {
+        // The structure check reports unknown layers.
+        guard let layer = rules.layerIndex(shape.layer) else { return }
+        shapes[layer].append(Shape(rect: shape.rect, net: net, source: source, instance: instance, terminal: terminal))
+    }
+
+    private mutating func addVia(_ via: PhysicalState.Via, definitions: [String: ViaDefinition], rules: ProcessRules,
+                                 net: Int) {
+        guard let definition = definitions[via.definition] ?? rules.vias[via.definition],
+              let layer = rules.layerIndex(definition.cutLayer),
+              let lower = rules.layerIndex(definition.lower.layer),
+              let upper = rules.layerIndex(definition.upper.layer) else { return }
+        addMetal(LayerRect(definition.lower.layer, definition.lower.rect.offset(by: via.at)), rules: rules, net: net)
+        addMetal(LayerRect(definition.upper.layer, definition.upper.rect.offset(by: via.at)), rules: rules, net: net)
+        for cut in definition.cuts {
+            cuts.append(Cut(layer: layer, rect: cut.offset(by: via.at), net: net, lower: lower, upper: upper))
+        }
+    }
+}
