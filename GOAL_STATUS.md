@@ -103,8 +103,9 @@ density of the reference run as limit, in tiles of 50 um, and no weight for cong
 Every result is shorter than the best seed of the reference. The reference also weighted routability
 and timing, so this is no comparison for one objective. Its overflow is zero for the two gcd
 designs, and there it is zero here too. Without a weight for congestion the overflow of most other
-designs is larger than that of the reference. `check_placement` of OpenROAD accepted twelve
-placements of an earlier state of this step.
+designs is larger than that of the reference. `check_placement` of OpenROAD
+accepted all twelve placements, and also the twelve with weight 1 for all three terms. It found an
+overlap and a cell beside its site that were put into a copy.
 
 | Chains of inverters with known least wirelength | Wirelength / least |
 |---|---|
@@ -128,7 +129,8 @@ terms. A value below 1 is an improvement of the term that gains weight. No desig
 | Congestion | Wirelength and timing | 0.522 of the overflow | 10. The two gcd designs have none |
 
 The first weight for timing lengthens the wires by 5.9% and the first one for congestion by 7.0% in
-the geometric mean. The weights 1, 10 and 1000 were compared on generated designs only.
+the geometric mean. Weight 1000 instead of 1 gave 0.972 of the total negative
+slack and 0.965 of the overflow, and again no design got worse in the term with more weight.
 On jpeg for IHP, no solution with weight for congestion was better than the first one. The gain of
 gcd for sky130 was too small for equal weights, because its gates cause most of the violation.
 
@@ -160,7 +162,23 @@ So only an imported DEF can contain a movable macro, and after a power grid each
 The refusal stays until the specification states where a macro becomes movable, who owns the rows
 after the move and that the power grid follows.
 
-Not shown yet: work for each cell on the scaling set. Two processes gave equal revisions for the designs that were repeated.
+### Work
+
+`PlacementScalingTests` places generated designs with local nets, a region and a blockage, with
+weight for wirelength only. The profile allows 1.5 times the work of the smallest size.
+
+| Cells | Time | Counted work for each cell, relative to 1,000 cells |
+|---|---|---|
+| 1,000 | 0.30 s | 1.00 |
+| 4,000 | 1.46 s | 1.10 |
+| 16,000 | 7.09 s | 1.23 |
+| 32,000 | 13.7 s | 1.21 |
+| 64,000 | 29.0 s | 1.16 |
+| 128,000 | 46.2 s | 1.02 |
+
+This run found a crash with a region at the edge of a large core and an endless loop for a design
+without wires. Both are corrected and have a test. Repeated runs of two designs with weight for all
+terms gave equal revisions in separate processes.
 
 ## Exchange with OpenROAD
 
