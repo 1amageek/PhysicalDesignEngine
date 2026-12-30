@@ -37,6 +37,46 @@ import Testing
         #expect(try preservation([.supply]) == .satisfied)
     }
 
+    /// The two inverters cover 800 of the 2000 units of the row.
+    @Test(arguments: [(400_000, true), (399_999, false)]) func densityLimitIsExact(_ limit: Int64, _ isSatisfied: Bool) throws {
+        let scope = PlacementScope(movable: nil, density: .init(tile: 2000, maximumPPM: limit))
+        #expect(try placementViolations(ReferenceDesign.state, scope) == (isSatisfied ? [] : [.placementDensity]))
+        // In tiles of half the size, the second inverter alone covers 400 of 1000 units.
+        #expect(try placementViolations(ReferenceDesign.state, .init(movable: nil, density: .init(tile: 1000, maximumPPM: limit))) == (isSatisfied ? [] : [.placementDensity]))
+    }
+
+    @Test func fixedCellsTakeAwayFreeArea() throws {
+        // 400 of the 1600 units that the first inverter leaves free.
+        func scope(_ limit: Int64) -> PlacementScope { .init(movable: ["u2"], density: .init(tile: 2000, maximumPPM: limit)) }
+        #expect(try placementViolations(ReferenceDesign.state, scope(250_000)) == [])
+        #expect(try placementViolations(ReferenceDesign.state, scope(249_999)) == [.placementDensity])
+    }
+
+    @Test func aPlacementChangesOnlyWhatItsRequestNames() throws {
+        let scope = PlacementScope(movable: ["u2"], density: .init(tile: 2000, maximumPPM: 1_000_000)), base = ReferenceDesign.state
+        func violations(_ change: (inout PhysicalState) -> Void) throws -> [CheckName] {
+            var state = base
+            change(&state)
+            return try placementViolations(state, scope)
+        }
+        func move(_ index: Int, _ state: inout PhysicalState, stripping nets: [Int]) {
+            state.instances[index].pose?.at.x += 100
+            for net in nets { state.nets[net] = state.nets[net].unrouted() }
+        }
+        #expect(try violations { move(1, &$0, stripping: [1, 2]) } == [])
+        // A net of the moved pin keeps its metal, and a net without a moved pin loses it.
+        #expect(try violations { move(1, &$0, stripping: [1]) }.contains(.preservation))
+        #expect(try violations { move(1, &$0, stripping: [0, 1, 2]) } == [.preservation])
+        #expect(try violations { move(0, &$0, stripping: [0, 1]) } == [.preservation])
+        #expect(try violations { $0.instances[1].isFixed = true } == [.preservation])
+        #expect(try violations { $0.instances[1].pose = nil; for net in [1, 2] { $0.nets[net] = $0.nets[net].unrouted() } }.contains(.cellLegality))
+    }
+
+    private func placementViolations(_ state: PhysicalState, _ scope: PlacementScope) throws -> [CheckName] {
+        try RevisionChecker(rules: ReferenceDesign.rules, design: ReferenceDesign.design, reportLimit: 5, budget: .ample)
+            .check(state, base: ReferenceDesign.state, changed: [.instances, .nets], placement: scope).filter { $0.outcome == .violated }.map(\.name)
+    }
+
     @Test func reportLimitKeepsTheFullCount() throws {
         var state = ReferenceDesign.state
         state.fill = (0..<4).map { LayerRect("m2", Rect(200 + $0 * 250, 300, 300 + $0 * 250, 400)) }

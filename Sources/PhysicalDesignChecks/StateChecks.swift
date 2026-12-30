@@ -161,7 +161,7 @@ struct StateChecks {
 
     // MARK: Preservation
 
-    func preservationOutcome(base: PhysicalState?, changed: Set<StatePart>) throws -> CheckOutcome {
+    func preservationOutcome(base: PhysicalState?, changed: Set<StatePart>, _ placement: PlacementScope?) throws -> CheckOutcome {
         var log = ViolationLog(limit: limit)
         guard let base else {
             return log.outcome(.preservation, scope: "Parts outside the operation", source: "base revision",
@@ -200,6 +200,7 @@ struct StateChecks {
         try same(.supply, "supply nets", \.supplyNets)
         try same(.viaDefinitions, "via definitions", \.viaDefinitions)
         try same(.fill, "fill", \.fill)
+        if let placement { try addPlacementChanges(from: base, placement, to: &log) }
         return log.outcome(.preservation, scope: "Parts outside the operation", source: "base revision")
     }
 }

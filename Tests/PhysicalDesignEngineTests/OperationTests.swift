@@ -29,8 +29,15 @@ import Testing
             #expect(check.checks.map(\.name.rawValue).sorted() == ["shorts", "supplyConnection"])
             #expect(check.checks.allSatisfy { $0.outcome == .satisfied })
 
+            let placement = await project.engine().execute(try project.request("place", .placement(base: revision, .init(
+                density: .init(tile: 2000, maximumPPM: 800_000), objective: .init(wirelength: 1, congestion: 1, timing: 0),
+                congestion: .init(tile: 1000, layers: [.init(layer: "m1", capacityPPM: 500_000), .init(layer: "m2", capacityPPM: 500_000)])))))
+            let placed = try #require(placement.revision, "\(placement)")
+            #expect(try project.state(placed).instances.allSatisfy { $0.pose != nil })
+            #expect(Set(placement.measurements.map(\.name)) == ["halfPerimeterWirelength", "overflow", "overflowTiles", "maximumUse"])
+
             // A check repeats every outcome of the publication, also the comparison with the base.
-            for published in [base, revision] {
+            for published in [base, revision, placed] {
                 let all = await project.engine().execute(try project.request("all-\(published)", .check(base: published, .init(checks: CheckName.allCases))))
                 let record = try JSONDecoder().decode(PhysicalRevision.self, from: project.store.object(published))
                 let stored = try JSONDecoder().decode([CheckOutcome].self, from: project.store.object(record.checks))
@@ -67,7 +74,7 @@ import Testing
                 #expect(result.refusal?.reason == reason && result.refusal?.code == code, "\(result)")
                 #expect(result.refusal?.reason == .inputContract || result.refusal?.suggestedActions == [])
             }
-            await expect(.unsupportedOperation, "unsupported_operation", try project.request("r1", .unavailable(.placement)))
+            await expect(.unsupportedOperation, "unsupported_operation", try project.request("r1", .unavailable(.clockTree)))
             await expect(.inputContract, "input_identity", try project.floorplan("r2") { $0.design.netlist.byteCount += 1 })
             await expect(.inputContract, "input_path", try project.floorplan("r3") { $0.design.netlist.path = "../x.v" })
             await expect(.inputContract, "unknown_asset", try project.floorplan("r4") { $0.process.technology = "other" })
@@ -195,10 +202,10 @@ import Testing
             #expect(try code { $0["reportLimit"] = 0 } ?? ("", "") == ("invalid_limit", "reportLimit"))
             #expect(try code { $0["schemaVersion"] = 9 }?.0 == "invalid_request")
             // The parameters of an unavailable operation are not examined.
-            var placement = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-            placement["operation"] = "placement"
-            let decoded = try PhysicalDesignEngine.request(from: JSONSerialization.data(withJSONObject: placement))
-            #expect(decoded.operation == .unavailable(.placement))
+            var unavailable = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            unavailable["operation"] = "clockTree"
+            let decoded = try PhysicalDesignEngine.request(from: JSONSerialization.data(withJSONObject: unavailable))
+            #expect(decoded.operation == .unavailable(.clockTree))
         }
     }
 

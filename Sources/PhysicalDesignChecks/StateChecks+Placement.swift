@@ -46,8 +46,10 @@ extension StateChecks {
         }
     }
 
-    func legalityOutcome() throws -> CheckOutcome {
+    /// - Parameter placement: The scope of the request when the revision is a placement.
+    func legalityOutcome(_ placement: PlacementScope?) throws -> CheckOutcome {
         var log = ViolationLog(limit: limit)
+        if let placement { try addUnplaced(placement, to: &log) }
         var outlines: [Rect] = [], names: [String] = []
         try budget.spend(state.rows.count + state.blockages.count)
         let known = state.rows.compactMap { row in row.extent(rules).map { (row: row, extent: $0) } }

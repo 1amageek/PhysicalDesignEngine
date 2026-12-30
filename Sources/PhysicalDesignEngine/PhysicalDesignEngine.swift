@@ -49,9 +49,10 @@ public struct PhysicalDesignEngine: Sendable {
     public func execute(_ request: PhysicalDesignRequest) async -> PhysicalDesignResult {
         var anonymous = request
         anonymous.run = ""
-        let digest: ObjectID
+        let content: Data, digest: ObjectID
         do {
-            digest = ObjectID(of: try CanonicalJSON.encode(anonymous))
+            content = try CanonicalJSON.encode(anonymous)
+            digest = ObjectID(of: content)
         } catch {
             return failure(request, ObjectID(of: Data()), code: "request_encoding", error, .none)
         }
@@ -62,7 +63,7 @@ public struct PhysicalDesignEngine: Sendable {
         }
         let result: PhysicalDesignResult
         do {
-            result = try perform(request, digest)
+            result = try perform(request, digest, content)
         } catch let refusal as Refusal {
             result = blocked(request, digest, refusal)
         } catch let limit as ExecutionBudget.Exhausted {
@@ -123,7 +124,8 @@ public struct PhysicalDesignEngine: Sendable {
 
     // MARK: Execution
 
-    private func perform(_ request: PhysicalDesignRequest, _ digest: ObjectID) throws -> PhysicalDesignResult {
+    /// - Parameter content: The bytes that the digest identifies.
+    private func perform(_ request: PhysicalDesignRequest, _ digest: ObjectID, _ content: Data) throws -> PhysicalDesignResult {
         if case .unavailable(let name) = request.operation {
             // FIXME(INCOMPLETE_IMPLEMENTATION): Placement, clock tree, routing, ECO, repair, fill and
             // redundant vias have no conforming implementation. Every request for them ends here.
@@ -149,12 +151,15 @@ public struct PhysicalDesignEngine: Sendable {
         let stateID = try store.stage(CanonicalJSON.encode(candidate.state.canonical(budget.spend), budget), budget.spend)
         let stored = try state(stateID, budget)
         try refuseUnsupportedStatements(governing: stored, checker)
-        product.checks = try checker.check(stored, base: product.base, changed: Self.changedParts(by: request.operation.name))
+        product.checks = try checker.check(stored, base: product.base, changed: Self.changedParts(by: request.operation.name),
+                                           placement: Self.placementScope(of: request.operation))
         if let refusal = refusal(for: product.checks, request) {
             var result = blocked(request, digest, refusal)
             result.checks = product.checks
             return result
         }
+        // A later check reads what the request allowed.
+        _ = try store.stage(content)
         let revision = PhysicalRevision(
             package: Self.packageVersion, operation: request.operation.name, request: digest, base: request.operation.base, state: stateID,
             checks: try store.stage(CanonicalJSON.encode(product.checks, budget), budget.spend),
@@ -200,13 +205,21 @@ public struct PhysicalDesignEngine: Sendable {
                               "The base revision has signal wires, which a new power grid could touch.")
             }
             return Product(candidate: try PowerGridBuilder(rules: inputs.rules, budget: budget).build(parameters, on: state), base: state)
+        case .placement(let base, let parameters):
+            let state = try self.state(revision(base, for: request, budget).state, budget)
+            return Product(candidate: try Placer(rules: inputs.rules, budget: budget).place(parameters, on: state), base: state)
         case .check(let base, let parameters):
             // The comparison with the base of the revision repeats what its publication compared.
             let revision = try self.revision(base, for: request, budget)
             let origin = try revision.base.map { try self.state(self.revision($0, for: request, budget).state, budget) }
             let state = try self.state(revision.state, budget)
             try refuseUnsupportedStatements(governing: state, checker)
-            let outcomes = try checker.check(state, base: origin, changed: Self.changedParts(by: revision.operation))
+            var placement: PlacementScope?
+            if revision.operation == .placement {
+                let request = try JSONDecoder().decode(PhysicalDesignRequest.self, from: store.object(revision.request, budget.spend))
+                placement = Self.placementScope(of: request.operation)
+            }
+            let outcomes = try checker.check(state, base: origin, changed: Self.changedParts(by: revision.operation), placement: placement)
             let requested = Set(parameters.checks)
             return Product(checks: outcomes.filter { requested.contains($0.name) })
         case .importDEF(let parameters):
@@ -244,9 +257,18 @@ public struct PhysicalDesignEngine: Sendable {
         }
     }
 
+    private static func placementScope(of operation: PhysicalDesignRequest.Operation) -> PlacementScope? {
+        guard case .placement(_, let parameters) = operation else { return nil }
+        return PlacementScope(movable: parameters.movable.map(Set.init), density: parameters.density)
+    }
+
     /// The parts of its base that an operation may change.
     private static func changedParts(by operation: OperationName) -> Set<StatePart> {
-        operation == .powerGrid ? [.supply, .viaDefinitions] : []
+        switch operation {
+        case .powerGrid: [.supply, .viaDefinitions]
+        case .placement: [.instances, .nets]
+        default: []
+        }
     }
 
     private func state(_ identity: ObjectID, _ budget: ExecutionBudget) throws -> PhysicalState {

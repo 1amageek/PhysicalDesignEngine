@@ -66,16 +66,18 @@ public struct RevisionChecker: Sendable {
     /// - Parameters:
     ///   - base: The state that the operation started from.
     ///   - changed: The parts that the operation is allowed to change.
+    ///   - placement: What the request allows and demands when the operation is a placement.
     public func check(_ state: PhysicalState, base: PhysicalState? = nil,
-                      changed: Set<StatePart> = []) throws -> [CheckOutcome] {
+                      changed: Set<StatePart> = [], placement: PlacementScope? = nil) throws -> [CheckOutcome] {
         let states = StateChecks(state: state, design: design, rules: rules, bufferMasters: bufferMasters, limit: reportLimit, budget: budget)
         if let range = try states.rangeOutcome() { return Self.unexamined(after: range) }
         var outcomes = try states.structureOutcomes()
         outcomes.append(try states.correspondenceOutcome())
         outcomes.append(try states.containmentOutcome())
-        outcomes.append(try states.legalityOutcome())
+        outcomes.append(try states.legalityOutcome(placement))
+        outcomes.append(try states.densityOutcome(placement))
         outcomes.append(try states.tapOutcome())
-        outcomes.append(try states.preservationOutcome(base: base, changed: changed))
+        outcomes.append(try states.preservationOutcome(base: base, changed: changed, placement))
 
         let conductors = try ConductorSet(state, rules: rules, budget: budget)
         let metal = try ConductorChecks(conductors, rules: rules, limit: reportLimit, budget: budget)

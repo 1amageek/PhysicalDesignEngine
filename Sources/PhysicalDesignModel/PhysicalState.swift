@@ -209,6 +209,9 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         public var vias: [Via]
         /// Whether the net has constructed metal.
         public var isRouted: Bool { !wires.isEmpty || !patches.isEmpty || !vias.isEmpty }
+
+        /// Returns the net without metal and guides.
+        public func unrouted() -> Net { Net(name: name, terminals: terminals, parent: parent, state: .unrouted) }
         public init(name: String, terminals: [Terminal], parent: String? = nil, state: State,
                     guides: [LayerRect] = [], wires: [Wire] = [], patches: [LayerRect] = [], vias: [Via] = []) {
             self.name = name

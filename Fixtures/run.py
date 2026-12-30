@@ -67,12 +67,17 @@ def grid(rail_width):
                          "sources": [{"net": "VPWR", "layer": "m2"}, {"net": "VGND", "layer": "m2"}]}]}
 
 
+PLACEMENT = {"density": {"tile": 2000, "maximumPPM": 800_000}, "objective": {"wirelength": 1, "congestion": 1, "timing": 0},
+             "congestion": {"tile": 1000, "layers": [{"layer": "m1", "capacityPPM": 500_000}, {"layer": "m2", "capacityPPM": 500_000}]}}
+
 floorplan = run("floorplan", "completed", "floorplan", parameters=FLOORPLAN, **PUBLISHES)["revision"]
 revision = run("powerGrid", "completed", "powerGrid", base=floorplan, parameters=grid(200), **PUBLISHES)["revision"]
 run("check", "completed", "check", base=revision, reportLimit=5, parameters={"checks": ["shorts", "supplyConnection"]})
 output = run("export", "completed", "export", base=revision, parameters={"format": "def"})["output"]["object"]
 (root / "pair.def").write_bytes(stored(output))
 state = json.loads(stored(json.loads(stored(revision))["state"]))
+placed = run("placement", "completed", "placement", base=revision, parameters=PLACEMENT, **PUBLISHES)["revision"]
+run("check-placement", "completed", "check", base=placed, reportLimit=5, parameters={"checks": ["cellLegality", "placementDensity", "preservation"]})
 run("import", "completed", "import", **PUBLISHES, parameters={
     "source": reference("pair.def"), "core": state["core"], "tapRule": state["tapRule"], "domains": state["domains"]})
 
@@ -80,7 +85,7 @@ run("refused-input", "inputContract", "floorplan", parameters=FLOORPLAN | {"effo
 (root / "guide.def").write_bytes(stored(output).replace(b"END DESIGN", b"SCANCHAINS 0 ;\nEND SCANCHAINS\nEND DESIGN"))
 run("refused-statement", "unsupportedStatement", "import", **PUBLISHES, parameters={
     "source": reference("guide.def"), "core": state["core"], "domains": state["domains"]})
-run("refused-operation", "unsupportedOperation", "placement", **PUBLISHES)
+run("refused-operation", "unsupportedOperation", "clockTree", **PUBLISHES)
 run("refused-check", "violatedCheck", "powerGrid", base=floorplan, parameters=grid(1100), **PUBLISHES)
 run("refused-infeasible", "infeasible", "floorplan", parameters=FLOORPLAN | {"taps": {"master": "TAP", "distance": 40}}, **PUBLISHES)
 run("refused-limit", "exhaustedLimit", "floorplan", parameters=FLOORPLAN, **PUBLISHES,

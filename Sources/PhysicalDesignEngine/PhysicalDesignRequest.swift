@@ -34,6 +34,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
     public enum Operation: Sendable, Hashable {
         case floorplan(FloorplanParameters)
         case powerGrid(base: ObjectID, PowerGridParameters)
+        case placement(base: ObjectID, PlacementParameters)
         /// Evaluates a published revision and returns the outcomes of `checks`.
         case check(base: ObjectID, CheckParameters)
         case importDEF(ImportParameters)
@@ -45,6 +46,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
             switch self {
             case .floorplan: .floorplan
             case .powerGrid: .powerGrid
+            case .placement: .placement
             case .check: .check
             case .importDEF: .importDEF
             case .export: .export
@@ -54,7 +56,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
 
         public var base: ObjectID? {
             switch self {
-            case .powerGrid(let base, _), .check(let base, _), .export(let base, _): base
+            case .powerGrid(let base, _), .placement(let base, _), .check(let base, _), .export(let base, _): base
             case .floorplan, .importDEF, .unavailable: nil
             }
         }
@@ -104,12 +106,14 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
         case .floorplan: .floorplan(try values.decode(FloorplanParameters.self, forKey: .parameters))
         case .powerGrid: .powerGrid(base: try values.decode(ObjectID.self, forKey: .base),
                                     try values.decode(PowerGridParameters.self, forKey: .parameters))
+        case .placement: .placement(base: try values.decode(ObjectID.self, forKey: .base),
+                                    try values.decode(PlacementParameters.self, forKey: .parameters))
         case .check: .check(base: try values.decode(ObjectID.self, forKey: .base),
                             try values.decode(CheckParameters.self, forKey: .parameters))
         case .importDEF: .importDEF(try values.decode(ImportParameters.self, forKey: .parameters))
         case .export: .export(base: try values.decode(ObjectID.self, forKey: .base),
                               try values.decode(ExportParameters.self, forKey: .parameters))
-        case .placement, .clockTree, .globalRouting, .detailedRouting, .eco, .antennaRepair, .hotspotRepair, .fill,
+        case .clockTree, .globalRouting, .detailedRouting, .eco, .antennaRepair, .hotspotRepair, .fill,
              .redundantVia: .unavailable(name)
         }
     }
@@ -128,6 +132,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
         switch operation {
         case .floorplan(let parameters): try values.encode(parameters, forKey: .parameters)
         case .powerGrid(_, let parameters): try values.encode(parameters, forKey: .parameters)
+        case .placement(_, let parameters): try values.encode(parameters, forKey: .parameters)
         case .importDEF(let parameters): try values.encode(parameters, forKey: .parameters)
         case .export(_, let parameters): try values.encode(parameters, forKey: .parameters)
         case .check(_, let parameters): try values.encode(parameters, forKey: .parameters)

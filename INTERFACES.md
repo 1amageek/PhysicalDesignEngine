@@ -85,6 +85,26 @@ refused with `undeclared_bit_order`.
 | `domains[].connections` | `from`, `to` and one generate rule for each cut layer. Supply pins of macros on `from` are connected too |
 | `domains[].sources` | `net`, `layer`: the straps at which the net is supplied from outside |
 
+### `placement`
+
+| Field | Meaning |
+|---|---|
+| `movable` | Optional names of the instances to move. When absent, all that are not fixed. An empty list moves nothing and measures the base |
+| `density` | `tile` and `maximumPPM`: in each square tile, cells cover at most this part of the row area that blockages and macros leave free |
+| `objective` | `wirelength`, `congestion` and `timing`: weights from 0 to 1000. Only their ratio matters, and at least one is positive |
+| `congestion` | `tile` and `layers` with `layer` and `capacityPPM`, the part of the tracks that signal nets can use |
+| `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. Required when timing is weighted |
+| `macroHalo` | Distance that other cells keep from a macro that moves. Required when a macro is movable |
+
+The first tile begins at the lower left corner of the core. The last tile of each axis contains the
+remainder, so no tile is smaller than the stated size.
+
+| Measurement | Meaning |
+|---|---|
+| `halfPerimeterWirelength` | Sum over the signal nets of the half perimeter of the box around the pins. A pin lies at the center of the box around its shapes |
+| `overflow` | For each layer, the estimated demand beyond the capacity, summed over the tiles, as track length. `overflowTiles` is the number of these tiles and `maximumUse` the largest use of a tile |
+| `worstSetupSlack`, `totalNegativeSetupSlack` | For each corner, with the wire model `halfPerimeter` |
+
 ### `check`
 
 | Field | Meaning |
@@ -122,7 +142,7 @@ lose their orientation in that format only.
 
 ### Unavailable operations
 
-`placement`, `clockTree`, `globalRouting`, `detailedRouting`, `eco`, `antennaRepair`,
+`clockTree`, `globalRouting`, `detailedRouting`, `eco`, `antennaRepair`,
 `hotspotRepair`, `fill` and `redundantVia` end with `unsupportedOperation`.
 
 ## Result
@@ -164,7 +184,8 @@ with `run_identity_conflict`.
 | `structure` | Identities, references, coordinate range |
 | `designCorrespondence` | Agreement with the mapped netlist after contraction of inserted buffers |
 | `containment` | Every object inside the die or the core; the cells of a region inside it and no other cell |
-| `cellLegality` | Site, row, orientation, overlap, blockage |
+| `cellLegality` | Site, row, orientation, overlap, blockage. For a placement also: no movable instance without a place |
+| `placementDensity` | Cell area in each tile of a placement within its density limit |
 | `tapDistance` | Distance from every point of a row to a tap |
 | `manufacturingGrid` | Constructed objects and used vias on the manufacturing grid |
 | `wireWidth`, `metalSpacing`, `metalArea`, `enclosedArea` | Merged metal |

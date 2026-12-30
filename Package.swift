@@ -64,6 +64,7 @@ let package = Package(
         .target(name: "PhysicalDesignCLISupport", dependencies: ["PhysicalDesignEngine", "PhysicalDesignModel", "PhysicalDesignPublication"]),
         .executableTarget(name: "PhysicalDesignCLI", dependencies: ["PhysicalDesignCLISupport"]),
         .target(name: "PhysicalDesignTestSupport", dependencies: ["PhysicalDesignModel"], path: "Tests/PhysicalDesignTestSupport"),
+        .testTarget(name: "PhysicalDesignModelTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignTestSupport"]),
         .testTarget(name: "PhysicalDesignChecksTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks", "PhysicalDesignTestSupport"]),
         .testTarget(name: "PhysicalDesignConstructionTests", dependencies: ["PhysicalDesignModel", "PhysicalDesignChecks",
             "PhysicalDesignConstruction", "PhysicalDesignTestSupport"]),

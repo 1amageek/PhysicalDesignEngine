@@ -170,6 +170,34 @@ the set of proven masters. No cell library source supplies that proof yet, so th
 empty and every inserted buffer is refused with the rule `bufferFunction`. The clock
 tree step has to supply it.
 
+## Placement
+
+```mermaid
+flowchart LR
+  Problem["Cells, pins, free row sites"] --> Global["Global: smooth wirelength + density field"]
+  Global --> Legal["Legalize in rows"]
+  Legal --> Detail["Detailed improvement"]
+  Detail --> State["State"]
+  Estimate["Congestion and slack"] --> Global
+  Estimate --> Detail
+  State --> Measure["Measure the state"]
+```
+
+| Part | Method |
+|---|---|
+| Global placement | Weighted-average wirelength and an electrostatic density potential, solved with a cosine transform and minimized with Nesterov's method. Each placement region has its own field |
+| Legalization | Cells in ascending position enter the row with the least displacement. The cells of a row then take the positions with the least squared displacement |
+| Detailed improvement | Exact integer wirelength. Moves and swaps between rows, reordering in windows, optimal positions for a fixed order, assignment of independent cells of one width, mirroring |
+| Congestion | Demand of each net from its spanning tree, spread over the two shortest bends, against the tracks that supply metal and macros leave |
+| Timing | Slack from TimingEngine. Construction receives it through a protocol and turns it into net weights |
+
+No step uses a random number. Sums run in the order of the state, so equal inputs give equal
+bits. The operation ends when the density target is reached and a pass of the detailed
+improvement gains less than one part in a thousand. A limit ends it as `exhaustedLimit`.
+
+A revision names its request by digest, and the request is a content object. `check` reads the
+movable instances and the density limit from there, so it judges what the publication judged.
+
 ## Checks
 
 The checker builds a conductor set from the state and the cell abstracts. It joins shapes of
