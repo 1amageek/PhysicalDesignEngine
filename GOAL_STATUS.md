@@ -101,7 +101,18 @@ package imported and exported the designs again:
 | tinyRocket on IHP, tables `nwell` and `psd` | No violation |
 
 Magic reports 47 wells without a contact (`nwell.4`). `wellSupply` reports 47 wells with the same
-coordinates. For each deck, a copy of the stream with a narrow wire, a close pair, a small area and a cut
+coordinates. The routed gcd designs with filler cells were extracted from GDSII and compared with the
+synthesized netlist, which [Acceptance/spice.py](Acceptance/spice.py) converts:
+
+| Comparison | Result | Same netlist with two exchanged inputs |
+|---|---|---|
+| sky130, Magic 8.3.652 and Netgen | Circuits match uniquely, 277 cells and 315 nets | Reported |
+| IHP, KLayout deck of the same IHP-Open-PDK commit, hierarchical, without tap devices | Netlists match, 457 cells | Reported |
+
+The flat mode of the IHP deck finds equal circuits but refuses the port names, because it joins
+the pin names inside the cells with them.
+
+For each deck, a copy of the stream with a narrow wire, a close pair, a small area and a cut
 without metal, and for IHP a gate with a large plate, was reported by the matching rules.
 
 The comparison with sky130 found an error in this package. `wireWidth` reported steps in the pins of

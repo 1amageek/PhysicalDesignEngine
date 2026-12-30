@@ -11,6 +11,7 @@ These files produce the inputs of [ACCEPTANCE_PROFILE.md](../ACCEPTANCE_PROFILE.
 | `sources.sha256` | Names and digests of the process views. They are not in this repository |
 | `route.sh`, `place.tcl`, `route.tcl` | Place and route a power grid with the reference tool. `ReferenceAntennaTests` compares its antenna report |
 | `fill.tcl` | Inserts filler cells into a placed or routed DEF with the reference tool |
+| `spice.py` | Writes the synthesized netlist as SPICE for the comparison with an extracted layout |
 | `run.py` | Executes `floorplan`, `powerGrid` and DEF export for each design |
 
 ```bash
