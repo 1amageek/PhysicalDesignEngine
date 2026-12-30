@@ -343,6 +343,8 @@ extension WholeCandidateFlowTests {
             var directory: URL?
             var retreat: URL?
             var fileBytes: UInt64 = 0
+            /// The change time of the temporary directory at its last listing.
+            var listed: timespec?
         }
         let baseline: Set<String>
         let root: URL
@@ -358,11 +360,27 @@ extension WholeCandidateFlowTests {
             return Set(try FileManager.default.contentsOfDirectory(atPath: base.path)
                 .filter { $0.hasPrefix("physical-whole-candidate-") })
         }
+        /// Returns whether the temporary directory changed since its last listing.
+        ///
+        /// Every reservation calls the probe. The directory belongs to the user and can hold
+        /// many entries, so listing it each time would exhaust the deadline of the flow.
+        private func needsListing() throws -> Bool {
+            var status = stat()
+            guard stat(FileManager.default.temporaryDirectory.path, &status) == 0 else {
+                throw WholeCandidateFlowFixture.Failure.mismatch("Unreadable temporary directory")
+            }
+            let time = status.st_mtimespec
+            return state.withLock { state in
+                defer { state.listed = time }
+                return state.listed?.tv_sec != time.tv_sec || state.listed?.tv_nsec != time.tv_nsec
+            }
+        }
         func observe() throws {
             if state.withLock({ $0.claimed }) { return }
             let directory: URL
             if let cached = state.withLock({ $0.directory }) { directory = cached }
             else {
+                guard try needsListing() else { return }
                 let names = try Self.directories().subtracting(baseline)
                 guard !names.isEmpty else { return }
                 guard names.count == 1, let name = names.first else {
