@@ -6,8 +6,9 @@ bytes for the grids of all twelve designs and for the routed and filled gcd and 
 tinyRocket on both processes.
 
 `floorplan`, `powerGrid`, `check`, `import` and `export` are implemented. Every other
-operation is refused. The package cannot complete a design. No requirement is accepted,
-because the [acceptance profile](ACCEPTANCE_PROFILE.md) awaits confirmation.
+operation is refused. The package cannot complete a design. No requirement is accepted.
+The owner approved the [acceptance profile](ACCEPTANCE_PROFILE.md) on 2026-12-30, and its
+criteria have not been evaluated on the complete sequence.
 
 | State | Meaning |
 |---|---|
@@ -35,7 +36,7 @@ because the [acceptance profile](ACCEPTANCE_PROFILE.md) awaits confirmation.
 | PD-41, 42, 43 publication | Met here | A fault at every storage step, an interrupted run whose object is refused as a base, 16 concurrent attempts and process termination |
 | PD-44, 45 determinism | Partial | Repeated runs, equal GDSII bytes from two exports 61 seconds apart, and sorted declarations. Shuffled instances of a chain of 4,000 cells gave the same state. Thread counts and renaming are not tested |
 | PD-46 limits | Partial | Work limits and cancellation are observed in every phase, see below. The JSON library reads and writes its text without interruption, so this part grows with the state. Time and memory limits are tested only with a value that is exceeded from the start |
-| PD-47 scaling | Partial | Measured to 128,000 cells for the implemented operations, see below. The profile is not confirmed |
+| PD-47 scaling | Partial | Measured to 128,000 cells for the implemented operations, see below. The work bound of the profile is judged with the complete sequence |
 | PD-50, 51, 52, 53 interfaces | Met here | `OperationTests`. API and command equality is tested for `floorplan` |
 | PD-60 clean host | Absent | Dependencies are public pinned revisions. No clean host was used |
 | PD-61 documented run | Partial | [Fixtures](Fixtures/README.md) ends at DEF |

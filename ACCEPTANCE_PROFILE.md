@@ -1,13 +1,8 @@
 # Acceptance Profile
 
-**State: complete, awaiting confirmation.** [SPEC.md](SPEC.md#acceptance) requires
-approval by a person before the operation that it judges is implemented. After approval
-it is not changed to make a result pass.
-
-| Part | State |
-|---|---|
-| Second process IHP SG13G2, OpenROAD as reference, designs gcd, aes, riscv32i, ibex and jpeg, time and memory limits, work bound of the scaling set | Approved by the owner on 2026-12-30 |
-| Every other value in this file | Fixed afterwards. Needs the owner's confirmation |
+**State: approved by the owner on 2026-12-30.** [SPEC.md](SPEC.md#acceptance) requires
+approval by a person before the operation that it judges is implemented. This file is not
+changed to make a result pass.
 
 ## Processes
 
