@@ -212,33 +212,41 @@ movable instances and the density limit from there, so it judges what the public
 
 ## Routing
 
-The router works on one graph for the whole design. There is no separate global router: an estimate that a
-later step replaces would be a second owner of the same decision.
+The router works on one graph for the whole design. The wires of the nets are the only record of the use of
+tracks. A long connection first looks for a corridor of tiles in this record. The corridor bounds the path
+search and is then discarded, so no estimate becomes a second owner of a decision.
 
 ```mermaid
 flowchart LR
-  Graph["Track graph with fixed metal"] --> Access["Access points of every pin"]
+  Graph["Track graph with fixed metal"] --> Access["Accesses of every pin"]
   Access --> Search["Route each net by least cost"]
   Search --> Metal["Metal of the net: wires, vias, patches"]
   Metal --> Conflict{"Conflicts?"}
-  Conflict -->|"yes: raise their cost"| Search
-  Conflict -->|no| Ratio["Antenna ratios"]
-  Ratio -->|"too large: other layers or a protection cell"| Search
-  Ratio -->|within limits| Result
+  Conflict -->|"yes: raise their price"| Search
+  Conflict -->|no| Ratio{"Antenna ratio too large?"}
+  Ratio -->|"yes: guard the gate, then a protection cell"| Search
+  Ratio -->|no| Vias["First listed via master that fits each place"]
+  Vias --> Result
 ```
 
 | Part | Contract |
 |---|---|
-| Graph | A layer has nodes where its tracks meet the tracks of the neighboring selected layers. Wires follow the preferred direction. Vias join two layers at a common point |
-| Access | A pin on a lower layer is reached by a via on a track, at any position of the manufacturing grid along that track. A pin on a selected layer is reached where a track or a via meets its metal. A pin without an access point refuses the request by name |
-| Occupancy | Metal and cuts of a net mark each node at which a wire, a via upward or a via downward of another net would break a spacing rule. A mark is counted, so removing a net restores the state exactly. Marks of cells, supply and blockages are permanent and carry the net that may ignore them |
-| Search | Best-first search from the present tree of a net to its nearest open pin. The cost is length, vias, and for every conflict a present and an accumulated price |
-| Metal | Each piece of metal gets the minimum area by extension along its track. A notch in the metal of one net is closed by a patch. These shapes mark nodes like wires |
-| Negotiation | Only nets with a conflict are removed and routed again. The price of a conflict grows with each round, so nets that have another way leave |
-| End | No conflict remains, or the rounds make no progress. Then the request is refused with the conflicting nets, layers and tiles. It is no proof of infeasibility |
+| Graph | A layer has nodes where its tracks meet the tracks of the neighboring selected layers. Wires follow the preferred direction. A jog joins two neighboring tracks of a layer and costs twice its length. Vias join two layers at a common point |
+| Access | A pin is reached by a via or by a track that meets its metal, at any position of the manufacturing grid. From there a short wire leads to a node. A pin with few ways out also leaves between the tracks. The pad of a via and the pin have the least area together, because no wire extends metal on the pin layer. A pin without an access refuses the request by name |
+| Occupancy | An edge, via or jog is marked when metal of another net is too close to it. Marks are counted, so removing a net restores the state exactly. Marks of cells, supply and blockages are permanent and carry the net that may ignore them |
+| Search | Best-first search from the present tree of a net to its nearest open pin. The cost is length, vias and jogs, and for every conflict a present and an accumulated price. The estimate of the rest is weighted by 1.05 and a node is visited once, so the work is bounded by the nodes of the search area. A path can cost slightly more than the cheapest one |
+| Corridor | The tiles of the cheapest way through the tile grid, where tiles with more than three quarters of their tracks in use cost more. It applies only when it leaves out most of the search window. Without a path inside it, the whole window is searched |
+| Metal | Each piece of metal gets the minimum area by extension along its track. A notch in the metal of one net is closed by a patch. These shapes mark elements like wires |
+| Negotiation | Only nets with a conflict are removed and routed again. The present price grows with each round up to a cap. The accumulated price of a place grows with each conflict there, on both sides. A net that is routed again because of conflicts searches a larger area and accepts longer ways after every second try |
+| Antenna | A gate with a ratio beyond a limit gets a guard: metal that joins it below the highest layer becomes expensive, so the net changes layers near the gate. When a protection master is given and the ratio remains, a cell at the nearest free sites within ten rows joins the net |
+| Via masters | The search assumes the masters that need the least room. After the last conflict each via becomes the first listed master that suits the pin, creates no conflict and worsens no antenna ratio |
+| End | No conflict remains, or 40 rounds bring no improvement, or a limit is reached. In the last two cases the request is refused with the unconnected nets, and the layers and tiles in which they break a rule. It is no proof of infeasibility |
 
-Nets are routed in an order that depends on their extent and then on their names. The work limit ends a search,
-never its quality.
+Nets are routed in an order that depends on their extent and then on their names. Limits end the work and
+never change a result.
+
+The weights and the growth of the prices are constants of the implementation. They were chosen by experiments
+on designs of the acceptance set, which GOAL_STATUS.md states with the results.
 
 ## Checks
 

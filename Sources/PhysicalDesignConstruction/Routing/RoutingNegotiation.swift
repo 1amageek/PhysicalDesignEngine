@@ -180,6 +180,19 @@ final class RoutingNegotiation {
             round += 1
             roundNumber += 1
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
+            if RoutingTrace.isVerbose {
+                var layers: [String: Int] = [:], places: [Int: Int] = [:], kinds: [String: Int] = [:]
+                for job in open {
+                    var seen: Set<String> = []
+                    for c in conflicts(of: job) {
+                        if seen.insert(rules.layers[c.layer].name).inserted { layers[rules.layers[c.layer].name, default: 0] += 1 }
+                        if seen.count == 1 { places[Int(c.region.y0 * 24 / state.die.height) * 24 + Int(c.region.x0 * 24 / state.die.width), default: 0] += 1 }
+                    }
+                    kinds["pins \(min(9, jobs[job].pins.count)) extent \(String(jobs[job].extent / unit).count)", default: 0] += 1
+                }
+                RoutingTrace.write("LAYERS \(layers.sorted { $0 < $1 }) KINDS \(kinds.sorted { $0 < $1 })")
+                for y in (0..<24).reversed() { RoutingTrace.write("MAP " + (0..<24).map { String(places[y * 24 + $0] ?? 0) }.map { String(repeating: " ", count: max(0, 5 - $0.count)) + $0 }.joined()) }
+            }
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
             guard idle < Self.patience else {
                 throw failure(open, .unresolved, code: "unresolved_conflicts", subject: "routing", "No round of the last \(Self.patience) improved the result.")

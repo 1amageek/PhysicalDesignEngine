@@ -120,12 +120,12 @@ an unknown cell and a loop of gates are refused. Every pin of a net needs a posi
 
 | Field | Meaning |
 |---|---|
-| `nets` | Optional names of the signal nets to route. When absent, all. The present wires of these nets are removed first |
+| `nets` | Optional names of the signal nets to route. When absent, every net that belongs to no built clock tree. The present wires and protection cells of these nets are removed first |
 | `layers` | `layer` and `capacityPPM`, the part of the tracks of each tile that signal nets can use. Neighboring routing layers in ascending order. Wires use only these layers |
 | `tile` | Side of the square tile in which the use of tracks is limited and measured |
-| `maximumDetourPPM` | Largest length of a net relative to its spanning tree |
-| `vias` | For each cut layer, the via masters that can be used, in order of preference |
-| `protection` | Optional master of the protection cell |
+| `maximumDetour` | Largest length in database units by which a net can exceed the spanning tree of its pins |
+| `vias` | The via masters that can be used, in order of preference. Every pair of neighboring layers needs one |
+| `protection` | Optional master of the protection cell: an antenna cell with one input that fills sites of one row |
 
 | Measurement | Meaning |
 |---|---|
