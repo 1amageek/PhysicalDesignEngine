@@ -30,7 +30,7 @@ final class RoutingNegotiation {
     private let graph: TrackGraph
     private let vias: [ViaDefinition]
     private let builder: NetBuilder
-    private let search: PathSearch
+    private var search: PathSearch
     private var store: MetalStore
     private var occupancy: TrackOccupancy
     private var history: [UInt16]
@@ -439,7 +439,7 @@ final class RoutingNegotiation {
             var window = box(jobs[job].pins[pin]).union(box(jobs[job].pins[near])).expanded(x: margin, y: margin)
             var path: PathSearch.Path?
             while path == nil {
-                let starts = tree.isEmpty ? first.map { ($0.key, $0.value.cost) }.sorted { $0 < $1 } : tree.map { ($0, 0) }
+                let starts = tree.isEmpty ? first.map { ($0.key, $0.value.cost) }.sorted { $0 < $1 } : tree.filter { isInside(window, $0) }.map { ($0, 0) }
                 path = try search.path(net: net, from: starts.map { (node: $0.0, cost: $0.1) }, to: targets.mapValues(\.cost), window: window,
                                        prices: prices, startsInTree: !tree.isEmpty, occupancy: occupancy, history: history, budget: budget)
                 if window.contains(state.die) { break }
@@ -455,6 +455,12 @@ final class RoutingNegotiation {
             for node in path.nodes where isInTree.insert(node).inserted { tree.append(node) }
         }
         return route
+    }
+
+    private func isInside(_ window: Rect, _ node: Int) -> Bool {
+        let index = graph.layer(ofNode: node), layer = graph.layers[index], offset = node - layer.firstNode
+        let at = graph.point(index, track: offset / layer.positions.count, at: layer.positions[offset % layer.positions.count])
+        return at.x >= window.x0 && at.x <= window.x1 && at.y >= window.y0 && at.y <= window.y1
     }
 
     private func box(_ pin: Pin) -> Rect {
