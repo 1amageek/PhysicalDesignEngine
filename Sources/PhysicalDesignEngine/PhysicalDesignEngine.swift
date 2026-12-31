@@ -63,7 +63,7 @@ public struct PhysicalDesignEngine: Sendable {
         }
         let result: PhysicalDesignResult
         do {
-            result = try perform(request, digest, content)
+            result = try await perform(request, digest, content)
         } catch let refusal as Refusal {
             result = blocked(request, digest, refusal)
         } catch let limit as ExecutionBudget.Exhausted {
@@ -125,7 +125,7 @@ public struct PhysicalDesignEngine: Sendable {
     // MARK: Execution
 
     /// - Parameter content: The bytes that the digest identifies.
-    private func perform(_ request: PhysicalDesignRequest, _ digest: ObjectID, _ content: Data) throws -> PhysicalDesignResult {
+    private func perform(_ request: PhysicalDesignRequest, _ digest: ObjectID, _ content: Data) async throws -> PhysicalDesignResult {
         if case .unavailable(let name) = request.operation {
             // FIXME(INCOMPLETE_IMPLEMENTATION): Clock tree, routing, fill and ECO have no conforming implementation. Every request for them ends here.
             // They must not be reported as available before the acceptance profile of each one passes.
@@ -141,7 +141,7 @@ public struct PhysicalDesignEngine: Sendable {
         // receives none and import refuses every inserted buffer. clockTree and eco must not be
         // reported as available before the proven masters are supplied here.
         let checker = RevisionChecker(rules: inputs.rules, design: inputs.design, reportLimit: request.reportLimit ?? 0, budget: budget)
-        var product = try construct(request, inputs, loader, checker, budget)
+        var product = try await construct(request, inputs, loader, checker, budget)
         try budget.observe()
         guard let candidate = product.candidate else {
             return PhysicalDesignResult(run: request.run, operation: request.operation.name, request: digest, status: .completed,
@@ -193,7 +193,7 @@ public struct PhysicalDesignEngine: Sendable {
     }
 
     private func construct(_ request: PhysicalDesignRequest, _ inputs: InputLoader.Inputs, _ loader: InputLoader, _ checker: RevisionChecker,
-                           _ budget: ExecutionBudget) throws -> Product {
+                           _ budget: ExecutionBudget) async throws -> Product {
         switch request.operation {
         case .floorplan(let parameters):
             return Product(candidate: try Floorplanner(rules: inputs.rules, design: inputs.design, budget: budget).floorplan(parameters))
@@ -209,7 +209,7 @@ public struct PhysicalDesignEngine: Sendable {
             return Product(candidate: try Placer(rules: inputs.rules, budget: budget, slack: slack).place(parameters, on: state), base: state)
         case .routing(let base, let parameters):
             let state = try self.state(revision(base, for: request, budget).state, budget)
-            return Product(candidate: try Router(rules: inputs.rules, budget: budget).route(parameters, on: state), base: state)
+            return Product(candidate: try await Router(rules: inputs.rules, budget: budget).route(parameters, on: state), base: state)
         case .check(let base, let parameters):
             // The comparison with the base of the revision repeats what its publication compared.
             let revision = try self.revision(base, for: request, budget)

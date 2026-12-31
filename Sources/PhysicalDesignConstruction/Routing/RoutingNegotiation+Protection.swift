@@ -12,14 +12,14 @@ extension RoutingNegotiation {
         while let place = try sites.take(near: jobs[job].pins[terminal].center, within: 10 * height, budget: budget) {
             let cell = PhysicalState.Instance(name: uniqueName(place), master: sites.master.name, pose: place.pose, origin: .physicalOnly,
                                               reason: "antenna \(state.nets[net].name)")
-            let shapes = metal(of: cell, sites.master, joined: pin.name, to: Int32(net), pose: place.pose), numbers = shapes.map { store.insert($0.shape, on: $0.layer) }
+            let shapes = metal(of: cell, sites.master, joined: pin.name, to: Int32(net), pose: place.pose), numbers = shapes.map { field.store.insert($0.shape, on: $0.layer) }
             guard let joined = try self.pin(ifReachable: jobs[job].pins.count, .pin(instance: cell.name, pin: pin.name), cell, net: net) else {
                 // The tracks do not reach the pin here, so another place has to serve.
-                for (number, shape) in zip(numbers, shapes) { store.remove(number, from: shape.layer) }
+                for (number, shape) in zip(numbers, shapes) { field.store.remove(number, from: shape.layer) }
                 instanceNames.remove(cell.name)
                 continue
             }
-            for shape in shapes { occupancy.fix(shape.shape, on: shape.layer) }
+            for shape in shapes { field.occupancy.fix(shape.shape, on: shape.layer) }
             jobs[job].protections[terminal, default: 0] += 1
             state.instances.append(cell)
             if let region = place.region { state.regions[region].instances.append(cell.name) }
@@ -50,7 +50,7 @@ extension RoutingNegotiation {
     private func owners(near shapes: [(layer: Int, shape: MetalStore.Shape)]) -> [Int] {
         var moved: Set<Int> = []
         for (layer, shape) in shapes {
-            store.forEachConflict(of: shape, on: layer) { other in
+            field.store.forEachConflict(of: shape, on: layer) { other in
                 if !other.isFixed, let owner = jobOfNet[other.net] { moved.insert(owner) }
                 return true
             }

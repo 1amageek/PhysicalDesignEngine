@@ -52,9 +52,8 @@ struct PathSearch {
     private let firstJog: Int
     private struct Place {
         var cost: Int64 = 0
-        /// The search that reached the node, and the search that can end there.
+        /// The search that reached the node.
         var stamp: Int32 = 0
-        var target: Int32 = 0
         /// How the node was reached: 0 from a start, 1 and 2 along the track upward and downward, 3 from the layer below, 4 from
         /// above, 5 and 6 from the track before and after.
         var arrival: UInt8 = 0
@@ -65,7 +64,6 @@ struct PathSearch {
     private var places: [Place]
     private var stamp: Int32 = 0
     private var queue = MinimumHeap()
-    var statPush = 0, statPop = 0, statStale = 0, statVisit = 0
 
     init(graph: TrackGraph, vias: [ViaDefinition], rules: ProcessRules) {
         self.graph = graph
@@ -102,14 +100,13 @@ struct PathSearch {
     ///   - startsInTree: Whether the starts already have metal with the least area.
     /// - Returns: The path, or `nil` when no path exists inside the window.
     mutating func path(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], window: Rect, corridor: CorridorSearch.Corridor?, prices: Prices, startsInTree: Bool,
-              occupancy: borrowing TrackOccupancy, history: [Int32], tiles: TileUse, budget: ExecutionBudget) throws -> Path? {
+              occupancy: borrowing TrackOccupancy, history: [Int32], tiles: TileUse, meter: inout ExecutionBudget.Meter) throws -> Path? {
         stamp += 1
         queue.removeAll()
         guard var goal = targets.keys.first.map({ box(of: $0) }) else { return nil }
         var lowest = graph.layers.count, highest = 0
         for node in targets.keys {
             goal = goal.union(box(of: node))
-            places[node].target = stamp
             let layer = graph.layer(ofNode: node)
             (lowest, highest) = (min(lowest, layer), max(highest, layer))
         }
@@ -118,10 +115,14 @@ struct PathSearch {
         let bent = graph.layers.indices.map { index in
             [index - 1, index + 1].filter { graph.layers.indices.contains($0) }.map { straight[$0] + prices.via }.min() ?? .max / 4
         }
-        var best: (cost: Int64, node: Int) = (.max, -1), visited = 0, pushes = 0, pops = 0, stale = 0
+        var best: (cost: Int64, node: Int) = (.max, -1), visited = 0
 
+        func isInGoal(_ along: Int64, _ across: Int64, _ isHorizontal: Bool) -> Bool {
+            let (x, y) = isHorizontal ? (along, across) : (across, along)
+            return x >= goal.x0 && x <= goal.x1 && y >= goal.y0 && y <= goal.y1
+        }
         func reach(_ node: Int, _ cost: Int64, _ arrival: UInt8, _ point: Point, _ layer: Int) {
-            guard places[node].stamp != stamp || places[node].cost > cost && (places[node].isOpen || RoutingTrace.reopens) else { return }
+            guard places[node].stamp != stamp || places[node].cost > cost && places[node].isOpen else { return }
             places[node].stamp = stamp
             places[node].cost = cost
             places[node].arrival = arrival
@@ -131,21 +132,18 @@ struct PathSearch {
             let rest = (x + y + least) * RoutingTrace.weight / 100
             queue.push(.init(total: cost + rest, rest: rest, node: Int32(node)))
             places[node].isOpen = true
-            pushes += 1
         }
         for start in starts { reach(start.node, start.cost, 0, box(of: start.node).center, graph.layer(ofNode: start.node)) }
 
-        defer { statPush += pushes; statPop += pops; statStale += stale; statVisit += visited }
         while let entry = queue.pop() {
-            pops += 1
             guard entry.total < best.cost else { break }
             let node = Int(entry.node)
             // An entry stays in the queue when a cheaper way to its node appears. That way came out first.
-            guard places[node].isOpen else { stale += 1; continue }
+            guard places[node].isOpen else { continue }
             places[node].isOpen = false
             let reached = places[node].cost
             visited += 1
-            if visited & 1023 == 0 { try budget.spend(1024) }
+            if visited & 1023 == 0 { try meter.spend(1024) }
             let index = self.layer(of: node), layer = layers[index], width = layer.width
             let (track, position) = (node - layer.firstNode).quotientAndRemainder(dividingBy: width)
             let here = positions[layer.firstPosition + position], line = tracks[layer.firstTrack + track], along = here.at, across = line.at
@@ -155,12 +153,13 @@ struct PathSearch {
                 let extra = !prices.guarded.isEmpty && prices.guarded.contains(element) ? prices.guardPrice : 0
                 return ((occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])) >> prices.relief + extra
             }
-            if places[node].target == stamp, let end = targets[node] {
+            if index >= lowest, index <= highest, isInGoal(along, across, layer.isHorizontal), let end = targets[node] {
                 let total = reached + end + extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
                 if (total, node) < best { best = (total, node) }
             }
             func tilePrice(_ position: Int) -> Int64 {
-                let extra = prices.topFactor > 0 && index == layers.count - 1 ? prices.topFactor * (positions[layer.firstPosition + position + 1].at - positions[layer.firstPosition + position].at) : 0
+                let length = positions[layer.firstPosition + position + 1].at - positions[layer.firstPosition + position].at
+                let extra = (prices.topFactor > 0 && index == layers.count - 1 ? prices.topFactor * length : 0) + tiles.crowding(index, track: track, position: position, length: length)
                 return tiles.isFull(index, track: track, position: position) ? prices.conflict >> prices.relief + extra : extra
             }
             func point(_ along: Int64) -> Point { layer.isHorizontal ? Point(along, across) : Point(across, along) }
@@ -199,7 +198,7 @@ struct PathSearch {
                 }
             }
         }
-        try budget.spend(visited & 1023 + 1)
+        try meter.spend(visited & 1023 + 1)
         guard best.node >= 0 else { return nil }
         return trace(best.node)
     }

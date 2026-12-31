@@ -47,6 +47,35 @@ public final class ExecutionBudget: Sendable {
         if sample { try observe() }
     }
 
+    /// Returns a counter for one of several computations that run at the same time.
+    ///
+    /// The owner reports the counted work with `spend` afterwards, so the total does not depend on their order.
+    public func meter() -> Meter { Meter(budget: self, earlier: usedWork) }
+
+    /// Counts the work of one computation against what the limit left at its start.
+    public struct Meter: Sendable {
+        private let budget: ExecutionBudget
+        private let earlier: Int64
+        public private(set) var used: Int64 = 0
+        private var nextSample = 16 * ExecutionBudget.samplingInterval
+
+        fileprivate init(budget: ExecutionBudget, earlier: Int64) {
+            self.budget = budget
+            self.earlier = earlier
+        }
+
+        /// Reports `amount` units of completed work.
+        ///
+        /// - Throws: `Exhausted` at a limit and `CancellationError` after cancellation.
+        public mutating func spend(_ amount: Int = 1) throws {
+            used += Int64(amount)
+            guard earlier + used <= budget.limits.work else { throw Exhausted(limit: "work", value: budget.limits.work, used: earlier + used) }
+            guard used >= nextSample else { return }
+            nextSample = used + 16 * ExecutionBudget.samplingInterval
+            try budget.observe()
+        }
+    }
+
     /// Observes cancellation, time and memory now.
     public func observe() throws {
         try Task.checkCancellation()

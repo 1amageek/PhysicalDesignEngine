@@ -5,13 +5,13 @@ extension RoutingNegotiation {
     /// Adds metal that no net can move.
     private func fix(_ layer: Int?, _ rect: Rect, net: Int32, instance: Int = -1, condition: ProcessRules.Master.SpacingCondition? = nil) {
         guard let fixed = fixedShape(layer, rect, net: net, instance: instance, condition: condition) else { return }
-        store.insert(fixed.shape, on: fixed.layer)
-        occupancy.fix(fixed.shape, on: fixed.layer)
+        field.store.insert(fixed.shape, on: fixed.layer)
+        field.occupancy.fix(fixed.shape, on: fixed.layer)
     }
 
     /// Returns a shape that no net can move, or `nil` when no wire can come near its layer.
     func fixedShape(_ layer: Int?, _ rect: Rect, net: Int32, instance: Int, condition: ProcessRules.Master.SpacingCondition? = nil) -> (layer: Int, shape: MetalStore.Shape)? {
-        guard let layer, store.holds(layer) else { return nil }
+        guard let layer, field.store.holds(layer) else { return nil }
         var shape = MetalStore.Shape(rect: rect, net: net, width: rect.shortSide, statedSpacing: nil, instance: Int32(instance), isFixed: true)
         switch condition {
         case .minimumSpacing(let value): shape.statedSpacing = value
@@ -110,8 +110,8 @@ extension RoutingNegotiation {
             throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(Self.name(terminal)) has no position.", nets: [state.nets[net].name])
         }
         let placed = shapes.compactMap { shape in rules.layerIndex(shape.layer).map { (layer: $0, rect: shape.rect) } }
-        let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, leaveMetal: leaveMetal, viaPrice: prices.via,
-                                     isOpen: { [occupancy] in occupancy.isOpen($0, for: $1) })
+        let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: field.store, leaveMetal: leaveMetal, viaPrice: field.prices.via,
+                                     isOpen: { [occupancy = field.occupancy] node, net in occupancy.isOpen(node, for: net) })
         let found = finder.accesses(terminal: index, net: Int32(net), shapes: placed)
         try budget.spend(found.count + 1)
         guard !found.isEmpty else { return nil }
@@ -142,7 +142,7 @@ extension RoutingNegotiation {
     }
 
     /// Orders pins from the one nearest to the middle outward along a spanning tree.
-    static func order(_ centers: [Point]) -> [(pin: Int, near: Int)] {
+    static func order(_ centers: [Point]) -> [Join] {
         let box = centers.reduce(Rect(centers[0].x, centers[0].y, centers[0].x, centers[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
         func distance(_ a: Point, _ b: Point) -> Int64 { abs(a.x - b.x) + abs(a.y - b.y) }
         let first = centers.indices.min { (distance(centers[$0], box.center), centers[$0], $0) < (distance(centers[$1], box.center), centers[$1], $1) } ?? 0
@@ -152,7 +152,7 @@ extension RoutingNegotiation {
             neighbors[b].append(a)
         }
         // The nearest pin that borders the tree joins next.
-        var order = [(pin: first, near: first)], seen = Set([first]), heap = MinimumHeap()
+        var order = [Join(pin: first, near: first)], seen = Set([first]), heap = MinimumHeap()
         var near = Array(repeating: first, count: centers.count)
         func open(_ pin: Int) {
             for other in neighbors[pin] where !seen.contains(other) {
@@ -163,7 +163,7 @@ extension RoutingNegotiation {
         open(first)
         while let next = heap.pop() {
             guard seen.insert(Int(next.node)).inserted else { continue }
-            order.append((Int(next.node), near[Int(next.node)]))
+            order.append(Join(pin: Int(next.node), near: near[Int(next.node)]))
             open(Int(next.node))
         }
         return order

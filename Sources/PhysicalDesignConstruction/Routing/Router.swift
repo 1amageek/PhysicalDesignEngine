@@ -4,20 +4,25 @@ import PhysicalDesignModel
 public struct Router: Sendable {
     private let rules: ProcessRules
     private let budget: ExecutionBudget
+    private let searchCount: Int
 
-    public init(rules: ProcessRules, budget: ExecutionBudget) {
+    public init(rules: ProcessRules, budget: ExecutionBudget) { self.init(rules: rules, budget: budget, searchCount: 8) }
+
+    /// - Parameter searchCount: The largest number of searches at a time. No result depends on it.
+    init(rules: ProcessRules, budget: ExecutionBudget, searchCount: Int) {
+        self.searchCount = searchCount
         self.rules = rules
         self.budget = budget
     }
 
-    public func route(_ parameters: RoutingParameters, on original: PhysicalState) throws -> Candidate {
+    public func route(_ parameters: RoutingParameters, on original: PhysicalState) async throws -> Candidate {
         try parameters.validate(for: original)
         let selected = try selectedNets(parameters, original)
         var state = original.withoutFill()
         state = state.unrouting(Set(selected.map { state.nets[$0].name }))
         let negotiation = try RoutingNegotiation(state: state, nets: selected.filter { state.nets[$0].terminals.count > 1 },
-                                                 parameters: parameters, rules: rules, budget: budget)
-        try negotiation.run()
+                                                 parameters: parameters, rules: rules, budget: budget, searchCount: searchCount)
+        try await negotiation.run()
         let count = state.instances.count
         state = negotiation.state
         for (net, metal) in negotiation.results() {
@@ -27,7 +32,7 @@ public struct Router: Sendable {
             state.nets[net].state = .connected
         }
         let measurements = RoutingMeasurement(rules: rules).measurements(of: state, parameters: parameters)
-            + negotiation.tiles.measurements(rules: rules)
+            + negotiation.field.tiles.measurements(rules: rules)
             + [Measurement(name: "protectionCells", unit: "count", value: Int64(state.instances.count - count))]
         return Candidate(state: state, measurements: measurements)
     }

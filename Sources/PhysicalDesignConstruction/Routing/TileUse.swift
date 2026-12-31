@@ -18,6 +18,9 @@ struct TileUse {
     let tiles: TileGrid
     let layers: [Layer]
     private(set) var use: [[Int64]]
+    /// The price of a unit of wire beyond its length, in parts of `rateUnit`. It rises when a tile fills, so wires leave before the tracks end.
+    private var rates: [[Int32]]
+    private static let rateUnit: Int64 = 256
     /// Whether a layer has a limit below its free tracks.
     let isLimited: [Bool]
 
@@ -34,6 +37,8 @@ struct TileUse {
         }
         isLimited = parameters.layers.map { $0.capacityPPM < 1_000_000 }
         use = layers.map { _ in Array(repeating: 0, count: tiles.count) }
+        rates = use.map { $0.map { _ in 0 } }
+        for index in layers.indices { for tile in rates[index].indices { rates[index][tile] = rate(index, tile) } }
         for net in state.nets { for wire in net.wires { add(wire, rules: rules, by: 1) } }
     }
 
@@ -44,7 +49,10 @@ struct TileUse {
 
     mutating func add(_ wire: PhysicalState.Wire, rules: ProcessRules, by change: Int64) {
         guard let process = rules.layerIndex(wire.layer), let index = layers.firstIndex(where: { $0.process == process }) else { return }
-        forEachTile(of: wire, on: index) { tile, length in use[index][tile] += change * length }
+        forEachTile(of: wire, on: index) { tile, length in
+            use[index][tile] += change * length
+            rates[index][tile] = rate(index, tile)
+        }
     }
 
     /// Calls `body` with each tile that a wire runs through in the direction of its layer.
@@ -61,22 +69,36 @@ struct TileUse {
         }
     }
 
-    /// Returns the price of a wire from the center of a tile to that of the next one. It grows when three quarters of the tracks are used.
+    /// Returns the price of a wire from the center of a tile to that of the next one.
     func price(_ index: Int, from first: Int, to second: Int) -> Int64 {
-        func half(_ tile: Int) -> Int64 {
-            let limit = layers[index].limits[tile], side = tiles.side
-            guard limit > 0 else { return 16 * side }
-            return side / 2 + min(16 * side, side * max(0, 4 * (use[index][tile] + side) - 3 * limit) / limit)
-        }
-        return half(first) + half(second)
+        tiles.side + tiles.side * Int64(rates[index][first] + rates[index][second]) / (2 * Self.rateUnit)
+    }
+
+    /// Returns what a wire on an edge of a track costs beyond its length because of the use of its tile.
+    func crowding(_ index: Int, track: Int, position: Int, length: Int64) -> Int64 {
+        let rate = rates[index][tile(index, track: track, position: position)]
+        return rate == 0 ? 0 : length * Int64(rate) / Self.rateUnit
+    }
+
+    private func tile(_ index: Int, track: Int, position: Int) -> Int {
+        let layer = layers[index], along = Int(layer.tileOfPosition[position]), across = Int(layer.tileOfTrack[track])
+        return layer.isHorizontal ? across * tiles.columns + along : along * tiles.columns + across
+    }
+
+    private func rate(_ index: Int, _ tile: Int) -> Int32 {
+        let limit = layers[index].limits[tile], used = use[index][tile] * 100, start = limit * RoutingTrace.crowdStart
+        let largest = 64 * Self.rateUnit
+        guard limit > 0 else { return Int32(largest) }
+        guard used > start else { return 0 }
+        let filling = (min(used, 100 * limit) - start) * RoutingTrace.crowdSlope * Self.rateUnit / ((100 - RoutingTrace.crowdStart) * 100 * limit)
+        return Int32(min(largest, filling + max(0, used - 100 * limit) * RoutingTrace.overSlope * Self.rateUnit / (100 * limit)))
     }
 
     /// Returns whether another wire on an edge of a track would exceed the limit of its tile.
     func isFull(_ index: Int, track: Int, position: Int) -> Bool {
         guard isLimited[index] else { return false }
-        let layer = layers[index], along = Int(layer.tileOfPosition[position]), across = Int(layer.tileOfTrack[track])
-        let tile = layer.isHorizontal ? across * tiles.columns + along : along * tiles.columns + across
-        return use[index][tile] >= layer.limits[tile]
+        let tile = tile(index, track: track, position: position)
+        return use[index][tile] >= layers[index].limits[tile]
     }
 
     /// Returns the tiles beyond their limit that a wire runs through.

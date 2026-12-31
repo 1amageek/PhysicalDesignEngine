@@ -16,12 +16,18 @@ final class RoutingNegotiation {
         var reach: Rect
     }
 
+    /// A pin with an earlier pin nearby.
+    struct Join {
+        let pin: Int
+        let near: Int
+    }
+
     struct Job {
         /// The index of the net in the state.
         let net: Int
         var pins: [Pin]
         /// The pins in the order in which they join, each with an earlier pin nearby.
-        var order: [(pin: Int, near: Int)] = []
+        var order: [Join] = []
         var extent: Int64 = 0
         var route = NetRoute()
         var metal = NetMetal()
@@ -55,27 +61,25 @@ final class RoutingNegotiation {
     let budget: ExecutionBudget
     let graph: TrackGraph
     let vias: [ViaDefinition]
-    let builder: NetBuilder
     let leaveMetal: LeaveMetal
-    var search: PathSearch
-    private var corridors: CorridorSearch
-    var store: MetalStore
-    var occupancy: TrackOccupancy
-    var tiles: TileUse
+    /// The metal and the prices that the searches read.
+    var field: RoutingField
+    private let workspaces = WorkspacePool()
     let maximumDetour: Int64
-    /// What earlier conflicts add to the price of each element.
-    var history: [Int32]
     var jobs: [Job] = []
     var jobOfNet: [Int32: Int] = [:]
-    var prices: PathSearch.Prices
-    let margin: Int64
     /// The number of rounds without fewer conflicts after which the search ends.
     static let patience = 40
     /// The price of a conflict after one more round or one more conflict at the same place, in percent of the last one.
     static let growthPercent: Int64 = 110
+    /// The largest number of nets that are routed against the same metal.
+    private static let batchSize = 64
+    private let searchCount: Int
     let unit: Int64
 
-    init(state: PhysicalState, nets: [Int], parameters: RoutingParameters, rules: ProcessRules, budget: ExecutionBudget) throws {
+    init(state: PhysicalState, nets: [Int], parameters: RoutingParameters, rules: ProcessRules, budget: ExecutionBudget, searchCount: Int) throws {
+        RoutingTrace.mark("init")
+        self.searchCount = searchCount
         self.state = state
         self.rules = rules
         self.budget = budget
@@ -97,22 +101,23 @@ final class RoutingNegotiation {
         }
         self.vias = vias
         let assumed = try Self.assumedVias(graph, vias, rules)
-        builder = NetBuilder(die: state.die, graph: graph, rules: rules, vias: vias, assumed: assumed)
         leaveMetal = LeaveMetal(graph: graph, rules: rules, vias: assumed.map { vias[$0] })
-        search = PathSearch(graph: graph, vias: assumed.map { vias[$0] }, rules: rules)
-        occupancy = TrackOccupancy(graph: graph, vias: assumed.map { vias[$0] }, rules: rules)
-        history = Array(repeating: 0, count: graph.elementCount)
         let first = graph.layers[0].process, last = graph.layers[graph.layers.count - 1].process
-        store = MetalStore(area: state.die, rules: rules, layers: Set(max(0, first - 2)...min(rules.layers.count - 1, last + 2)))
         let pitch = graph.layers.map { $0.tracks.count > 1 ? $0.tracks[1] - $0.tracks[0] : $0.width }.min() ?? 1
-        prices = .init(via: 4 * pitch, conflict: 4 * pitch, jog: 2)
         unit = pitch
-        margin = 20 * pitch
         maximumDetour = parameters.maximumDetour
-        tiles = try TileUse(state: state, graph: graph, parameters: parameters, rules: rules, budget: budget)
-        corridors = CorridorSearch(tiles: tiles)
+        field = RoutingField(
+            die: state.die, rules: rules, graph: graph, vias: vias, builder: NetBuilder(die: state.die, graph: graph, rules: rules, vias: vias, assumed: assumed),
+            leaveMetal: leaveMetal, unit: pitch, margin: 20 * pitch,
+            store: MetalStore(area: state.die, rules: rules, layers: Set(max(0, first - 2)...min(rules.layers.count - 1, last + 2))),
+            occupancy: TrackOccupancy(graph: graph, vias: leaveMetal.vias, rules: rules),
+            tiles: try TileUse(state: state, graph: graph, parameters: parameters, rules: rules, budget: budget),
+            history: Array(repeating: 0, count: graph.elementCount), prices: .init(via: 4 * pitch, conflict: RoutingTrace.initial * pitch, jog: 2))
+        RoutingTrace.mark("fixed")
         try addFixedMetal(routed: Set(nets))
+        RoutingTrace.mark("jobs")
         try addJobs(nets)
+        RoutingTrace.mark("jobs done")
         jobOfNet = Dictionary(uniqueKeysWithValues: jobs.enumerated().map { (Int32($1.net), $0) })
     }
 
@@ -142,43 +147,37 @@ final class RoutingNegotiation {
     /// Connects all nets.
     ///
     /// - Throws: `Refusal` with the nets without a legal connection, also when a limit ends the work.
-    func run() throws {
+    func run() async throws {
         do {
-            try connect()
+            try await connect()
         } catch let limit as ExecutionBudget.Exhausted {
             throw failure(jobs.indices.filter { jobs[$0].numbers.isEmpty || isOpen($0) }, .exhaustedLimit, code: "exhausted_limit", subject: "limits.\(limit.limit)",
                           "The limit \(limit.limit) of \(limit.value) ended the work after \(limit.used).")
         }
     }
 
-    var heavy: [(Int, String)] = []
-    var roundNumber = 0, stats: [String: [Int]] = [:]
-    private func connect() throws {
-        defer { for (key, s) in stats.sorted(by: { $0.key < $1.key }) { RoutingTrace.write("STAT \(key) \(s)") } }
-        for job in jobs.indices { try reroute(job) }
-        if RoutingTrace.isFirstOnly {
-            for (visits, line) in heavy.sorted(by: { $0.0 > $1.0 }).prefix(25) { RoutingTrace.write("HEAVY \(visits) \(line)") }
-            RoutingTrace.write("HEAVYSUM \(heavy.reduce(0) { $0 + $1.0 }) of \(heavy.count)")
-            throw Refusal(.infeasible, code: "trace", subject: "trace", "trace")
-        }
+    private func connect() async throws {
+        try await reroute(Array(jobs.indices))
         var changed = Array(jobs.indices)
         while !changed.isEmpty {
             let open = changed.filter(isOpen)
-            changed = try raiseGuards(try negotiate(open, changed: Set(changed)).sorted())
-            for job in changed { try reroute(job) }
+            changed = try raiseGuards(try await negotiate(open, changed: Set(changed)).sorted())
+            try await reroute(changed)
         }
+        RoutingTrace.mark("vias")
         try preferVias()
+        RoutingTrace.mark("end")
     }
 
     /// Routes nets in conflict again until none is left.
     ///
     /// - Returns: `changed` with every net that was routed again.
-    private func negotiate(_ first: [Int], changed: Set<Int>) throws -> Set<Int> {
+    private func negotiate(_ first: [Int], changed: Set<Int>) async throws -> Set<Int> {
         var changed = changed
         var open = Array(Set(first)).sorted(), best = open.count, idle = 0, round = 0
         while !open.isEmpty {
             round += 1
-            roundNumber += 1
+            RoutingTrace.mark("round")
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
             if RoutingTrace.isVerbose {
                 var layers: [String: Int] = [:], places: [Int: Int] = [:], kinds: [String: Int] = [:]
@@ -190,6 +189,21 @@ final class RoutingNegotiation {
                     }
                     kinds["pins \(min(9, jobs[job].pins.count)) extent \(String(jobs[job].extent / unit).count)", default: 0] += 1
                 }
+                for (index, layer) in field.tiles.layers.enumerated() {
+                    var bins = Array(repeating: 0, count: 14)
+                    for (used, free) in zip(field.tiles.use[index], layer.free) where free > 0 { bins[min(13, Int(used * 10 / free))] += 1 }
+                    let first = field.graph.layers[index].firstNode, last = first + field.graph.layers[index].tracks.count * field.graph.layers[index].positions.count
+                    var steps = Array(repeating: 0, count: 10), sum: Int64 = 0
+                    for element in first..<last { let h = Int64(field.history[element]); sum += h / unit; if h > 0 { steps[min(9, String(h / unit, radix: 4).count)] += 1 } }
+                    RoutingTrace.write("HIST \(rules.layers[layer.process].name) \(steps) sum \(sum) elements \(last - first) price \(field.prices.conflict / unit)")
+                    RoutingTrace.write("USE \(rules.layers[layer.process].name) \(bins) total \(field.tiles.use[index].reduce(0, +) * 100 / max(1, layer.free.reduce(0, +)))%")
+                }
+                if open.count < 30 {
+                    for job in open {
+                        let own = conflicts(of: job)
+                        RoutingTrace.write("WHO \(state.nets[jobs[job].net].name) tries \(jobs[job].tries) pins \(jobs[job].pins.count) len \(jobs[job].length / 1000)/\(jobs[job].longest / 1000) n \(own.count) " + own.prefix(3).map { "\(rules.layers[$0.layer].name) \($0.region.x0),\($0.region.y0),\($0.region.x1),\($0.region.y1) with \($0.net.map { state.nets[jobs[$0].net].name } ?? ($0.reach == 0 ? "tile" : "fixed"))" }.joined(separator: "; "))
+                    }
+                }
                 RoutingTrace.write("LAYERS \(layers.sorted { $0 < $1 }) KINDS \(kinds.sorted { $0 < $1 })")
                 for y in (0..<24).reversed() { RoutingTrace.write("MAP " + (0..<24).map { String(places[y * 24 + $0] ?? 0) }.map { String(repeating: " ", count: max(0, 5 - $0.count)) + $0 }.joined()) }
             }
@@ -197,22 +211,24 @@ final class RoutingNegotiation {
             guard idle < Self.patience else {
                 throw failure(open, .unresolved, code: "unresolved_conflicts", subject: "routing", "No round of the last \(Self.patience) improved the result.")
             }
-            prices.conflict = min(prices.conflict * Self.growthPercent / 100, 64 * unit)
+            field.prices.conflict = min(field.prices.conflict * RoutingTrace.growth / 100, 64 * unit)
             // A net without another way can only move its neighbors, so these take their turn in the same round.
-            var queue = open, next = 0, queued = Set(open), touched = queued
-            while next < queue.count {
-                let job = queue[next]
-                next += 1
-                guard isOpen(job) else { continue }
-                raiseHistory(of: job, conflicts(of: job))
-                if jobs[job].length > jobs[job].longest { try shorten(job) }
-                jobs[job].tries += 1
-                try reroute(job)
-                changed.insert(job)
-                for conflict in conflicts(of: job) {
-                    guard let other = conflict.net else { continue }
-                    touched.insert(other)
-                    if queued.insert(other).inserted { queue.append(other) }
+            var queue = JobQueue(open), queued = Set(open), touched = queued
+            while !queue.isEmpty {
+                let batch = queue.next(Self.batchSize, places: places).filter(isOpen)
+                for job in batch {
+                    raiseHistory(of: job, conflicts(of: job))
+                    if jobs[job].length > jobs[job].longest { try shorten(job) }
+                    jobs[job].tries += 1
+                }
+                try await connect(batch)
+                changed.formUnion(batch)
+                for job in batch {
+                    for conflict in conflicts(of: job) {
+                        guard let other = conflict.net else { continue }
+                        touched.insert(other)
+                        if queued.insert(other).inserted { queue.append(other) }
+                    }
                 }
             }
             open = touched.sorted().filter(isOpen)
@@ -239,7 +255,7 @@ final class RoutingNegotiation {
         var tiles: Set<LayerRect> = []
         for job in open {
             for conflict in conflicts(of: job) {
-                self.tiles.tiles.forEachTile(overlapping: conflict.region) { tile, _ in tiles.insert(LayerRect(rules.layers[conflict.layer].name, self.tiles.tiles.rect(column: tile % self.tiles.tiles.columns, line: tile / self.tiles.tiles.columns))) }
+                field.tiles.tiles.forEachTile(overlapping: conflict.region) { tile, _ in tiles.insert(LayerRect(rules.layers[conflict.layer].name, field.tiles.tiles.rect(column: tile % field.tiles.tiles.columns, line: tile / field.tiles.tiles.columns))) }
             }
         }
         return Refusal(reason, code: code, subject: subject, "\(names.count) nets are not connected. \(message)", nets: names, tiles: tiles.sorted())
@@ -249,93 +265,92 @@ final class RoutingNegotiation {
 
     func remove(_ job: Int) {
         for (index, entry) in jobs[job].numbers.enumerated() {
-            occupancy.add(jobs[job].metal.shapes[index].shape, on: entry.layer, by: -1)
-            store.remove(entry.number, from: entry.layer)
+            field.occupancy.add(jobs[job].metal.shapes[index].shape, on: entry.layer, by: -1)
+            field.store.remove(entry.number, from: entry.layer)
         }
-        if !jobs[job].numbers.isEmpty { for wire in jobs[job].metal.wires { tiles.add(wire, rules: rules, by: -1) } }
+        if !jobs[job].numbers.isEmpty { for wire in jobs[job].metal.wires { field.tiles.add(wire, rules: rules, by: -1) } }
         jobs[job].numbers = []
     }
 
-    private func reroute(_ job: Int) throws {
-        remove(job)
-        jobs[job].route = try route(job, Int32(jobs[job].net))
-        try place(job)
+    /// Removes nets and routes them again.
+    private func reroute(_ nets: [Int]) async throws {
+        var queue = JobQueue(nets)
+        while !queue.isEmpty { try await connect(queue.next(Self.batchSize, places: places)) }
     }
 
-    /// Adds the metal of the route of a net, which has none.
-    func place(_ job: Int) throws {
-        let net = Int32(jobs[job].net)
-        jobs[job].metal = builder.metal(of: jobs[job].route, net: net, store: store) { layer, rect in
-            edges(on: layer, under: rect).reduce(0) { sum, edge in
-                sum + (occupancy.counts[edge] > 0 ? prices.conflict : 0) + Int64(history[edge])
+    /// Returns the tiles in which a net competes with others: those of its pins, or all when they lie close together, and those of its conflicts.
+    private func places(of job: Int) -> [Int] {
+        let grid = field.tiles.tiles
+        var found: [Int] = []
+        func add(_ rect: Rect) { grid.forEachTile(overlapping: rect) { tile, _ in found.append(tile) } }
+        let pins = jobs[job].pins.map(\.reach), all = pins.dropFirst().reduce(pins[0]) { $0.union($1) }
+        if all.width <= 4 * grid.side, all.height <= 4 * grid.side { add(all) } else { pins.forEach(add) }
+        if !jobs[job].numbers.isEmpty { for conflict in conflicts(of: job) { add(conflict.region) } }
+        return found
+    }
+
+    /// Routes nets at the same time against the metal of all others and then adds their metal in order.
+    private func connect(_ batch: [Int]) async throws {
+        for job in batch { remove(job) }
+        let found = try await routes(batch.map(request))
+        for (job, result) in zip(batch, found) {
+            try budget.spend(Int(result.work))
+            do {
+                let (route, metal) = try result.found.get()
+                jobs[job].route = route
+                add(metal, to: job)
+            } catch let error as RoutingField.Unreachable {
+                let net = state.nets[jobs[job].net]
+                throw Refusal(.infeasible, code: "unreachable_pin", subject: net.name,
+                              "Fixed metal separates pin \(net.terminals[error.pin]) from the rest of the net on the selected layers.", nets: [net.name])
             }
         }
-        for (layer, shape) in jobs[job].metal.shapes {
-            occupancy.add(shape, on: layer, by: 1)
-            jobs[job].numbers.append((layer, store.insert(shape, on: layer)))
+    }
+
+    private struct Outcome: Sendable {
+        let found: Result<(route: NetRoute, metal: NetMetal), any Error>
+        let work: Int64
+    }
+
+    /// Returns one outcome for each request. They do not depend on the number of searches at a time.
+    private func routes(_ requests: [RoutingField.Request]) async throws -> [Outcome] {
+        let field = field, workspaces = workspaces, budget = budget
+        @Sendable func outcome(_ request: RoutingField.Request) -> Outcome {
+            var meter = budget.meter()
+            let found = Result { try workspaces.withWorkspace(for: field) { try field.connect(request, in: &$0, meter: &meter) } }
+            return Outcome(found: found, work: meter.used)
         }
-        for wire in jobs[job].metal.wires { tiles.add(wire, rules: rules, by: 1) }
-        try budget.spend(jobs[job].metal.shapes.count + 1)
-    }
-
-    private func route(_ job: Int, _ net: Int32) throws -> NetRoute {
-        // A net that keeps its conflicts looks for ways farther around them.
-        let urgency = min(6, jobs[job].tries / 2)
-        let order = jobs[job].order, margin = margin << Int64(urgency)
-        var route = NetRoute(), tree: [Int] = [], isInTree: Set<Int> = []
-        var prices = prices
-        // It also accepts a longer way for each conflict that it avoids. Prices keep their proportions among each other.
-        prices.relief = jobs[job].relief - urgency
-        prices.guarded = jobs[job].guarded
-        prices.guardPrice = 4096 * unit
-        prices.topFactor = jobs[job].avoidsTop ? 8 : 0
-        let first = doors(jobs[job].pins[order[0].pin], net: net, prices)
-        for (pin, near) in order.dropFirst() {
-            let targets = doors(jobs[job].pins[pin], net: net, prices)
-            var window = box(jobs[job].pins[pin]).union(box(jobs[job].pins[near])).expanded(x: margin, y: margin)
-            var path: PathSearch.Path?, isBounded = RoutingTrace.reach >= 0
-            while path == nil {
-                let starts = tree.isEmpty ? first.map { ($0.key, $0.value.cost) }.sorted { $0 < $1 } : tree.filter { isInside(window, $0) }.map { ($0, 0) }
-                // A search over the whole window of a long connection would visit its area instead of its length.
-                let corridor = !isBounded ? nil : try corridors.corridor(from: starts.map { graph.point(ofNode: $0.0) }, to: targets.keys.map { graph.point(ofNode: $0) }, window: window,
-                                                                         reach: Int(RoutingTrace.reach + 1) << urgency - 1, tiles: tiles, viaPrice: prices.via, budget: budget)
-                (search.statPush, search.statPop, search.statStale, search.statVisit) = (0, 0, 0, 0)
-                path = try search.path(net: net, from: starts.map { (node: $0.0, cost: $0.1) }, to: targets.mapValues(\.cost), window: window, corridor: corridor,
-                                       prices: prices, startsInTree: !tree.isEmpty, occupancy: occupancy, history: history, tiles: tiles, budget: budget)
-                let key = "phase \(roundNumber == 0 ? "first" : roundNumber < 4 ? "early" : "late") extent \(String(Int((Double(max(1, jobs[job].extent)) / Double(unit)).rounded(.down)).description.count)) urgency \(urgency)"
-                stats[key, default: Array(repeating: 0, count: 8)].withUnsafeMutableBufferPointer { s in
-                    s[0] += 1; s[1] += path == nil ? 1 : 0; s[2] += search.statPush; s[3] += search.statPop; s[4] += search.statStale; s[5] += search.statVisit
-                    s[6] += path?.nodes.count ?? 0; s[7] += path.map { p in max(0, starts.count) } ?? 0
-                }
-                if roundNumber == 0, search.statVisit > 200_000 {
-                    heavy.append((search.statVisit, "\(state.nets[jobs[job].net].name) pins \(jobs[job].pins.count) window \(window.width / unit)x\(window.height / unit) starts \(starts.count) targets \(targets.count) nodes \(path?.nodes.count ?? -1) distance \(box(jobs[job].pins[pin]).center) \(box(jobs[job].pins[near]).center) push \(search.statPush)"))
-                }
-                if path == nil, corridor != nil {
-                    isBounded = false
-                    continue
-                }
-                if window.contains(state.die) { break }
-                window = window.expanded(x: 4 * margin + window.width, y: 4 * margin + window.height)
+        if requests.count == 1 { return [outcome(requests[0])] }
+        var outcomes: [Outcome?] = Array(repeating: nil, count: requests.count)
+        await withTaskGroup(of: (Int, Outcome).self) { group in
+            var next = 0
+            func start() {
+                guard next < requests.count else { return }
+                let index = next, request = requests[next]
+                next += 1
+                group.addTask { (index, outcome(request)) }
             }
-            guard let path, let start = path.nodes.first, let end = path.nodes.last, let door = targets[end] else {
-                throw Refusal(.infeasible, code: "unreachable_pin", subject: state.nets[jobs[job].net].name,
-                              "Fixed metal separates pin \(state.nets[jobs[job].net].terminals[pin]) from the rest of the net on the selected layers.", nets: [state.nets[jobs[job].net].name])
+            for _ in 0..<searchCount { start() }
+            while let (index, outcome) = await group.next() {
+                outcomes[index] = outcome
+                start()
             }
-            if tree.isEmpty, let door = first[start] { route.exits.append(door.exit) }
-            route.exits.append(door.exit)
-            route.elements.formUnion(path.elements)
-            for node in path.nodes where isInTree.insert(node).inserted { tree.append(node) }
         }
-        return route
+        return outcomes.compactMap { $0 }
     }
 
-    private func isInside(_ window: Rect, _ node: Int) -> Bool {
-        let at = graph.point(ofNode: node)
-        return at.x >= window.x0 && at.x <= window.x1 && at.y >= window.y0 && at.y <= window.y1
+    private func request(_ job: Int) -> RoutingField.Request {
+        let job = jobs[job]
+        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: min(6, job.tries / RoutingTrace.period), relief: job.relief, guarded: job.guarded, avoidsTop: job.avoidsTop)
     }
 
-    private func box(_ pin: Pin) -> Rect {
-        let points = pin.accesses.map { graph.point($0.layer, across: $0.across, at: $0.at) }
-        return points.reduce(Rect(points[0].x, points[0].y, points[0].x, points[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
+    /// Adds the metal of a route to a net, which has none.
+    func add(_ metal: NetMetal, to job: Int) {
+        jobs[job].metal = metal
+        for (layer, shape) in metal.shapes {
+            field.occupancy.add(shape, on: layer, by: 1)
+            jobs[job].numbers.append((layer, field.store.insert(shape, on: layer)))
+        }
+        for wire in metal.wires { field.tiles.add(wire, rules: rules, by: 1) }
     }
 }

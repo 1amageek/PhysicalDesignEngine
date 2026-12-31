@@ -27,7 +27,7 @@ extension RoutingNegotiation {
             let layers = (vias[present].lower.layer, vias[present].upper.layer), place = NetRoute.ViaPlace(cutLayer: vias[present].cutLayer, at: via.at)
             let master = vias[..<present].indices.first { index in
                 (vias[index].lower.layer, vias[index].upper.layer) == layers && allowed[place]?.contains(index) ?? true
-                    && isViaFree(vias[index], at: via.at, net: Int32(jobs[job].net))
+                    && field.isViaFree(vias[index], at: via.at, net: Int32(jobs[job].net))
             }
             return master.map { (place, $0) }
         }
@@ -38,11 +38,17 @@ extension RoutingNegotiation {
         let before = jobs[job], check = NetAntenna(rules: rules)
         remove(job)
         for choice in choices { jobs[job].route.masters[choice.place] = choice.master }
-        try place(job)
+        try rebuild(job)
         if !isOpen(job), check.violations(jobs[job].terminals, jobs[job].metal.shapes).count <= check.violations(before.terminals, before.metal.shapes).count { return true }
         remove(job)
         jobs[job].route = before.route
-        try place(job)
+        try rebuild(job)
         return false
+    }
+
+    private func rebuild(_ job: Int) throws {
+        let metal = field.metal(of: jobs[job].route, net: Int32(jobs[job].net))
+        add(metal, to: job)
+        try budget.spend(metal.shapes.count + 1)
     }
 }

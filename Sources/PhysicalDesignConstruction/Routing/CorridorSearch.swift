@@ -33,11 +33,12 @@ struct CorridorSearch {
     ///   - reach: How many tiles beside the way belong to the corridor.
     /// - Returns: The corridor, or `nil` when it would not make the window much smaller.
     mutating func corridor(from starts: [Point], to targets: [Point], window: Rect, reach: Int, tiles: TileUse, viaPrice: Int64,
-                           budget: ExecutionBudget) throws -> Corridor? {
+                           meter: inout ExecutionBudget.Meter) throws -> Corridor? {
         let grid = tiles.tiles, count = grid.count
-        let columns = grid.column(at: window.x0)...grid.column(at: window.x1), lines = grid.line(at: window.y0)...grid.line(at: window.y1)
+        var columns = grid.column(at: window.x0)...grid.column(at: window.x1), lines = grid.line(at: window.y0)...grid.line(at: window.y1)
         // The way crosses at least this many tiles, each with its neighbors.
         guard !starts.isEmpty, !targets.isEmpty, columns.count * lines.count > 2 * (2 * reach + 1) * max(columns.count, lines.count) else { return nil }
+        if RoutingTrace.isWide { (columns, lines) = (0...grid.columns - 1, 0...grid.lines - 1) }
         func tile(_ point: Point) -> (column: Int, line: Int) { (grid.column(at: point.x), grid.line(at: point.y)) }
         let ends = targets.map(tile), goal = Set(ends.map { $0.line * grid.columns + $0.column })
         let low = (column: ends.map(\.column).min() ?? 0, line: ends.map(\.line).min() ?? 0), high = (column: ends.map(\.column).max() ?? 0, line: ends.map(\.line).max() ?? 0)
@@ -71,7 +72,7 @@ struct CorridorSearch {
             if layer > 0 { enter(layer - 1, column, line, cost + viaPrice, from: Int32(node)) }
             if layer + 1 < tiles.layers.count { enter(layer + 1, column, line, cost + viaPrice, from: Int32(node)) }
         }
-        try budget.spend(visited + 1)
+        try meter.spend(visited + 1)
         guard end >= 0 else { return nil }
         var isOpen = Array(repeating: false, count: count)
         while end >= 0 {

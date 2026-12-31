@@ -1,7 +1,7 @@
 import PhysicalDesignModel
 
 // The nodes through which a net leaves its pins.
-extension RoutingNegotiation {
+extension RoutingField {
     /// An access as a start or end of a path.
     struct Door {
         let exit: NetRoute.Exit
@@ -9,7 +9,7 @@ extension RoutingNegotiation {
     }
 
     /// Returns the nodes through which a pin can be left, with the cheapest access for each.
-    func doors(_ pin: Pin, net: Int32, _ prices: PathSearch.Prices) -> [Int: Door] {
+    func doors(_ pin: RoutingNegotiation.Pin, net: Int32, _ prices: PathSearch.Prices) -> [Int: Door] {
         var doors: [Int: Door] = [:]
         for (index, access) in pin.accesses.enumerated() {
             let point = graph.point(access.layer, across: access.across, at: access.at)
