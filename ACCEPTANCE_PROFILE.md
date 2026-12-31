@@ -4,7 +4,7 @@
 approval by a person before the operation that it judges is implemented. This file is not
 changed to make a result pass.
 
-One correction was made on 2026-12-31 with the consent of the owner: the clock of tinyRocket on IHP
+One correction was made on 2026-12-31. The owner was asked which value is right and delegated the decision: the clock of tinyRocket on IHP
 is 8.0 ns. The table said 10.0 ns, but the approved netlist was synthesized with the
 [constraints](Acceptance/tinyRocket/constraint_ihp-sg13g2.sdc) of 8.0 ns, which are stricter.
 

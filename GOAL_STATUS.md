@@ -1,6 +1,6 @@
 # PhysicalDesignEngine Goal Status
 
-Assessed on 2026-12-30 with Swift 6.4.3 on macOS 27. The results of KLayout, Magic, Netgen and
+Assessed on 2026-12-31 with Swift 6.4.3 on macOS 27. The results of KLayout, Magic, Netgen and
 OpenROAD below were obtained with streams of revision `cefee52`. The present code gives the same
 bytes for the grids of all twelve designs and for the routed and filled gcd and the filled
 tinyRocket on both processes.
@@ -143,7 +143,8 @@ gcd for sky130 was too small for equal weights, because its gates cause most of 
 
 Slack with wires has the accuracy that
 [TimingEngine](https://github.com/1amageek/TimingEngine/blob/main/GOAL_STATUS.md) records for its setup
-analysis, whose state is Partial. The designs have no buffers for large nets yet, so their slacks say
+analysis, whose state is Partial. Its limits for transistors were chosen after the errors were known, and the
+owner has not judged them. PD-23 needs that decision before a clock tree can be accepted. The designs have no buffers for large nets yet, so their slacks say
 nothing about a finished design.
 
 ### Work
