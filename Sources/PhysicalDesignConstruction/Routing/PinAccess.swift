@@ -10,10 +10,17 @@ struct PinAccess {
     let at: Int64
     /// The via masters that fit beside fixed metal, in order of preference. Empty where the track itself meets the pin.
     let vias: [Int]
-    /// The nodes of the track that a wire from here can reach, with their distance.
-    let nodes: [(position: Int, length: Int64)]
+    /// The nodes that a wire from here can reach.
+    let leaves: [Leave]
     /// Whether the metal of the via stays inside the pin.
     let isInside: Bool
+
+    /// A way from the access to a node. It first crosses to `track` when that is another one.
+    struct Leave {
+        let track: Int
+        let position: Int
+        let length: Int64
+    }
 }
 
 /// Finds the places at which the tracks of a graph reach the pins of a net.
@@ -88,17 +95,21 @@ struct PinAccessFinder {
             guard !fitting.isEmpty else { return false }
         }
         let next = layer.positions.firstIndex(atLeast: at)
-        var nodes: [(position: Int, length: Int64)] = []
+        var leaves: [PinAccess.Leave] = []
         if next < layer.positions.count, layer.positions[next] == at {
-            nodes = [(next, 0)]
+            leaves = [.init(track: track, position: next, length: 0)]
         } else {
-            for position in [next - 1, next] where layer.positions.indices.contains(position) {
-                let other = layer.positions[position], metal = graph.metal(index, track: track, from: min(at, other), to: max(at, other))
-                if store.isFree(shape(metal, net), on: layer.process) { nodes.append((position, abs(other - at))) }
+            // Neighboring pins can share a track, so a wire can also cross to the next track right at the pin.
+            for landing in [track, track - 1, track + 1] where layer.tracks.indices.contains(landing) {
+                let distance = abs(layer.tracks[landing] - layer.tracks[track])
+                for position in [next - 1, next] where layer.positions.indices.contains(position) {
+                    let leave = PinAccess.Leave(track: landing, position: position, length: 2 * distance + abs(layer.positions[position] - at))
+                    if graph.metal(index, track: track, at: at, leave: leave).allSatisfy({ store.isFree(shape($0, net), on: layer.process) }) { leaves.append(leave) }
+                }
             }
         }
-        guard !nodes.isEmpty else { return false }
-        found.append(PinAccess(terminal: terminal, layer: index, track: track, at: at, vias: fitting, nodes: nodes, isInside: isInside))
+        guard !leaves.isEmpty else { return false }
+        found.append(PinAccess(terminal: terminal, layer: index, track: track, at: at, vias: fitting, leaves: leaves, isInside: isInside))
         return true
     }
 

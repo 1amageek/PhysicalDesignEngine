@@ -5,7 +5,7 @@ struct NetRoute {
     /// An access with the node through which the net leaves it, or `nil` where its via touches the metal of the net.
     struct Exit {
         var access: PinAccess
-        var position: Int
+        var leave: PinAccess.Leave
         /// The place of the used master in the list of the access.
         var choice = 0
     }

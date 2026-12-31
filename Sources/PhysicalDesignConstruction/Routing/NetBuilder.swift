@@ -12,47 +12,56 @@ struct NetBuilder {
     /// A straight piece of metal with the places at which something joins it.
     private struct Piece {
         var layer: Int
-        /// The track, or the position of a wire that crosses the tracks.
-        var line: Int
+        /// The track, or the coordinate along the tracks of a wire that crosses them.
+        var line: Int64
         var isCross: Bool
         var from: Int64
         var to: Int64
         var pads: [Rect]
-        /// The nodes that the piece shares with others.
-        var nodes: [Int]
+        /// The places at which other pieces join.
+        var ends: [Point]
     }
 
     /// A place on a piece at which a via, a pin or a crossing wire joins it.
     private struct Joint {
         var at: Int64
         var pad: Rect?
-        var node: Int?
+        /// The place that this piece shares with a crossing one.
+        var end: Point?
+    }
+
+    private struct Place: Hashable {
+        var layer: Int
+        var at: Point
     }
 
     private struct Line: Hashable, Comparable {
         var layer: Int
         var isCross: Bool
-        var line: Int
+        var line: Int64
         static func < (left: Line, right: Line) -> Bool { (left.layer, left.isCross ? 1 : 0, left.line) < (right.layer, right.isCross ? 1 : 0, right.line) }
     }
 
     /// - Parameter price: The price that the search gives to metal on a process layer.
     func metal(of route: NetRoute, net: Int32, store: MetalStore, price: (Int, Rect) -> Int64) -> NetMetal {
         var metal = NetMetal(), spans: [Line: [(Int64, Int64)]] = [:], joints: [Line: [Joint]] = [:], placed: [(via: Int, at: Point)] = []
-        func add(_ joint: Joint, _ layer: Int, track: Int) { joints[Line(layer: layer, isCross: false, line: track), default: []].append(joint) }
+        func add(_ joint: Joint, _ layer: Int, track: Int) { joints[Line(layer: layer, isCross: false, line: Int64(track)), default: []].append(joint) }
+        func cross(_ index: Int, at along: Int64, _ first: Int, _ second: Int) {
+            let tracks = graph.layers[index].tracks, line = Line(layer: index, isCross: true, line: along)
+            spans[line, default: []].append((min(tracks[first], tracks[second]), max(tracks[first], tracks[second])))
+            for track in [first, second] {
+                let end = graph.point(index, track: track, at: along)
+                joints[line, default: []].append(Joint(at: tracks[track], end: end))
+                add(Joint(at: along, end: end), index, track: track)
+            }
+        }
         for element in route.elements {
             switch graph.element(element) {
             case .edge(let index, let track, let position):
                 let positions = graph.layers[index].positions
-                spans[Line(layer: index, isCross: false, line: track), default: []].append((positions[position], positions[position + 1]))
+                spans[Line(layer: index, isCross: false, line: Int64(track)), default: []].append((positions[position], positions[position + 1]))
             case .jog(let index, let track, let position):
-                let layer = graph.layers[index], line = Line(layer: index, isCross: true, line: position)
-                spans[line, default: []].append((layer.tracks[track], layer.tracks[track + 1]))
-                for end in [track, track + 1] {
-                    let node = graph.node(index, track: end, position: position)
-                    joints[line, default: []].append(Joint(at: layer.tracks[end], node: node))
-                    add(Joint(at: layer.positions[position], node: node), index, track: end)
-                }
+                cross(index, at: graph.layers[index].positions[position], track, track + 1)
             case .via(let index, let track, let upperTrack):
                 let at = graph.point(ofVia: element - graph.nodeCount), master = vias[assumed[index]]
                 placed.append((assumed[index], at))
@@ -61,9 +70,10 @@ struct NetBuilder {
             }
         }
         for exit in route.exits {
-            let access = exit.access, layer = graph.layers[access.layer], node = layer.positions[exit.position]
+            let access = exit.access, layer = graph.layers[access.layer], node = layer.positions[exit.leave.position]
+            if exit.leave.track != access.track { cross(access.layer, at: access.at, access.track, exit.leave.track) }
             if node != access.at {
-                spans[Line(layer: access.layer, isCross: false, line: access.track), default: []].append((min(node, access.at), max(node, access.at)))
+                spans[Line(layer: access.layer, isCross: false, line: Int64(exit.leave.track)), default: []].append((min(node, access.at), max(node, access.at)))
             }
             var pad: Rect?
             if !access.vias.isEmpty {
@@ -96,7 +106,7 @@ struct NetBuilder {
                 rest.removeAll { $0.at >= low && $0.at <= high }
                 guard let first = on.first, let last = on.last else { return }
                 pieces.append(Piece(layer: line.layer, line: line.line, isCross: line.isCross, from: first.at, to: last.at,
-                                    pads: on.compactMap(\.pad), nodes: on.compactMap(\.node)))
+                                    pads: on.compactMap(\.pad), ends: on.compactMap(\.end)))
             }
             for span in merged { add(from: span.0, to: span.1) }
             while let joint = rest.first { add(from: joint.at, to: joint.at) }
@@ -106,9 +116,12 @@ struct NetBuilder {
 
     /// Groups the pieces that crossing wires join.
     private static func connected(_ pieces: [Piece]) -> [[Piece]] {
-        var sets = DisjointSet(count: pieces.count), owner: [Int: Int] = [:]
+        var sets = DisjointSet(count: pieces.count), owner: [Place: Int] = [:]
         for (index, piece) in pieces.enumerated() {
-            for node in piece.nodes { if let other = owner[node] { sets.join(other, index) } else { owner[node] = index } }
+            for end in piece.ends {
+                let place = Place(layer: piece.layer, at: end)
+                if let other = owner[place] { sets.join(other, index) } else { owner[place] = index }
+            }
         }
         var groups: [Int: [Piece]] = [:], order: [Int] = []
         for (index, piece) in pieces.enumerated() {
@@ -124,7 +137,7 @@ struct NetBuilder {
         let index = pieces[0].layer, layer = graph.layers[index], process = layer.process, rule = rules.layers[process]
         let grid = max(1, rules.manufacturingGrid)
         func rect(_ piece: Piece, _ from: Int64, _ to: Int64) -> Rect {
-            piece.isCross ? graph.crossMetal(index, position: piece.line, from: from, to: to) : graph.metal(index, track: piece.line, from: from, to: to)
+            piece.isCross ? graph.crossMetal(index, at: piece.line, from: from, to: to) : graph.metal(index, track: Int(piece.line), from: from, to: to)
         }
         var pieces = pieces
         let base = pieces.flatMap { $0.pads + ($0.from < $0.to ? [rect($0, $0.from, $0.to)] : []) }
@@ -164,8 +177,8 @@ struct NetBuilder {
         }
         for piece in pieces where piece.from < piece.to {
             func point(_ at: Int64) -> Point {
-                guard piece.isCross else { return graph.point(index, track: piece.line, at: at) }
-                return layer.isHorizontal ? Point(layer.positions[piece.line], at) : Point(at, layer.positions[piece.line])
+                guard piece.isCross else { return graph.point(index, track: Int(piece.line), at: at) }
+                return layer.isHorizontal ? Point(piece.line, at) : Point(at, piece.line)
             }
             metal.wires.append(.init(layer: rule.name, from: point(piece.from), to: point(piece.to), width: layer.width,
                                      fromExtension: layer.width / 2, toExtension: layer.width / 2))

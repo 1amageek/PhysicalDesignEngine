@@ -113,10 +113,19 @@ struct TrackGraph {
     }
 
     /// Returns the metal of a wire that crosses the tracks of its layer.
-    func crossMetal(_ layer: Int, position: Int, from: Int64, to: Int64) -> Rect {
-        let half = layers[layer].width / 2, rest = layers[layer].width - half, along = layers[layer].positions[position]
+    func crossMetal(_ layer: Int, at along: Int64, from: Int64, to: Int64) -> Rect {
+        let half = layers[layer].width / 2, rest = layers[layer].width - half
         return layers[layer].isHorizontal ? Rect(along - half, from - half, along + rest, to + half)
             : Rect(from - half, along - half, to + half, along + rest)
+    }
+
+    /// Returns the wires that join a place on a track to the node of a leave.
+    func metal(_ index: Int, track: Int, at along: Int64, leave: PinAccess.Leave) -> [Rect] {
+        let layer = layers[index], node = layer.positions[leave.position]
+        let wire = metal(index, track: leave.track, from: min(along, node), to: max(along, node))
+        guard leave.track != track else { return [wire] }
+        let first = layer.tracks[min(track, leave.track)], last = layer.tracks[max(track, leave.track)]
+        return [crossMetal(index, at: along, from: first, to: last), wire]
     }
 
     func layer(ofNode node: Int) -> Int {
