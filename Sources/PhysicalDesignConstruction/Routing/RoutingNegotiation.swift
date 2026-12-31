@@ -33,7 +33,8 @@ final class RoutingNegotiation {
     private var search: PathSearch
     private var store: MetalStore
     private var occupancy: TrackOccupancy
-    private var history: [UInt16]
+    /// What earlier conflicts add to the price of each element.
+    private var history: [Int32]
     private var jobs: [Job] = []
     private var prices: PathSearch.Prices
     private let margin: Int64
@@ -60,7 +61,7 @@ final class RoutingNegotiation {
         let first = graph.layers[0].process, last = graph.layers[graph.layers.count - 1].process
         store = MetalStore(area: state.die, rules: rules, layers: Set(max(0, first - 2)...min(rules.layers.count - 1, last + 2)))
         let pitch = graph.layers.map { $0.tracks.count > 1 ? $0.tracks[1] - $0.tracks[0] : $0.width }.min() ?? 1
-        prices = .init(via: RoutingTrace.value("V", 16) * pitch / 4, conflict: RoutingTrace.value("C", 16) * pitch / 4, history: RoutingTrace.value("H", 4) * pitch / 4, jog: RoutingTrace.value("J", 2))
+        prices = .init(via: RoutingTrace.value("V", 16) * pitch / 4, conflict: RoutingTrace.value("C", 16) * pitch / 4, jog: RoutingTrace.value("J", 2))
         unit = pitch
         margin = 20 * pitch
         try addFixedMetal(routed: Set(nets))
@@ -224,7 +225,7 @@ final class RoutingNegotiation {
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
             guard idle < RoutingTrace.value("I", 40) else {
-                for job in open.prefix(60) {
+                for job in open.prefix(Int(RoutingTrace.value("P", 60))) {
                     let owner = jobs[job]
                     for pin in owner.pins.indices {
                         RoutingTrace.write("PIN \(state.nets[owner.net].name) \(state.nets[owner.net].terminals[pin])")
@@ -237,6 +238,10 @@ final class RoutingNegotiation {
                             RoutingTrace.write("     via owner \(occupancy.owners[via]) count \(occupancy.counts[via]) history \(history[via]) net \(owner.net)")
                         }
                     }
+                    for element in owner.route.elements.sorted() where RoutingTrace.value("E", 0) > 0 {
+                        RoutingTrace.write("  ELEMENT \(state.nets[owner.net].name) \(graph.element(element)) owner \(occupancy.owners[element]) count \(occupancy.counts[element]) history \(history[element])")
+                    }
+                    RoutingTrace.write("  PRICES \(prices)")
                     for conflict in conflicts(of: job).prefix(3) {
                         RoutingTrace.write("OPEN \(state.nets[jobs[job].net].name) \(rules.layers[conflict.layer].name) \(conflict.region) other \(conflict.net.map { state.nets[jobs[$0].net].name } ?? "fixed/self") faults \(jobs[job].metal.faults.count)")
                     }
@@ -244,20 +249,22 @@ final class RoutingNegotiation {
                 throw failure(open)
             }
             prices.conflict = min(prices.conflict * RoutingTrace.value("G", 110) / 100, RoutingTrace.value("M", 256) * unit / 4)
-            prices.history = min(prices.history * RoutingTrace.value("K", 130) / 100, 1000 * unit)
-            var touched: Set<Int> = []
-            for job in open {
+            // A net without another way can only move its neighbors, so these take their turn in the same round.
+            var queue = open, next = 0, queued = Set(open), touched = queued
+            while next < queue.count {
+                let job = queue[next]
+                next += 1
                 let found = conflicts(of: job)
                 guard !found.isEmpty else { continue }
                 raiseHistory(of: job, found)
                 try reroute(job)
-                touched.insert(job)
-                for conflict in conflicts(of: job) { if let other = conflict.net { touched.insert(other) } }
+                for conflict in conflicts(of: job) {
+                    guard let other = conflict.net else { continue }
+                    touched.insert(other)
+                    if queued.insert(other).inserted { queue.append(other) }
+                }
             }
-            let places = Dictionary(uniqueKeysWithValues: jobs.enumerated().map { ($1.net, $0) })
-            let nets = Set(open).union(touched.compactMap { $0 })
-            _ = places
-            open = nets.sorted().filter { !conflicts(of: $0).isEmpty }
+            open = touched.sorted().filter { !conflicts(of: $0).isEmpty }
         }
     }
 
@@ -274,6 +281,8 @@ final class RoutingNegotiation {
         let region: Rect
         /// The metal of this net that is too close.
         let metal: Rect
+        /// The metal of the other net.
+        let other: Rect
         /// The job of the other net, when it can move.
         let net: Int?
     }
@@ -282,12 +291,12 @@ final class RoutingNegotiation {
 
     private func conflicts(of job: Int) -> [Conflict] {
         if jobOfNet.isEmpty { for (index, job) in jobs.enumerated() { jobOfNet[Int32(job.net)] = index } }
-        var found = jobs[job].metal.faults.map { Conflict(layer: $0.layer, region: $0.region, metal: $0.region, net: nil) }
+        var found = jobs[job].metal.faults.map { Conflict(layer: $0.layer, region: $0.region, metal: $0.region, other: $0.region, net: nil) }
         for (layer, shape) in jobs[job].metal.shapes {
             store.forEachConflict(of: shape, on: layer) { other in
                 let reach = MetalStore.spacing(shape, other, on: rules.layers[layer])
                 if let region = other.rect.expanded(x: reach, y: reach).intersection(shape.rect) {
-                    found.append(Conflict(layer: layer, region: region, metal: shape.rect, net: other.isFixed ? nil : jobOfNet[other.net]))
+                    found.append(Conflict(layer: layer, region: region, metal: shape.rect, other: other.rect, net: other.isFixed ? nil : jobOfNet[other.net]))
                 }
                 return true
             }
@@ -295,12 +304,19 @@ final class RoutingNegotiation {
         return found
     }
 
+    /// Returns the price of a place after one more conflict. It grows faster where conflicts repeat.
+    private func raised(_ price: Int64) -> Int64 { min(price * RoutingTrace.value("K", 130) / 100 + RoutingTrace.value("H", 4) * unit / 4, 1000 * unit) }
+
     private func raiseHistory(of job: Int, _ conflicts: [Conflict]) {
         for conflict in conflicts {
+            if let other = conflict.net {
+                let reach = rules.layers[conflict.layer].maximumSpacing
+                _ = raiseHistory(of: other, on: conflict.layer, touching: conflict.metal.expanded(x: reach, y: reach).intersection(conflict.other) ?? conflict.other)
+            }
             let isRaised = raiseHistory(of: job, on: conflict.layer, touching: conflict.region)
             // Metal that only brings a wire to its least area lies beyond the elements of the route.
             for element in edges(on: conflict.layer, under: conflict.metal) where !jobs[job].route.elements.contains(element) {
-                if metal(of: element, on: conflict.layer).contains(where: { $0.touches(conflict.region) }) { history[element] = min(history[element] + 1, 1000) }
+                if metal(of: element, on: conflict.layer).contains(where: { $0.touches(conflict.region) }) { history[element] = Int32(raised(Int64(history[element]))) }
             }
             if !isRaised { _ = raiseHistory(of: job, on: conflict.layer, touching: conflict.metal) }
         }
@@ -309,7 +325,7 @@ final class RoutingNegotiation {
     private func raiseHistory(of job: Int, on layer: Int, touching region: Rect) -> Bool {
         var isRaised = false
         for element in jobs[job].route.elements where metal(of: element, on: layer).contains(where: { $0.touches(region) }) {
-            history[element] = min(history[element] + 1, 1000)
+            history[element] = Int32(raised(Int64(history[element])))
             isRaised = true
         }
         for exit in jobs[job].route.exits {
@@ -329,7 +345,7 @@ final class RoutingNegotiation {
             isRaised = true
             if let index = jobs[job].pins[access.terminal].accesses.firstIndex(where: {
                 ($0.layer, $0.track, $0.at, $0.vias.isEmpty) == (access.layer, access.track, access.at, access.vias.isEmpty)
-            }) { jobs[job].pins[access.terminal].history[index][exit.choice] += 1 }
+            }) { jobs[job].pins[access.terminal].history[index][exit.choice] = raised(jobs[job].pins[access.terminal].history[index][exit.choice]) }
         }
         return isRaised
     }
@@ -375,7 +391,7 @@ final class RoutingNegotiation {
         jobs[job].route = try route(job, net)
         jobs[job].metal = builder.metal(of: jobs[job].route, net: net, store: store) { layer, rect in
             edges(on: layer, under: rect).reduce(0) { sum, edge in
-                sum + (occupancy.counts[edge] > 0 ? prices.conflict : 0) + Int64(history[edge]) * prices.history
+                sum + (occupancy.counts[edge] > 0 ? prices.conflict : 0) + Int64(history[edge])
             }
         }
         for (layer, shape) in jobs[job].metal.shapes {
@@ -400,7 +416,7 @@ final class RoutingNegotiation {
             var choice = 0, least = Int64.max
             for number in pin.history[index].indices where least > 0 {
                 let isFree = access.vias.isEmpty || isViaFree(vias[access.vias[number]], at: point, net: net)
-                let price = pin.history[index][number] * prices.history + (isFree ? 0 : prices.conflict)
+                let price = pin.history[index][number] + (isFree ? 0 : prices.conflict)
                 if price < least { (choice, least) = (number, price) }
             }
             let base = least + (access.isInside ? 0 : prices.via / 4)

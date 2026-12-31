@@ -2,11 +2,10 @@ import PhysicalDesignModel
 
 /// Finds the cheapest path through a track graph from a set of nodes to one of several targets.
 struct PathSearch {
-    /// What a conflict and an earlier conflict cost, in database units of wire.
+    /// What a via and a conflict cost, in database units of wire.
     struct Prices {
         var via: Int64
         var conflict: Int64
-        var history: Int64
         /// The price of a jog relative to its length.
         var jog: Int64
     }
@@ -52,7 +51,7 @@ struct PathSearch {
     ///   - startsInTree: Whether the starts already have metal with the least area.
     /// - Returns: The path, or `nil` when no path exists inside the window.
     mutating func path(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], window: Rect, prices: Prices, startsInTree: Bool,
-              occupancy: borrowing TrackOccupancy, history: [UInt16], budget: ExecutionBudget) throws -> Path? {
+              occupancy: borrowing TrackOccupancy, history: [Int32], budget: ExecutionBudget) throws -> Path? {
         stamp += 1
         heap.removeAll()
         guard var goal = targets.keys.first.map({ box(of: $0) }) else { return nil }
@@ -94,7 +93,7 @@ struct PathSearch {
             func price(_ element: Int) -> Int64? {
                 let owner = occupancy.owners[element]
                 guard owner == TrackOccupancy.free || owner == net else { return nil }
-                return (occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element]) * prices.history
+                return (occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])
             }
             if places[node].target == stamp, let end = targets[node] {
                 let total = entry.cost + end + extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
