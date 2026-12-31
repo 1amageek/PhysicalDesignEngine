@@ -109,6 +109,17 @@ struct MetalStore {
         }
     }
 
+    /// Returns the distinct cuts closer than `distance` to a cut, without the cut itself.
+    func cuts(near rect: Rect, within distance: Int64, on layer: Int) -> [Shape] {
+        guard holds(layer) else { return [] }
+        var found: [Shape] = [], seen: Set<Rect> = [rect]
+        for number in shapes(touching: rect.expanded(x: distance, y: distance), on: layer) {
+            let other = shapes[Int(number)], gap = rect.gap(to: other.rect)
+            if gap.x * gap.x + gap.y * gap.y < distance * distance, seen.insert(other.rect).inserted { found.append(other) }
+        }
+        return found
+    }
+
     func isFree(_ shape: Shape, on layer: Int) -> Bool {
         var isFree = true
         forEachConflict(of: shape, on: layer) { _ in isFree = false; return false }

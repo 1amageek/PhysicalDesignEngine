@@ -47,7 +47,7 @@ public struct CongestionMap: Sendable {
     }
 
     /// Returns the length of the tracks in each tile that supply metal, macros and blockages leave free.
-    private static func freeTrackLength(_ state: PhysicalState, layer: ProcessRules.Layer, isHorizontal: Bool, tiles: TileGrid,
+    public static func freeTrackLength(_ state: PhysicalState, layer: ProcessRules.Layer, isHorizontal: Bool, tiles: TileGrid,
                                         rules: ProcessRules, budget: ExecutionBudget) throws -> [Int64] {
         var obstacles = state.supplyNets.flatMap { $0.shapes.filter { $0.layer == layer.name }.map(\.rect) }
         obstacles += state.blockages.filter { $0.layer == layer.name }.map(\.rect)

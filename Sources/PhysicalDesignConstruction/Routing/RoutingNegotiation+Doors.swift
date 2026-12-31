@@ -1,0 +1,49 @@
+import PhysicalDesignModel
+
+// The nodes through which a net leaves its pins.
+extension RoutingNegotiation {
+    /// An access as a start or end of a path.
+    struct Door {
+        let exit: NetRoute.Exit
+        let cost: Int64
+    }
+
+    /// Returns the nodes through which a pin can be left, with the cheapest access for each.
+    func doors(_ pin: Pin, net: Int32, _ prices: PathSearch.Prices) -> [Int: Door] {
+        var doors: [Int: Door] = [:]
+        for (index, access) in pin.accesses.enumerated() {
+            let point = graph.point(access.layer, across: access.across, at: access.at)
+            // The master in a conflict is priced like a track, so a neighbor in the way of the others moves in turn.
+            var choice = 0, least = Int64.max
+            for number in pin.history[index].indices where least > 0 {
+                let isFree = access.vias.isEmpty || isViaFree(vias[access.vias[number]], at: point, net: net)
+                let price = (pin.history[index][number] + (isFree ? 0 : prices.conflict)) >> prices.relief
+                if price < least { (choice, least) = (number, price) }
+            }
+            let base = least + (access.isInside ? 0 : prices.via / 4)
+                + (access.vias.isEmpty ? 0 : prices.via)
+            for (number, leave) in access.leaves.enumerated() {
+                var cost = base + leave.length + pin.leaveHistory[index][number] >> prices.relief
+                if leave.length > 0 {
+                    let process = graph.layers[access.layer].process
+                    for metal in graph.metal(access, leave) {
+                        let shape = MetalStore.Shape(rect: metal, net: net, width: metal.shortSide, statedSpacing: nil, instance: -1)
+                        if !store.isFree(shape, on: process) { cost += prices.conflict >> prices.relief }
+                    }
+                }
+                let node = graph.node(access.layer, track: leave.track, position: leave.position)
+                if let present = doors[node], present.cost <= cost { continue }
+                doors[node] = Door(exit: .init(access: access, leave: leave, choice: choice), cost: cost)
+            }
+        }
+        return doors
+    }
+
+    func isViaFree(_ via: ViaDefinition, at point: Point, net: Int32) -> Bool {
+        func isFree(_ rect: Rect, _ name: String) -> Bool {
+            guard let layer = rules.layerIndex(name) else { return false }
+            return store.isFree(.init(rect: rect.offset(by: point), net: net, width: rect.shortSide, statedSpacing: nil, instance: -1), on: layer)
+        }
+        return isFree(via.lower.rect, via.lower.layer) && isFree(via.upper.rect, via.upper.layer) && via.cuts.allSatisfy { isFree($0, via.cutLayer) }
+    }
+}

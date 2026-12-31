@@ -1,0 +1,144 @@
+import PhysicalDesignModel
+
+// The fixed metal, the pins of the nets and the order in which pins join.
+extension RoutingNegotiation {
+    func fix(_ layer: Int?, _ rect: Rect, net: Int32, instance: Int = -1, condition: ProcessRules.Master.SpacingCondition? = nil) {
+        guard let layer, store.holds(layer) else { return }
+        var shape = MetalStore.Shape(rect: rect, net: net, width: rect.shortSide, statedSpacing: nil, instance: Int32(instance), isFixed: true)
+        switch condition {
+        case .minimumSpacing(let value): shape.statedSpacing = value
+        case .effectiveWidth(let value): shape.width = value
+        case nil: break
+        }
+        store.insert(shape, on: layer)
+        occupancy.fix(shape, on: layer)
+    }
+
+    func addFixedMetal(routed: Set<Int>) throws {
+        var owner: [Terminal: Int32] = [:]
+        for (index, net) in state.nets.enumerated() {
+            try budget.spend(net.terminals.count + 1)
+            for terminal in net.terminals { owner[terminal] = Int32(index) }
+        }
+        let none = MetalStore.noNet
+        // A frame around the die keeps all metal inside it.
+        let die = state.die, far: Int64 = 10 * unit
+        for layer in graph.layers {
+            for rect in [Rect(die.x0 - far, die.y0 - far, die.x0 - 1, die.y1 + far), Rect(die.x1 + 1, die.y0 - far, die.x1 + far, die.y1 + far),
+                         Rect(die.x0 - far, die.y0 - far, die.x1 + far, die.y0 - 1), Rect(die.x0 - far, die.y1 + 1, die.x1 + far, die.y1 + far)] {
+                fix(layer.process, rect, net: none, condition: .minimumSpacing(1))
+            }
+        }
+        for port in state.ports {
+            for shape in port.shapes { fix(rules.layerIndex(shape.layer), shape.rect, net: owner[.port(port.name)] ?? none, instance: state.instances.count) }
+        }
+        for (index, instance) in state.instances.enumerated() {
+            guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
+            try budget.spend(master.obstructions.count + master.pins.reduce(1) { $0 + $1.shapes.count })
+            for pin in master.pins {
+                let net = owner[.pin(instance: instance.name, pin: pin.name)] ?? none
+                for shape in pin.shapes { fix(rules.layerIndex(shape.layer), master.place(shape.rect, at: pose), net: net, instance: index) }
+            }
+            for obstruction in master.obstructions {
+                fix(rules.layerIndex(obstruction.shape.layer), master.place(obstruction.shape.rect, at: pose), net: none, instance: index,
+                    condition: obstruction.condition)
+            }
+        }
+        for blockage in state.blockages { if let layer = blockage.layer { fix(rules.layerIndex(layer), blockage.rect, net: none) } }
+        let definitions = rules.vias.merging(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        func fixVias(_ placed: [PhysicalState.Via], net: Int32) {
+            for via in placed {
+                guard let definition = definitions[via.definition] else { continue }
+                fix(rules.layerIndex(definition.lower.layer), definition.lower.rect.offset(by: via.at), net: net)
+                fix(rules.layerIndex(definition.upper.layer), definition.upper.rect.offset(by: via.at), net: net)
+                for cut in definition.cuts { fix(rules.layerIndex(definition.cutLayer), cut.offset(by: via.at), net: net) }
+            }
+        }
+        for net in state.supplyNets {
+            try budget.spend(net.shapes.count + net.vias.count)
+            for shape in net.shapes { fix(rules.layerIndex(shape.layer), shape.rect, net: none) }
+            fixVias(net.vias, net: none)
+        }
+        for (index, net) in state.nets.enumerated() where !routed.contains(index) {
+            for wire in net.wires { fix(rules.layerIndex(wire.layer), wire.rect, net: Int32(index)) }
+            for patch in net.patches { fix(rules.layerIndex(patch.layer), patch.rect, net: Int32(index)) }
+            fixVias(net.vias, net: Int32(index))
+        }
+    }
+
+    func addJobs(_ nets: [Int]) throws {
+        let ports = Dictionary(uniqueKeysWithValues: state.ports.map { ($0.name, $0) })
+        let instances = Dictionary(uniqueKeysWithValues: state.instances.map { ($0.name, $0) })
+        let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
+        let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, isOpen: { [occupancy] in occupancy.isOpen($0, for: $1) })
+        for net in nets {
+            var pins: [Pin] = []
+            for (index, terminal) in state.nets[net].terminals.enumerated() {
+                var shapes: [LayerRect] = [], name = ""
+                switch terminal {
+                case .port(let port):
+                    shapes = ports[port]?.shapes ?? []
+                    name = "port \(port)"
+                case .pin(let instance, let pin):
+                    name = "\(instance)/\(pin)"
+                    if let instance = instances[instance], let pose = instance.pose, let master = rules.masters[instance.master],
+                       let pin = master.pins.first(where: { $0.name == pin }) {
+                        shapes = pin.shapes.map { LayerRect($0.layer, master.place($0.rect, at: pose)) }
+                    }
+                }
+                guard let center = NetPins.center(of: shapes) else {
+                    throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(name) has no position.")
+                }
+                let found = finder.accesses(terminal: index, net: Int32(net), shapes: shapes.compactMap { shape in
+                    rules.layerIndex(shape.layer).map { ($0, shape.rect) }
+                })
+                try budget.spend(found.count + 1)
+                guard !found.isEmpty else {
+                    throw Refusal(.infeasible, code: "pin_access", subject: state.nets[net].name,
+                                  "No track of the selected layers reaches the pin \(name) with a listed via.")
+                }
+                let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }
+                let reach = places.dropFirst().reduce(Rect(places[0].x, places[0].y, places[0].x, places[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
+                    .expanded(x: largestVia + 2 * unit, y: largestVia + 2 * unit)
+                pins.append(Pin(accesses: found, history: found.map { Array(repeating: 0, count: max(1, $0.vias.count)) }, leaveHistory: found.map { Array(repeating: 0, count: $0.leaves.count) }, center: Point(center.x / 2, center.y / 2), reach: reach))
+            }
+            let xs = pins.map(\.center.x), ys = pins.map(\.center.y)
+            let extent = (xs.max() ?? 0) - (xs.min() ?? 0) + (ys.max() ?? 0) - (ys.min() ?? 0)
+            let centers = pins.map(\.center)
+            let tree = NetTrees.connections(of: centers).reduce(Int64(0)) { sum, pair in
+                sum + abs(centers[pair.0].x - centers[pair.1].x) + abs(centers[pair.0].y - centers[pair.1].y)
+            }
+            jobs.append(Job(net: net, pins: pins, order: Self.order(centers), extent: extent, longest: tree + maximumDetour))
+        }
+        // Short nets have the fewest ways, so they choose first.
+        jobs.sort { ($0.extent, $0.pins.count, $0.pins[0].center, $0.net) < ($1.extent, $1.pins.count, $1.pins[0].center, $1.net) }
+    }
+
+    /// Orders pins from the one nearest to the middle outward along a spanning tree.
+    static func order(_ centers: [Point]) -> [(pin: Int, near: Int)] {
+        let box = centers.reduce(Rect(centers[0].x, centers[0].y, centers[0].x, centers[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
+        func distance(_ a: Point, _ b: Point) -> Int64 { abs(a.x - b.x) + abs(a.y - b.y) }
+        let first = centers.indices.min { (distance(centers[$0], box.center), centers[$0], $0) < (distance(centers[$1], box.center), centers[$1], $1) } ?? 0
+        var neighbors = Array(repeating: [Int](), count: centers.count)
+        for (a, b) in NetTrees.connections(of: centers) {
+            neighbors[a].append(b)
+            neighbors[b].append(a)
+        }
+        // The nearest pin that borders the tree joins next.
+        var order = [(pin: first, near: first)], seen = Set([first]), heap = MinimumHeap()
+        var near = Array(repeating: first, count: centers.count)
+        func open(_ pin: Int) {
+            for other in neighbors[pin] where !seen.contains(other) {
+                near[other] = pin
+                heap.push(.init(total: distance(centers[pin], centers[other]), cost: 0, node: Int32(other)))
+            }
+        }
+        open(first)
+        while let next = heap.pop() {
+            guard seen.insert(Int(next.node)).inserted else { continue }
+            order.append((Int(next.node), near[Int(next.node)]))
+            open(Int(next.node))
+        }
+        return order
+    }
+}

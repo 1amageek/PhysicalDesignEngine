@@ -8,6 +8,8 @@ struct PathSearch {
         var conflict: Int64
         /// The price of a jog relative to its length.
         var jog: Int64
+        /// How many times the prices of conflicts are halved for a net that must take a shorter way.
+        var relief = 0
     }
 
     private let graph: TrackGraph
@@ -51,7 +53,7 @@ struct PathSearch {
     ///   - startsInTree: Whether the starts already have metal with the least area.
     /// - Returns: The path, or `nil` when no path exists inside the window.
     mutating func path(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], window: Rect, prices: Prices, startsInTree: Bool,
-              occupancy: borrowing TrackOccupancy, history: [Int32], budget: ExecutionBudget) throws -> Path? {
+              occupancy: borrowing TrackOccupancy, history: [Int32], tiles: TileUse, budget: ExecutionBudget) throws -> Path? {
         stamp += 1
         heap.removeAll()
         guard var goal = targets.keys.first.map({ box(of: $0) }) else { return nil }
@@ -93,21 +95,22 @@ struct PathSearch {
             func price(_ element: Int) -> Int64? {
                 let owner = occupancy.owners[element]
                 guard owner == TrackOccupancy.free || owner == net else { return nil }
-                return (occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])
+                return ((occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])) >> prices.relief
             }
             if places[node].target == stamp, let end = targets[node] {
                 let total = entry.cost + end + extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
                 if (total, node) < best { best = (total, node) }
             }
+            func tilePrice(_ position: Int) -> Int64 { tiles.isFull(index, track: track, position: position) ? prices.conflict >> prices.relief : 0 }
             func point(_ along: Int64) -> Point { layer.isHorizontal ? Point(along, across) : Point(across, along) }
             func isInside(_ point: Point) -> Bool { point.x >= window.x0 && point.x <= window.x1 && point.y >= window.y0 && point.y <= window.y1 }
             if position + 1 < width {
                 let next = layer.positions[position + 1], place = point(next)
-                if isInside(place), let price = price(node) { reach(node + 1, entry.cost + next - along + price, 1, place, index) }
+                if isInside(place), let price = price(node) { reach(node + 1, entry.cost + next - along + price + tilePrice(position), 1, place, index) }
             }
             if position > 0 {
                 let next = layer.positions[position - 1], place = point(next)
-                if isInside(place), let price = price(node - 1) { reach(node - 1, entry.cost + along - next + price, 2, place, index) }
+                if isInside(place), let price = price(node - 1) { reach(node - 1, entry.cost + along - next + price + tilePrice(position - 1), 2, place, index) }
             }
             if track + 1 < layer.tracks.count {
                 let next = layer.tracks[track + 1], place = layer.isHorizontal ? Point(along, next) : Point(next, along)

@@ -41,6 +41,20 @@ struct TrackOccupancy {
         self.owners = owners
     }
 
+    /// Returns whether fixed metal leaves a net at least one element at a node.
+    func isOpen(_ node: Int, for net: Int32) -> Bool {
+        let index = graph.layer(ofNode: node), layer = graph.layers[index], width = layer.positions.count
+        let track = (node - layer.firstNode) / width, position = (node - layer.firstNode) % width
+        func isUsable(_ element: Int) -> Bool { owners[element] == Self.free || owners[element] == net }
+        if position + 1 < width, isUsable(node) { return true }
+        if position > 0, isUsable(node - 1) { return true }
+        if track + 1 < layer.tracks.count, isUsable(graph.firstJog + node) { return true }
+        if track > 0, isUsable(graph.firstJog + node - width) { return true }
+        let above = Int(layer.trackAbove[position]), below = Int(layer.trackBelow[position])
+        if above >= 0, isUsable(graph.nodeCount + graph.via(above: index, track: track, upperTrack: above)) { return true }
+        return below >= 0 && isUsable(graph.nodeCount + graph.via(above: index - 1, track: below, upperTrack: track))
+    }
+
     mutating func add(_ shape: MetalStore.Shape, on layer: Int, by change: Int) {
         var counts = self.counts
         self.counts = []
