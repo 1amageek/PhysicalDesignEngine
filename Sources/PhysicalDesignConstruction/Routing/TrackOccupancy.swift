@@ -62,6 +62,13 @@ struct TrackOccupancy {
         self.counts = counts
     }
 
+    /// Returns every element with metal on a layer that touches a rectangle.
+    func elements(touching rect: Rect, on layer: Int) -> Set<Int> {
+        var found: Set<Int> = []
+        forEachElement(near: .init(rect: rect, net: MetalStore.noNet, width: rect.shortSide, statedSpacing: 1, instance: -1), on: layer) { found.insert($0) }
+        return found
+    }
+
     /// Calls `body` with every element that is too close to `shape` for another net.
     private func forEachElement(near shape: MetalStore.Shape, on process: Int, _ body: (Int) -> Void) {
         let rule = rules.layers[process]

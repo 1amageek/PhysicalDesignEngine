@@ -76,7 +76,9 @@ extension RoutingNegotiation {
     func raiseHistory(of job: Int, on layer: Int, near region: Rect, metal own: Rect) -> Bool {
         var isRaised = false
         func raise(_ element: Int) { isRaised = true; history[element] = Int32(raised(Int64(history[element]))) }
-        for element in jobs[job].route.elements where metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
+        for element in occupancy.elements(touching: region, on: layer) where jobs[job].route.elements.contains(element) {
+            if metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
+        }
         // Metal that only brings a wire to its least area lies beyond the elements of the route.
         for element in edges(on: layer, under: own) where !jobs[job].route.elements.contains(element) {
             if metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
