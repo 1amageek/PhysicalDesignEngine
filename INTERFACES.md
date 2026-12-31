@@ -116,6 +116,24 @@ slack. It is zero when every endpoint meets its constraint, and then the weight 
 owns the analysis and the commands of the constraints that it accepts. Any other command,
 an unknown cell and a loop of gates are refused. Every pin of a net needs a position.
 
+### `routing`
+
+| Field | Meaning |
+|---|---|
+| `nets` | Optional names of the signal nets to route. When absent, all. The present wires of these nets are removed first |
+| `layers` | `layer` and `capacityPPM`, the part of the tracks of each tile that signal nets can use. Neighboring routing layers in ascending order. Wires use only these layers |
+| `tile` | Side of the square tile in which the use of tracks is limited and measured |
+| `maximumDetourPPM` | Largest length of a net relative to its spanning tree |
+| `vias` | For each cut layer, the via masters that can be used, in order of preference |
+| `protection` | Optional master of the protection cell |
+
+| Measurement | Meaning |
+|---|---|
+| `wireLength` | For each layer, the length of the center lines |
+| `singleCutVias`, `multiCutVias` | For each cut layer |
+| `trackUse`, `fullTiles` | For each layer, the largest use of a tile and the number of tiles at their capacity |
+| `protectionCells` | Number of inserted cells |
+
 ### `check`
 
 | Field | Meaning |

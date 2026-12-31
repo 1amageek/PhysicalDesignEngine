@@ -210,6 +210,36 @@ improvement gains less than one part in a thousand. A limit ends it as `exhauste
 A revision names its request by digest, and the request is a content object. `check` reads the
 movable instances and the density limit from there, so it judges what the publication judged.
 
+## Routing
+
+The router works on one graph for the whole design. There is no separate global router: an estimate that a
+later step replaces would be a second owner of the same decision.
+
+```mermaid
+flowchart LR
+  Graph["Track graph with fixed metal"] --> Access["Access points of every pin"]
+  Access --> Search["Route each net by least cost"]
+  Search --> Metal["Metal of the net: wires, vias, patches"]
+  Metal --> Conflict{"Conflicts?"}
+  Conflict -->|"yes: raise their cost"| Search
+  Conflict -->|no| Ratio["Antenna ratios"]
+  Ratio -->|"too large: other layers or a protection cell"| Search
+  Ratio -->|within limits| Result
+```
+
+| Part | Contract |
+|---|---|
+| Graph | A layer has nodes where its tracks meet the tracks of the neighboring selected layers. Wires follow the preferred direction. Vias join two layers at a common point |
+| Access | A pin on a lower layer is reached by a via on a track, at any position of the manufacturing grid along that track. A pin on a selected layer is reached where a track or a via meets its metal. A pin without an access point refuses the request by name |
+| Occupancy | Metal and cuts of a net mark each node at which a wire, a via upward or a via downward of another net would break a spacing rule. A mark is counted, so removing a net restores the state exactly. Marks of cells, supply and blockages are permanent and carry the net that may ignore them |
+| Search | Best-first search from the present tree of a net to its nearest open pin. The cost is length, vias, and for every conflict a present and an accumulated price |
+| Metal | Each piece of metal gets the minimum area by extension along its track. A notch in the metal of one net is closed by a patch. These shapes mark nodes like wires |
+| Negotiation | Only nets with a conflict are removed and routed again. The price of a conflict grows with each round, so nets that have another way leave |
+| End | No conflict remains, or the rounds make no progress. Then the request is refused with the conflicting nets, layers and tiles. It is no proof of infeasibility |
+
+Nets are routed in an order that depends on their extent and then on their names. The work limit ends a search,
+never its quality.
+
 ## Checks
 
 The checker builds a conductor set from the state and the cell abstracts. It joins shapes of

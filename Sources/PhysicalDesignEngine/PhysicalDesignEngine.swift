@@ -207,6 +207,9 @@ public struct PhysicalDesignEngine: Sendable {
                                         loader: loader, budget: budget)
             }
             return Product(candidate: try Placer(rules: inputs.rules, budget: budget, slack: slack).place(parameters, on: state), base: state)
+        case .routing(let base, let parameters):
+            let state = try self.state(revision(base, for: request, budget).state, budget)
+            return Product(candidate: try Router(rules: inputs.rules, budget: budget).route(parameters, on: state), base: state)
         case .check(let base, let parameters):
             // The comparison with the base of the revision repeats what its publication compared.
             let revision = try self.revision(base, for: request, budget)
@@ -266,6 +269,7 @@ public struct PhysicalDesignEngine: Sendable {
         switch operation {
         case .powerGrid: [.supply, .viaDefinitions]
         case .placement: [.instances, .nets]
+        case .routing: [.nets]
         default: []
         }
     }
