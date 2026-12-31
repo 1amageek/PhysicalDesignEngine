@@ -16,11 +16,20 @@ extension RoutingNegotiation {
     }
 
     private func preferredMasters(of job: Int) -> [(place: NetRoute.ViaPlace, master: Int)] {
-        jobs[job].metal.vias.compactMap { via in
+        // Only some masters suit the metal of a pin.
+        var allowed: [NetRoute.ViaPlace: [Int]] = [:]
+        for exit in jobs[job].route.exits where !exit.access.vias.isEmpty {
+            let place = NetRoute.ViaPlace(cutLayer: vias[exit.access.vias[exit.choice]].cutLayer, at: graph.point(exit.access.layer, across: exit.access.across, at: exit.access.at))
+            allowed[place] = allowed[place].map { $0.filter(exit.access.vias.contains) } ?? exit.access.vias
+        }
+        return jobs[job].metal.vias.compactMap { via in
             guard let present = vias.firstIndex(where: { $0.name == via.definition }) else { return nil }
-            let layers = (vias[present].lower.layer, vias[present].upper.layer)
-            let master = vias[..<present].firstIndex { ($0.lower.layer, $0.upper.layer) == layers && isViaFree($0, at: via.at, net: Int32(jobs[job].net)) }
-            return master.map { (.init(cutLayer: vias[present].cutLayer, at: via.at), $0) }
+            let layers = (vias[present].lower.layer, vias[present].upper.layer), place = NetRoute.ViaPlace(cutLayer: vias[present].cutLayer, at: via.at)
+            let master = vias[..<present].indices.first { index in
+                (vias[index].lower.layer, vias[index].upper.layer) == layers && allowed[place]?.contains(index) ?? true
+                    && isViaFree(vias[index], at: via.at, net: Int32(jobs[job].net))
+            }
+            return master.map { (place, $0) }
         }
     }
 

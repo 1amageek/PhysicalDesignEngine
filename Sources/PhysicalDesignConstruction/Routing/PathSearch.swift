@@ -65,6 +65,7 @@ struct PathSearch {
     private var places: [Place]
     private var stamp: Int32 = 0
     private var queue = MinimumHeap()
+    var statPush = 0, statPop = 0, statStale = 0, statVisit = 0
 
     init(graph: TrackGraph, vias: [ViaDefinition], rules: ProcessRules) {
         self.graph = graph
@@ -97,9 +98,10 @@ struct PathSearch {
     ///   - starts: Nodes with the cost to reach them.
     ///   - targets: Nodes with the cost to end there.
     ///   - window: The area that the path cannot leave.
+    ///   - corridor: The tiles that the path cannot leave, or `nil` for the whole window.
     ///   - startsInTree: Whether the starts already have metal with the least area.
     /// - Returns: The path, or `nil` when no path exists inside the window.
-    mutating func path(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], window: Rect, prices: Prices, startsInTree: Bool,
+    mutating func path(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], window: Rect, corridor: CorridorSearch.Corridor?, prices: Prices, startsInTree: Bool,
               occupancy: borrowing TrackOccupancy, history: [Int32], tiles: TileUse, budget: ExecutionBudget) throws -> Path? {
         stamp += 1
         queue.removeAll()
@@ -116,26 +118,30 @@ struct PathSearch {
         let bent = graph.layers.indices.map { index in
             [index - 1, index + 1].filter { graph.layers.indices.contains($0) }.map { straight[$0] + prices.via }.min() ?? .max / 4
         }
-        var best: (cost: Int64, node: Int) = (.max, -1), visited = 0
+        var best: (cost: Int64, node: Int) = (.max, -1), visited = 0, pushes = 0, pops = 0, stale = 0
 
         func reach(_ node: Int, _ cost: Int64, _ arrival: UInt8, _ point: Point, _ layer: Int) {
-            guard places[node].stamp != stamp || places[node].cost > cost else { return }
+            guard places[node].stamp != stamp || places[node].cost > cost && (places[node].isOpen || RoutingTrace.reopens) else { return }
             places[node].stamp = stamp
             places[node].cost = cost
             places[node].arrival = arrival
             let x = max(0, goal.x0 - point.x, point.x - goal.x1), y = max(0, goal.y0 - point.y, point.y - goal.y1)
             let across = layers[layer].isHorizontal ? y : x
             let least = across == 0 ? straight[layer] : min(bent[layer], straight[layer] + (prices.jog - 1) * across)
-            queue.push(.init(total: cost + x + y + least, rest: x + y + least, node: Int32(node)))
+            let rest = (x + y + least) * RoutingTrace.weight / 100
+            queue.push(.init(total: cost + rest, rest: rest, node: Int32(node)))
             places[node].isOpen = true
+            pushes += 1
         }
         for start in starts { reach(start.node, start.cost, 0, box(of: start.node).center, graph.layer(ofNode: start.node)) }
 
+        defer { statPush += pushes; statPop += pops; statStale += stale; statVisit += visited }
         while let entry = queue.pop() {
+            pops += 1
             guard entry.total < best.cost else { break }
             let node = Int(entry.node)
             // An entry stays in the queue when a cheaper way to its node appears. That way came out first.
-            guard places[node].isOpen else { continue }
+            guard places[node].isOpen else { stale += 1; continue }
             places[node].isOpen = false
             let reached = places[node].cost
             visited += 1
@@ -158,7 +164,7 @@ struct PathSearch {
                 return tiles.isFull(index, track: track, position: position) ? prices.conflict >> prices.relief + extra : extra
             }
             func point(_ along: Int64) -> Point { layer.isHorizontal ? Point(along, across) : Point(across, along) }
-            func isInside(_ point: Point) -> Bool { point.x >= window.x0 && point.x <= window.x1 && point.y >= window.y0 && point.y <= window.y1 }
+            func isInside(_ point: Point) -> Bool { point.x >= window.x0 && point.x <= window.x1 && point.y >= window.y0 && point.y <= window.y1 && corridor?.contains(point) ?? true }
             if position + 1 < width {
                 let next = positions[layer.firstPosition + position + 1].at, place = point(next)
                 if isInside(place), let price = price(node) { reach(node + 1, reached + next - along + price + tilePrice(position), 1, place, index) }

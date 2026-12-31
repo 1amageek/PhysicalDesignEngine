@@ -186,7 +186,7 @@ lose their orientation in that format only.
 | `checks` | Outcomes as below, also when one of them blocks the operation |
 | `measurements` | `name`, optional `subject`, `unit`, `value` |
 | `valueOrigins` | `field` and `source` of each value that a process source supplied |
-| `refusal` | `reason`, `code`, `subject`, `message`. `suggestedActions` corrects one input field and is empty for every other reason. `nets` and `tiles` name the unconnected nets of a routing and, with layer and rectangle, the tiles in which they found no free track. Both are empty for other operations |
+| `refusal` | `reason`, `code`, `subject`, `message`. `suggestedActions` corrects one input field and is empty for every other reason. A routing also gives `nets`, the nets without a legal connection, and `tiles`, the layers and tiles in which these nets still break a rule |
 | `failure` | `code`, `message` |
 
 | Refusal reason | Meaning |

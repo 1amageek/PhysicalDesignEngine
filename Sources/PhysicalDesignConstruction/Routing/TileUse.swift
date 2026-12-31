@@ -61,6 +61,16 @@ struct TileUse {
         }
     }
 
+    /// Returns the price of a wire from the center of a tile to that of the next one. It grows when three quarters of the tracks are used.
+    func price(_ index: Int, from first: Int, to second: Int) -> Int64 {
+        func half(_ tile: Int) -> Int64 {
+            let limit = layers[index].limits[tile], side = tiles.side
+            guard limit > 0 else { return 16 * side }
+            return side / 2 + min(16 * side, side * max(0, 4 * (use[index][tile] + side) - 3 * limit) / limit)
+        }
+        return half(first) + half(second)
+    }
+
     /// Returns whether another wire on an edge of a track would exceed the limit of its tile.
     func isFull(_ index: Int, track: Int, position: Int) -> Bool {
         guard isLimited[index] else { return false }

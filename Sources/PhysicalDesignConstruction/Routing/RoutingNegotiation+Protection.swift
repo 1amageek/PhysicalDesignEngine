@@ -8,22 +8,46 @@ extension RoutingNegotiation {
     func protect(_ terminal: Int, of job: Int) throws -> [Int]? {
         guard jobs[job].protections[terminal, default: 0] < 4, var sites = protection, let pin = sites.master.protectionPin else { return nil }
         let height = sites.master.height, net = jobs[job].net
-        guard let place = try sites.take(near: jobs[job].pins[terminal].center, within: 10 * height, budget: budget) else { return nil }
-        protection = sites
-        jobs[job].protections[terminal, default: 0] += 1
-
-        let cell = PhysicalState.Instance(name: uniqueName(place), master: sites.master.name, pose: place.pose, origin: .physicalOnly, reason: "antenna \(state.nets[net].name)")
-        let index = state.instances.count
-        state.instances.append(cell)
-        if let region = place.region { state.regions[region].instances.append(cell.name) }
-        state.nets[net].terminals.append(.pin(instance: cell.name, pin: pin.name))
-
-        var shapes: [(layer: Int, shape: MetalStore.Shape)] = []
-        func add(_ shape: LayerRect, _ net: Int32, _ condition: ProcessRules.Master.SpacingCondition? = nil) {
-            if let fixed = fix(rules.layerIndex(shape.layer), sites.master.place(shape.rect, at: place.pose), net: net, instance: index, condition: condition) { shapes.append(fixed) }
+        defer { protection = sites }
+        while let place = try sites.take(near: jobs[job].pins[terminal].center, within: 10 * height, budget: budget) {
+            let cell = PhysicalState.Instance(name: uniqueName(place), master: sites.master.name, pose: place.pose, origin: .physicalOnly,
+                                              reason: "antenna \(state.nets[net].name)")
+            let shapes = metal(of: cell, sites.master, joined: pin.name, to: Int32(net), pose: place.pose), numbers = shapes.map { store.insert($0.shape, on: $0.layer) }
+            guard let joined = try self.pin(ifReachable: jobs[job].pins.count, .pin(instance: cell.name, pin: pin.name), cell, net: net) else {
+                // The tracks do not reach the pin here, so another place has to serve.
+                for (number, shape) in zip(numbers, shapes) { store.remove(number, from: shape.layer) }
+                instanceNames.remove(cell.name)
+                continue
+            }
+            for shape in shapes { occupancy.fix(shape.shape, on: shape.layer) }
+            jobs[job].protections[terminal, default: 0] += 1
+            state.instances.append(cell)
+            if let region = place.region { state.regions[region].instances.append(cell.name) }
+            state.nets[net].terminals.append(.pin(instance: cell.name, pin: pin.name))
+            jobs[job].pins.append(joined.pin)
+            jobs[job].terminals.append(joined.antenna)
+            orderPins(of: job)
+            // The charge leaves through the cell, so the wire to the gate needs no detour.
+            jobs[job].guards[terminal] = nil
+            return owners(near: shapes)
         }
-        for other in sites.master.pins { for shape in other.shapes { add(shape, other.name == pin.name ? Int32(net) : MetalStore.noNet) } }
-        for obstruction in sites.master.obstructions { add(obstruction.shape, MetalStore.noNet, obstruction.condition) }
+        return nil
+    }
+
+    private func metal(of cell: PhysicalState.Instance, _ master: ProcessRules.Master, joined pin: String, to net: Int32,
+                       pose: PhysicalState.Instance.Pose) -> [(layer: Int, shape: MetalStore.Shape)] {
+        let index = state.instances.count
+        let pins = master.pins.flatMap { other in
+            other.shapes.compactMap { fixedShape(rules.layerIndex($0.layer), master.place($0.rect, at: pose), net: other.name == pin ? net : MetalStore.noNet, instance: index) }
+        }
+        return pins + master.obstructions.compactMap { obstruction in
+            fixedShape(rules.layerIndex(obstruction.shape.layer), master.place(obstruction.shape.rect, at: pose), net: MetalStore.noNet, instance: index,
+                       condition: obstruction.condition)
+        }
+    }
+
+    /// Returns the nets with metal too close to fixed shapes.
+    private func owners(near shapes: [(layer: Int, shape: MetalStore.Shape)]) -> [Int] {
         var moved: Set<Int> = []
         for (layer, shape) in shapes {
             store.forEachConflict(of: shape, on: layer) { other in
@@ -31,12 +55,6 @@ extension RoutingNegotiation {
                 return true
             }
         }
-        let joined = try self.pin(jobs[job].pins.count, .pin(instance: cell.name, pin: pin.name), cell, net: net)
-        jobs[job].pins.append(joined.pin)
-        jobs[job].terminals.append(joined.antenna)
-        orderPins(of: job)
-        // The charge leaves through the cell, so the wire to the gate needs no detour.
-        jobs[job].guards[terminal] = nil
         return moved.sorted()
     }
 

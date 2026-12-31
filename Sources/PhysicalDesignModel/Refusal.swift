@@ -17,11 +17,11 @@ public struct Refusal: Error, Sendable, Hashable, Codable {
     /// The correction of the named input field. It is present only for `inputContract`.
     public var suggestedActions: [String]
     /// The nets that have no legal connection when a routing ends, in name order.
-    public var nets: [String]
-    /// The tiles in which these nets found no free track, with their layers.
-    public var tiles: [LayerRect]
+    public var nets: [String]?
+    /// The tiles in which these nets still break a rule, with the layer of the rule.
+    public var tiles: [LayerRect]?
 
-    public init(_ reason: Reason, code: String, subject: String, _ message: String, nets: [String] = [], tiles: [LayerRect] = []) {
+    public init(_ reason: Reason, code: String, subject: String, _ message: String, nets: [String]? = nil, tiles: [LayerRect]? = nil) {
         self.reason = reason
         self.code = code
         self.message = message

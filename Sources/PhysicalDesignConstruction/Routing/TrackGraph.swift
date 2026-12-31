@@ -141,6 +141,11 @@ struct TrackGraph {
         return (index, offset / count, offset % count)
     }
 
+    func point(ofNode node: Int) -> Point {
+        let index = layer(ofNode: node), width = layers[index].positions.count, offset = node - layers[index].firstNode
+        return point(index, track: offset / width, at: layers[index].positions[offset % width])
+    }
+
     func point(ofVia via: Int) -> Point {
         let place = place(ofVia: via)
         return point(place.layer, track: place.track, at: layers[place.layer + 1].tracks[place.upperTrack])

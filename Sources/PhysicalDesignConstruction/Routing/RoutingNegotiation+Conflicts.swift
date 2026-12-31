@@ -58,7 +58,7 @@ extension RoutingNegotiation {
     }
 
     /// Returns the price of a place after one more conflict. It grows faster where conflicts repeat.
-    func raised(_ price: Int64) -> Int64 { min(price * Self.growthPercent / 100 + unit / 2, 65_536 * unit) }
+    func raised(_ price: Int64) -> Int64 { min(price * Self.growthPercent / 100 + unit / 2 + prices.conflict * RoutingTrace.step / 100, 65_536 * unit) }
 
     /// Raises the prices on both sides of each conflict.
     func raiseHistory(of job: Int, _ conflicts: [Conflict]) {
