@@ -181,6 +181,14 @@ final class RoutingNegotiation {
         while !open.isEmpty {
             round += 1
             RoutingTrace.mark("round")
+            if RoutingTrace.isVerbose {
+                let now = Set(open), old = RoutingTrace.last
+                let kind = { (jobs: Set<Int>) in "big \(jobs.filter { self.isWide($0) && self.jobs[$0].pins.count >= 9 }.count) wide \(jobs.filter { self.isWide($0) && self.jobs[$0].pins.count < 9 }.count) small \(jobs.filter { !self.isWide($0) }.count)" }
+                RoutingTrace.write("OPENS still \(kind(now.intersection(old))) broken \(kind(now.subtracting(old))) solved \(kind(old.subtracting(now)))")
+                RoutingTrace.write("LEVELS [nets, longer um, clean, partners] \(RoutingTrace.levels.sorted { $0.key < $1.key })")
+                (RoutingTrace.last, RoutingTrace.levels) = (now, [:])
+            }
+            if RoutingTrace.isVerbose { RoutingTrace.write("AFTER [nets, clean, conflicts, partners, unpriced] \(RoutingTrace.after.sorted { $0.key < $1.key })"); RoutingTrace.after = [:] }
             RoutingTrace.write("BATCH \(RoutingTrace.batches) discarded \(RoutingTrace.discarded) kept \(RoutingTrace.kept)")
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
             if RoutingTrace.isVerbose {
@@ -235,6 +243,23 @@ final class RoutingNegotiation {
                 RoutingTrace.write("LAYERS \(layers.sorted { $0 < $1 }) KINDS \(kinds.sorted { $0 < $1 })")
                 for y in (0..<24).reversed() { RoutingTrace.write("MAP " + (0..<24).map { String(places[y * 24 + $0] ?? 0) }.map { String(repeating: " ", count: max(0, 5 - $0.count)) + $0 }.joined()) }
             }
+            if RoutingTrace.isOpenShown, open.count < 6 {
+                for job in open {
+                    if round == 45, state.nets[jobs[job].net].name == "n129" {
+                        var prices = field.prices; prices.relief = 0
+                        for (node, door) in field.doors(jobs[job].pins[0], net: Int32(jobs[job].net), prices).sorted(by: { $0.key < $1.key }) {
+                            RoutingTrace.write("DOOR \(node) at \(graph.point(ofNode: node)) layer \(door.exit.leave.layer) turn \(door.exit.leave.turn) cost \(door.cost / unit) history \(field.history[node] / Int32(unit)) used \(field.occupancy.counts[node])")
+                        }
+                        RoutingTrace.write("PRICE \(field.prices.conflict / unit) unit \(unit) accesses \(jobs[job].pins[0].accesses.map { ($0.at, $0.across, $0.layer) }) histories \(jobs[job].pins[0].leaveHistory.map { $0.map { $0 / unit } }) relief \(jobs[job].relief)")
+                        for layer in 0..<3 { let process = rules.layerIndex(["m1", "m2", "m3"][layer])!
+                            var seen: [Rect] = []
+                            field.store.forEachConflict(of: .init(rect: Rect(27200, 3000, 28800, 4300), net: -99, width: 100, statedSpacing: nil, instance: -99), on: process) { seen.append($0.rect); RoutingTrace.write("NEAR \(layer + 1) \($0.net) \($0.isFixed) \($0.rect)"); return true }
+                        }
+                    }
+                    let own = conflicts(of: job)
+                    RoutingTrace.write("SEE \(round) \(state.nets[jobs[job].net].name) tries \(jobs[job].tries) leaves " + jobs[job].route.exits.map { "\($0.access.at),\($0.access.across)>\($0.leave.layer):\($0.leave.turn),\($0.leave.position)" }.prefix(3).joined(separator: " ") + " n \(own.count) " + own.prefix(3).map { "\(rules.layers[$0.layer].name) \($0.region.x0),\($0.region.y0),\($0.region.x1),\($0.region.y1) with \($0.net.map { state.nets[jobs[$0].net].name } ?? ($0.reach == 0 ? "tile" : "fixed"))" }.joined(separator: "; "))
+                }
+            }
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
             guard idle < Self.patience else {
                 throw failure(open, .unresolved, code: "unresolved_conflicts", subject: "routing", "No round of the last \(Self.patience) improved the result.")
@@ -246,6 +271,7 @@ final class RoutingNegotiation {
                 for (job, places) in queue.next(Self.groupWeight - waiting.reduce(0) { $0 + weight(of: $1.job) }, weight: weight, besides: Set(waiting.flatMap(\.places)), places: places) where isOpen(job) {
                     let conflicts = conflicts(of: job)
                     raiseHistory(of: job, conflicts)
+                    if RoutingTrace.isVerbose { RoutingTrace.before[job] = jobs[job].length }
                     waiting.append(Attempt(job: job, kept: reusableRoute(of: job, conflicts), places: places))
                     if jobs[job].length > jobs[job].longest { try shorten(job) }
                     jobs[job].tries += 1
@@ -253,6 +279,21 @@ final class RoutingNegotiation {
                 let connected = try await connect(&waiting)
                 changed.formUnion(connected)
                 for job in connected {
+                    if RoutingTrace.isVerbose {
+                        let level = min(6, (jobs[job].tries) / RoutingTrace.period)
+                        RoutingTrace.levels[level, default: [0, 0, 0, 0]][0] += 1
+                        RoutingTrace.levels[level]![1] += Int(jobs[job].length - (RoutingTrace.before[job] ?? 0)) / 1000
+                        let left = conflicts(of: job)
+                        RoutingTrace.levels[level]![2] += left.isEmpty ? 1 : 0
+                        RoutingTrace.levels[level]![3] += Set(left.compactMap(\.net)).count
+                        let own = conflicts(of: job), kind = (isWide(job) ? (jobs[job].pins.count >= 9 ? "big" : "wide") : "small")
+                        RoutingTrace.after[kind, default: [0, 0, 0, 0, 0]][0] += 1
+                        if own.isEmpty { RoutingTrace.after[kind]![1] += 1 }
+                        RoutingTrace.after[kind]![2] += own.count
+                        RoutingTrace.after[kind]![3] += Set(own.compactMap(\.net)).count
+                        // How much of the net lies on elements that metal of others marks.
+                        RoutingTrace.after[kind]![4] += own.filter { c in !jobs[job].route.elements.contains { field.occupancy.counts[$0] > 1 && field.metal(of: $0, on: c.layer).contains { $0.overlaps(c.metal) } } }.count
+                    }
                     for conflict in conflicts(of: job) {
                         guard let other = conflict.net else { continue }
                         touched.insert(other)
@@ -280,7 +321,7 @@ final class RoutingNegotiation {
     /// Returns the refusal that names the open nets and the tiles in which they found no free track.
     private func failure(_ open: [Int], _ reason: Refusal.Reason, code: String, subject: String, _ message: String) -> Refusal {
         let names = open.map { state.nets[jobs[$0].net].name }.sorted()
-        for job in open.prefix(4) where RoutingTrace.isVerbose { RoutingTrace.write("OPEN \(state.nets[jobs[job].net]) exits \(jobs[job].route.exits.map { ($0.access, $0.leave) }) wires \(jobs[job].metal.wires.map { "\($0.layer) \($0.rect)" }) vias \(jobs[job].metal.vias.map(\.at)) patches \(jobs[job].metal.patches) faults \(jobs[job].metal.faults) conflicts \(conflicts(of: job))") }
+        for job in open.prefix(4) where RoutingTrace.isOpenShown { RoutingTrace.write("OPEN \(state.nets[jobs[job].net]) exits \(jobs[job].route.exits.map { ($0.access, $0.leave) }) wires \(jobs[job].metal.wires.map { "\($0.layer) \($0.rect)" }) vias \(jobs[job].metal.vias.map(\.at)) patches \(jobs[job].metal.patches) faults \(jobs[job].metal.faults) conflicts \(conflicts(of: job))") }
         var tiles: Set<LayerRect> = []
         for job in open {
             for conflict in conflicts(of: job) {
@@ -419,11 +460,11 @@ final class RoutingNegotiation {
 
     private func weight(of job: Int) -> Int { isWide(job) ? Self.longWeight : 1 }
 
-    func urgency(of job: Int) -> Int { min(6, jobs[job].tries / RoutingTrace.period) }
+    func urgency(of job: Int) -> Int { min(RoutingTrace.cap, jobs[job].tries / RoutingTrace.period) }
 
     private func request(_ attempt: Attempt) -> RoutingField.Request {
         let urgency = urgency(of: attempt.job), job = jobs[attempt.job]
-        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, relief: job.relief, guarded: job.guarded, avoidsTop: job.avoidsTop, kept: attempt.kept)
+        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, relief: job.relief, emphasis: min(RoutingTrace.capPrice, job.tries / RoutingTrace.period), guarded: job.guarded, avoidsTop: job.avoidsTop, kept: attempt.kept)
     }
 
     /// Adds the metal of a route to a net, which has none.

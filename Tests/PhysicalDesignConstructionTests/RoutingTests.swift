@@ -50,9 +50,18 @@ import Testing
         #expect(try await route(base, parameters).state == candidate.state)
     }
 
+    /// Nets with many pins across the design keep their connections that are in no conflict.
+    @Test(arguments: [UInt64(1), 2, 3]) func longNetsAreConnectedWithoutViolation(_ seed: UInt64) async throws {
+        let base = GeneratedRouting.random(cells: 600, seed: seed, longNets: 40), parameters = parameters()
+        let candidate = try await route(base, parameters)
+        #expect(candidate.state.nets.allSatisfy { $0.state == .connected })
+        let found = try violations(candidate.state, base: base, parameters)
+        #expect(found == [], "\(found)")
+    }
+
     /// Nets without a common tile are routed at the same time.
     @Test(arguments: [1, 8]) func theNumberOfSearchesChangesNothing(_ count: Int) async throws {
-        let base = random(cells: 600, seed: 5), used = ExecutionBudget.ample
+        let base = GeneratedRouting.random(cells: 600, seed: 5, longNets: 40), used = ExecutionBudget.ample
         let expected = try await Router(rules: Self.rules(), budget: used, searchCount: 3).route(parameters(), on: base)
         let found = ExecutionBudget.ample
         let candidate = try await Router(rules: Self.rules(), budget: found, searchCount: count).route(parameters(), on: base)

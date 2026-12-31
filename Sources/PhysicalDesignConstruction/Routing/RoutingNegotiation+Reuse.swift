@@ -16,7 +16,7 @@ extension RoutingNegotiation {
             let place = conflict.other.expanded(x: conflict.reach, y: conflict.reach)
             guard remove(place, on: conflict.layer, from: &route) || remove(conflict.metal.expanded(x: 1, y: 1), on: conflict.layer, from: &route) else { return NetRoute() }
         }
-        let urgency = urgency(of: job)
+        let urgency = min(RoutingTrace.capKeep, jobs[job].tries / RoutingTrace.period)
         if urgency > 0 {
             let reach = field.margin << Int64(urgency - 1), places = conflicts.map { $0.region.expanded(x: reach, y: reach) }
             route.elements = route.elements.filter { element in

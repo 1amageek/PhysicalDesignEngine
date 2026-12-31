@@ -117,8 +117,9 @@ extension RoutingNegotiation {
         guard !found.isEmpty else { return nil }
         let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }
         let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
-        let reach = places.dropFirst().reduce(Rect(places[0].x, places[0].y, places[0].x, places[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
+        var reach = places.dropFirst().reduce(Rect(places[0].x, places[0].y, places[0].x, places[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
             .expanded(x: largestVia + 2 * unit, y: largestVia + 2 * unit)
+        for access in found { for leave in access.leaves where leave.length > 0 { for (_, metal) in leaveMetal.shapes(access, leave) { reach = reach.union(metal) } } }
         return (Pin(accesses: found, history: found.map { Array(repeating: 0, count: max(1, $0.vias.count)) },
                     leaveHistory: found.map { Array(repeating: 0, count: $0.leaves.count) }, center: Point(center.x / 2, center.y / 2), reach: reach),
                 antenna.map { NetAntenna.Terminal(antenna: $0, shapes: placed) })

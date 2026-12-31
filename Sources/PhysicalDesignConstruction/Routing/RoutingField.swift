@@ -28,6 +28,8 @@ struct RoutingField: Sendable {
         /// How far a net that keeps its conflicts looks for ways around them.
         let urgency: Int
         let relief: Int
+        /// How often the price of a conflict is doubled for this net alone.
+        let emphasis: Int
         let guarded: Set<Int>
         let avoidsTop: Bool
         /// The connections that keep their place.
@@ -78,7 +80,7 @@ struct RoutingField: Sendable {
         }
         var prices = prices
         // It also accepts a longer way for each conflict that it avoids. Prices keep their proportions among each other.
-        prices.relief = request.relief - urgency
+        prices.relief = request.relief - request.emphasis
         prices.guarded = request.guarded
         prices.guardPrice = 4096 * unit
         prices.topFactor = request.avoidsTop ? 8 : 0

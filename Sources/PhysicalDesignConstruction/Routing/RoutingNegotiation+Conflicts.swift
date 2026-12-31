@@ -93,10 +93,6 @@ extension RoutingNegotiation {
         for element in field.occupancy.elements(touching: region, on: layer) where jobs[job].route.elements.contains(element) {
             if field.metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
         }
-        // Metal that only brings a wire to its least area lies beyond the elements of the route.
-        for element in field.edges(on: layer, under: own) where !jobs[job].route.elements.contains(element) {
-            if field.metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
-        }
         for (number, pin) in jobs[job].pins.enumerated() where pin.reach.overlaps(region) {
             for (index, access) in pin.accesses.enumerated() {
                 for (choice, leave) in access.leaves.enumerated() where leave.length > 0 {
@@ -123,6 +119,12 @@ extension RoutingNegotiation {
                     guard places.insert(.master(job: job, pin: number, access: index, choice: choice)).inserted else { continue }
                     jobs[job].pins[number].history[index][choice] = raised(pin.history[index][choice])
                 }
+            }
+        }
+        if !isRaised {
+            // Metal that only brings a wire to its least area lies beyond the elements of the route.
+            for element in field.edges(on: layer, under: own) where !jobs[job].route.elements.contains(element) {
+                if field.metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
             }
         }
         return isRaised

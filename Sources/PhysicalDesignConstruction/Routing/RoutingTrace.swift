@@ -11,6 +11,12 @@ enum RoutingTrace {
     static let growth = Int64(ProcessInfo.processInfo.environment["RT_G"] ?? "110") ?? 110
     static let initial = Int64(ProcessInfo.processInfo.environment["RT_I"] ?? "4") ?? 4
     nonisolated(unsafe) static var discarded = 0, batches = 0, kept = 0
+    static let cap = Int(ProcessInfo.processInfo.environment["RT_M"] ?? "6") ?? 6
+    nonisolated(unsafe) static var after: [String: [Int]] = [:]
+    nonisolated(unsafe) static var levels: [Int: [Int]] = [:], before: [Int: Int64] = [:], last: Set<Int> = []
+    static let capPrice = Int(ProcessInfo.processInfo.environment["RT_MP"] ?? "6") ?? 6
+    static let capKeep = Int(ProcessInfo.processInfo.environment["RT_MK"] ?? "6") ?? 6
+    static let isOpenShown = ProcessInfo.processInfo.environment["RT_OPEN"] != nil
     static let batch = Int64(ProcessInfo.processInfo.environment["RT_B"] ?? "8") ?? 8
     static let weight = Int64(ProcessInfo.processInfo.environment["RT_E"] ?? "105") ?? 105
     static let start = Date()

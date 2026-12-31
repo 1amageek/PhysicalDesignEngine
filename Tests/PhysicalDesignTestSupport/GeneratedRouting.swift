@@ -40,17 +40,20 @@ public enum GeneratedRouting {
         .init(name: name, master: "INV", pose: .init(at: Point(x, row * 1000), orientation: row % 2 == 0 ? .n : .fs))
     }
 
-    /// Returns cells on two of five sites. Each net has two to four pins within one row and three columns, and every pin belongs to one net.
-    public static func random(cells: Int, seed: UInt64) -> PhysicalState {
+    /// Returns cells on two of five sites. Every pin belongs to at most one net.
+    ///
+    /// Each net has two to four pins within one row and three columns. The first `longNets` ones instead have four to nine
+    /// pins anywhere in the design.
+    public static func random(cells: Int, seed: UInt64, longNets: Int = 0) -> PhysicalState {
         var generator = SeededGenerator(seed: seed)
         let rows = Int((Double(cells) / 2).squareRoot().rounded(.up)), columns = (cells + rows - 1) / rows
         let instances = (0..<cells).map { cell("c\($0)", Int64($0 % columns) * 1000 + Int64.random(in: 0...5, using: &generator) * 100, row: Int64($0 / columns)) }
         var isFree = Array(repeating: true, count: cells), nets: [PhysicalState.Net] = []
         for driver in 0..<cells {
-            let row = driver / columns, column = driver % columns
-            let near = (max(0, row - 1)...min(rows - 1, row + 1)).flatMap { line in (max(0, column - 3)...min(columns - 1, column + 3)).map { line * columns + $0 } }
+            let row = driver / columns, column = driver % columns, isLong = driver < longNets
+            let near = isLong ? (0..<cells).filter { $0 != driver && isFree[$0] } : (max(0, row - 1)...min(rows - 1, row + 1)).flatMap { line in (max(0, column - 3)...min(columns - 1, column + 3)).map { line * columns + $0 } }
                 .filter { $0 < cells && $0 != driver && isFree[$0] }
-            let loads = near.shuffled(using: &generator).prefix(Int.random(in: 1...3, using: &generator))
+            let loads = near.shuffled(using: &generator).prefix(Int.random(in: isLong ? 3...8 : 1...3, using: &generator))
             guard !loads.isEmpty else { continue }
             for load in loads { isFree[load] = false }
             nets.append(.init(name: "n\(driver)", terminals: [.pin(instance: "c\(driver)", pin: "Y")] + loads.sorted().map { .pin(instance: "c\($0)", pin: "A") }, state: .unrouted))
