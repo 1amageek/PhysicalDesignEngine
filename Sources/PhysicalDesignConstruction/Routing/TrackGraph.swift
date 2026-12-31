@@ -34,14 +34,13 @@ struct TrackGraph {
         var process: [Int] = []
         for (index, name) in names.enumerated() {
             guard let found = rules.layerIndex(name), rules.layers[found].kind == .routing else {
-                throw Refusal.input("unknown_layer", field: "layers", "\(name) is no routing layer of the process.",
+                throw Refusal.input("unknown_layer", field: "parameters.layers", "\(name) is no routing layer of the process.",
                                     correction: "Name routing layers of the process.")
             }
             if let last = process.last {
-                let between = rules.layers[(min(last, found) + 1)..<max(last, found)]
-                guard found > last, between.count == 1, between.allSatisfy({ $0.kind == .cut }),
+                guard found == last + 2, rules.layers[last + 1].kind == .cut,
                       rules.layers[found].direction != rules.layers[last].direction else {
-                    throw Refusal.input("layer_order", field: "layers[\(index)]",
+                    throw Refusal.input("layer_order", field: "parameters.layers[\(index)]",
                                         "\(name) does not cross \(rules.layers[last].name) directly below it.",
                                         correction: "List neighboring routing layers with crossing directions from the lowest to the highest.")
                 }
@@ -53,7 +52,7 @@ struct TrackGraph {
             Self.tracks(of: rules.layers[process], isHorizontal: isHorizontal, in: state)
         }
         for (name, tracks) in zip(names, tracks) where tracks.isEmpty {
-            throw Refusal.input("layer_without_tracks", field: "layers", "\(name) has no track inside the die.",
+            throw Refusal.input("layer_without_tracks", field: "parameters.layers", "\(name) has no track inside the die.",
                                 correction: "Name layers for which the floorplan has tracks.")
         }
         var layers: [Layer] = [], nodes = 0, vias = 0

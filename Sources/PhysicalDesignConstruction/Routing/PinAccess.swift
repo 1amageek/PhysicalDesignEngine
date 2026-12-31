@@ -103,7 +103,7 @@ struct PinAccessFinder {
                 let isCutShort = rules.layers[usable.pin].wideMetalCuts.contains { rule in
                     (rule.side == nil || rule.side == side) && wide > rule.width && via.cuts.count < rule.count
                 }
-                guard !isCutShort, isFree(via, at: point, net: net) else { continue }
+                guard !isCutShort, isLargeEnough(pad, usable.pin, layer.process, pins), isFree(via, at: point, net: net) else { continue }
                 if RectCover.contains(pad, in: pins) { inside.append(master) } else { fitting.append(master) }
             }
             isInside = !inside.isEmpty
@@ -130,6 +130,19 @@ struct PinAccessFinder {
         access.leaves = leaves
         found.append(access)
         return true
+    }
+
+    /// Whether the pad of a via and the pin below or above the track have the least area. No wire extends metal on that layer.
+    private func isLargeEnough(_ pad: Rect, _ pinLayer: Int, _ wireLayer: Int, _ pins: [Rect]) -> Bool {
+        guard pinLayer != wireLayer, let least = rules.layers[pinLayer].minimumArea, pad.area < least else { return true }
+        var joined = [pad], rest = pins, next = 0
+        while next < joined.count {
+            let touching = rest.filter { $0.touches(joined[next]) }
+            rest.removeAll { $0.touches(joined[next]) }
+            joined += touching
+            next += 1
+        }
+        return LocalMetal(joined).area >= least
     }
 
     /// Adds ways that leave a pin between the tracks along its layer and turn to a track at the first free places.

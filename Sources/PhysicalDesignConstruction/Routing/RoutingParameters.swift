@@ -23,4 +23,24 @@ public struct RoutingParameters: Sendable, Hashable, Codable {
         self.vias = vias
         self.protection = protection
     }
+
+    /// Refuses decisions that no routing can follow. The layers and masters are checked where they are read.
+    func validate(for state: PhysicalState) throws {
+        func require(_ isValid: Bool, _ code: String, _ field: String, _ message: String, _ correction: String) throws {
+            guard !isValid else { return }
+            throw Refusal.input(code, field: "parameters.\(field)", message, correction: correction)
+        }
+        func requireRange(_ value: Int64, _ range: ClosedRange<Int64>, _ field: String) throws {
+            try require(range.contains(value), "value_range", field, "The value \(value) is not between \(range.lowerBound) and \(range.upperBound).",
+                        "Supply a value of the range.")
+        }
+        try requireRange(tile, 1...AdmittedRange.limit, "tile")
+        let tiles = Double(state.die.width / tile + 1) * Double(state.die.height / tile + 1)
+        try require(tiles <= 16_000_000, "tile_count", "tile", "The tile divides the design into more than 16000000 tiles.", "Supply a larger tile.")
+        try requireRange(maximumDetour, 0...AdmittedRange.limit, "maximumDetour")
+        try require(!layers.isEmpty, "no_layer", "layers", "The list is empty.", "Name at least one routing layer.")
+        for (index, layer) in layers.enumerated() { try requireRange(layer.capacityPPM, 0...1_000_000, "layers[\(index)].capacityPPM") }
+        try require(Set(vias).count == vias.count, "repeated_via", "vias", "A via master is repeated.", "Name each master once.")
+        try require(nets.map { Set($0).count == $0.count } ?? true, "repeated_net", "nets", "A net is repeated.", "Name each net once.")
+    }
 }

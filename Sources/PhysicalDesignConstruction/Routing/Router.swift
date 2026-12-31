@@ -11,6 +11,7 @@ public struct Router: Sendable {
     }
 
     public func route(_ parameters: RoutingParameters, on original: PhysicalState) throws -> Candidate {
+        try parameters.validate(for: original)
         let selected = try selectedNets(parameters, original)
         var state = original.withoutFill()
         state = state.unrouting(Set(selected.map { state.nets[$0].name }))

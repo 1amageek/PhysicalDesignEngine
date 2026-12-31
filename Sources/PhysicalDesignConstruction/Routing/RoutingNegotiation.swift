@@ -222,6 +222,7 @@ final class RoutingNegotiation {
     /// Returns the refusal that names the open nets and the tiles in which they found no free track.
     private func failure(_ open: [Int], _ reason: Refusal.Reason, code: String, subject: String, _ message: String) -> Refusal {
         let names = open.map { state.nets[jobs[$0].net].name }.sorted()
+        for job in open.prefix(4) where RoutingTrace.isVerbose { RoutingTrace.write("OPEN \(state.nets[jobs[job].net]) exits \(jobs[job].route.exits.map { ($0.access, $0.leave) }) wires \(jobs[job].metal.wires.map { "\($0.layer) \($0.rect)" }) vias \(jobs[job].metal.vias.map(\.at)) patches \(jobs[job].metal.patches) faults \(jobs[job].metal.faults) conflicts \(conflicts(of: job))") }
         var tiles: Set<LayerRect> = []
         for job in open {
             for conflict in conflicts(of: job) {
