@@ -161,11 +161,20 @@ struct StateChecks {
 
     // MARK: Preservation
 
-    func preservationOutcome(base: PhysicalState?, changed: Set<StatePart>, _ placement: PlacementScope?) throws -> CheckOutcome {
+    func preservationOutcome(base: PhysicalState?, changed: Set<StatePart>, _ scope: OperationScope?) throws -> CheckOutcome {
         var log = ViolationLog(limit: limit)
-        guard let base else {
+        guard var base else {
             return log.outcome(.preservation, scope: "Parts outside the operation", source: "base revision",
                                absent: "The operation has no base revision.")
+        }
+        // Both sides lose what the operation can replace. The rest must agree.
+        var state = state
+        if let scope {
+            try budget.spend(2 * (base.instances.count + base.nets.count))
+            switch scope {
+            case .placement(let placement): base = base.unrouting(base.netNames(touching: movedInstances(from: base, placement)))
+            case .routing(let routing): (base, state) = (base.unrouting(routing.nets), state.unrouting(routing.nets))
+            }
         }
         func same<Value: Equatable>(_ part: StatePart, _ name: String, _ value: KeyPath<PhysicalState, Value>) {
             guard !changed.contains(part) else { return }
@@ -200,7 +209,7 @@ struct StateChecks {
         try same(.supply, "supply nets", \.supplyNets)
         try same(.viaDefinitions, "via definitions", \.viaDefinitions)
         try same(.fill, "fill", \.fill)
-        if let placement { try addPlacementChanges(from: base, placement, to: &log) }
+        if let placement = scope?.placement { try addPlacementChanges(from: base, placement, to: &log) }
         return log.outcome(.preservation, scope: "Parts outside the operation", source: "base revision")
     }
 }

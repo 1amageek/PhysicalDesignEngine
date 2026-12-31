@@ -126,6 +126,16 @@ struct MetalStore {
         return isFree
     }
 
+    /// Returns whether a shape keeps its distance to all metal that no net can move.
+    func isFreeOfFixedMetal(_ shape: Shape, on layer: Int) -> Bool {
+        var isFree = true
+        forEachConflict(of: shape, on: layer) { other in
+            isFree = !other.isFixed
+            return isFree
+        }
+        return isFree
+    }
+
     /// Returns the numbers of the shapes that touch a region, in ascending order.
     func shapes(touching region: Rect, on layer: Int) -> [Int32] {
         guard holds(layer) else { return [] }

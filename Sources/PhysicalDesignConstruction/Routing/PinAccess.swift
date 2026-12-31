@@ -173,15 +173,15 @@ struct PinAccessFinder {
     }
 
     private func isFree(_ access: PinAccess, _ leave: PinAccess.Leave, _ net: Int32) -> Bool {
-        leaveMetal.shapes(access, leave).allSatisfy { store.isFree(shape($0.rect, net), on: $0.layer) }
+        leaveMetal.shapes(access, leave).allSatisfy { store.isFreeOfFixedMetal(shape($0.rect, net), on: $0.layer) }
     }
 
     private func isFree(_ via: ViaDefinition, at point: Point, net: Int32) -> Bool {
         guard let lower = rules.layerIndex(via.lower.layer), let upper = rules.layerIndex(via.upper.layer),
               let cut = rules.layerIndex(via.cutLayer) else { return false }
-        return store.isFree(shape(via.lower.rect.offset(by: point), net), on: lower)
-            && store.isFree(shape(via.upper.rect.offset(by: point), net), on: upper)
-            && via.cuts.allSatisfy { store.isFree(shape($0.offset(by: point), net), on: cut) }
+        return store.isFreeOfFixedMetal(shape(via.lower.rect.offset(by: point), net), on: lower)
+            && store.isFreeOfFixedMetal(shape(via.upper.rect.offset(by: point), net), on: upper)
+            && via.cuts.allSatisfy { store.isFreeOfFixedMetal(shape($0.offset(by: point), net), on: cut) }
     }
 
     private func shape(_ rect: Rect, _ net: Int32) -> MetalStore.Shape {

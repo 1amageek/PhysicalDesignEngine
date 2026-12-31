@@ -20,7 +20,7 @@ import Testing
         let names: Set<CheckName> = [.cellLegality, .placementDensity, .containment, .preservation]
         return try RevisionChecker(rules: ReferenceDesign.rules, design: ReferenceDesign.design, reportLimit: 5, budget: .ample)
             .check(state, base: base, changed: [.instances, .nets],
-                   placement: PlacementScope(movable: parameters.movable.map(Set.init), density: parameters.density))
+                   scope: .placement(PlacementScope(movable: parameters.movable.map(Set.init), density: parameters.density)))
             .filter { names.contains($0.name) && $0.outcome == .violated }.map(\.name)
     }
 

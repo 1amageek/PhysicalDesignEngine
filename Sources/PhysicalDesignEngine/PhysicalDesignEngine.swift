@@ -151,7 +151,7 @@ public struct PhysicalDesignEngine: Sendable {
         let stored = try state(stateID, budget)
         try refuseUnsupportedStatements(governing: stored, checker)
         product.checks = try checker.check(stored, base: product.base, changed: Self.changedParts(by: request.operation.name),
-                                           placement: Self.placementScope(of: request.operation))
+                                           scope: Self.scope(of: request.operation))
         if let refusal = refusal(for: product.checks, request) {
             var result = blocked(request, digest, refusal)
             result.checks = product.checks
@@ -216,12 +216,12 @@ public struct PhysicalDesignEngine: Sendable {
             let origin = try revision.base.map { try self.state(self.revision($0, for: request, budget).state, budget) }
             let state = try self.state(revision.state, budget)
             try refuseUnsupportedStatements(governing: state, checker)
-            var placement: PlacementScope?
-            if revision.operation == .placement {
+            var scope: OperationScope?
+            if revision.operation == .placement || revision.operation == .routing {
                 let request = try JSONDecoder().decode(PhysicalDesignRequest.self, from: store.object(revision.request, budget.spend))
-                placement = Self.placementScope(of: request.operation)
+                scope = Self.scope(of: request.operation)
             }
-            let outcomes = try checker.check(state, base: origin, changed: Self.changedParts(by: revision.operation), placement: placement)
+            let outcomes = try checker.check(state, base: origin, changed: Self.changedParts(by: revision.operation), scope: scope)
             let requested = Set(parameters.checks)
             return Product(checks: outcomes.filter { requested.contains($0.name) })
         case .importDEF(let parameters):
@@ -259,9 +259,12 @@ public struct PhysicalDesignEngine: Sendable {
         }
     }
 
-    private static func placementScope(of operation: PhysicalDesignRequest.Operation) -> PlacementScope? {
-        guard case .placement(_, let parameters, _) = operation else { return nil }
-        return PlacementScope(movable: parameters.movable.map(Set.init), density: parameters.density)
+    private static func scope(of operation: PhysicalDesignRequest.Operation) -> OperationScope? {
+        switch operation {
+        case .placement(_, let parameters, _): .placement(.init(movable: parameters.movable.map(Set.init), density: parameters.density))
+        case .routing(_, let parameters): .routing(.init(nets: parameters.nets.map(Set.init)))
+        default: nil
+        }
     }
 
     /// The parts of its base that an operation may change.
@@ -269,7 +272,6 @@ public struct PhysicalDesignEngine: Sendable {
         switch operation {
         case .powerGrid: [.supply, .viaDefinitions]
         case .placement: [.instances, .nets]
-        case .routing: [.nets]
         default: []
         }
     }

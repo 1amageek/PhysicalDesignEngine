@@ -66,23 +66,23 @@ public struct RevisionChecker: Sendable {
     /// - Parameters:
     ///   - base: The state that the operation started from.
     ///   - changed: The parts that the operation is allowed to change.
-    ///   - placement: What the request allows and demands when the operation is a placement.
+    ///   - scope: What the request allows the operation to change and demands from it.
     public func check(_ state: PhysicalState, base: PhysicalState? = nil,
-                      changed: Set<StatePart> = [], placement: PlacementScope? = nil) throws -> [CheckOutcome] {
+                      changed: Set<StatePart> = [], scope: OperationScope? = nil) throws -> [CheckOutcome] {
         let states = StateChecks(state: state, design: design, rules: rules, bufferMasters: bufferMasters, limit: reportLimit, budget: budget)
         if let range = try states.rangeOutcome() { return Self.unexamined(after: range) }
         var outcomes = try states.structureOutcomes()
         outcomes.append(try states.correspondenceOutcome())
         outcomes.append(try states.containmentOutcome())
-        outcomes.append(try states.legalityOutcome(placement))
-        outcomes.append(try states.densityOutcome(placement))
+        outcomes.append(try states.legalityOutcome(scope?.placement))
+        outcomes.append(try states.densityOutcome(scope?.placement))
         outcomes.append(try states.tapOutcome())
         // A placement that moves nothing keeps the fill. Any other change removes it.
         let kept = try base.map { base in
             try budget.spend(base.instances.count)
-            return placement != nil && base == state ? base : base.withoutFill()
+            return scope?.placement != nil && base == state ? base : base.withoutFill()
         }
-        outcomes.append(try states.preservationOutcome(base: kept, changed: changed, placement))
+        outcomes.append(try states.preservationOutcome(base: kept, changed: changed, scope))
 
         let conductors = try ConductorSet(state, rules: rules, budget: budget)
         let metal = try ConductorChecks(conductors, rules: rules, limit: reportLimit, budget: budget)

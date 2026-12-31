@@ -10,6 +10,8 @@ extension StateChecks {
         let expected = Dictionary(design.instances.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         var found: Set<String> = []
         var bufferPins: [String: Set<Terminal>] = [:]
+        // How many nets each protection cell joins.
+        var protections: [String: Int] = [:]
         for instance in state.instances {
             try budget.spend()
             log.checkedObjects += 1
@@ -28,6 +30,7 @@ extension StateChecks {
                     log.add(.init(rule: "insertedIdentity", objects: [instance.name]))
                 }
                 if instance.reason.isEmpty { log.add(.init(rule: "insertionReason", objects: [instance.name])) }
+                if instance.origin == .physicalOnly, rules.masters[instance.master]?.protectionPin != nil { protections[instance.name] = 0 }
                 if instance.origin == .buffer {
                     bufferPins[instance.name] = []
                     if !bufferMasters.contains(instance.master) {
@@ -70,11 +73,17 @@ extension StateChecks {
                 try budget.spend()
                 if case .pin(let instance, _) = terminal, bufferPins[instance] != nil {
                     bufferPins[instance]?.insert(terminal)
+                } else if case .pin(let instance, _) = terminal, let count = protections[instance] {
+                    // Its only signal pin drives nothing, so removing it changes no function.
+                    protections[instance] = count + 1
                 } else if !kept.insert(terminal).inserted {
                     log.add(.init(rule: "repeatedTerminal", objects: [net.name, Self.describe(terminal)]))
                 }
             }
             contracted[root, default: []].formUnion(kept)
+        }
+        for (name, count) in protections.sorted(by: { $0.key < $1.key }) where count != 1 {
+            log.add(.init(rule: "protectionCell", objects: [name], measured: Int64(count), required: 1))
         }
         let golden = design.terminals()
         for name in Set(golden.keys).union(contracted.keys).sorted() {

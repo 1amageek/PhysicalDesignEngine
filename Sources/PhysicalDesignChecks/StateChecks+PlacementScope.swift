@@ -50,30 +50,29 @@ extension StateChecks {
         }
     }
 
+    /// Returns the names of the movable instances that have another place than in the base.
+    func movedInstances(from base: PhysicalState, _ scope: PlacementScope) -> Set<String> {
+        let poses = Dictionary(state.instances.map { ($0.name, $0.pose) }, uniquingKeysWith: { first, _ in first })
+        return Set(base.instances.lazy.filter { scope.allows($0, rules) && poses[$0.name] != $0.pose }.map(\.name))
+    }
+
     /// Reports changes of instances and nets other than new places of movable instances.
     ///
-    /// A net whose pin moved has no metal.
+    /// - Parameter base: The base without the metal and the protection cells of the nets whose pins moved.
     func addPlacementChanges(from base: PhysicalState, _ scope: PlacementScope, to log: inout ViolationLog) throws {
         log.checkedObjects += 2
-        var moved: Set<String> = []
         if base.instances.count != state.instances.count { log.add(.init(rule: "preserved", objects: ["instances"])) }
         for (old, new) in zip(base.instances, state.instances) {
             try budget.spend()
             guard old != new else { continue }
             var expected = old
-            if scope.allows(old, rules) {
-                expected.pose = new.pose
-                moved.insert(old.name)
-            }
+            if scope.allows(old, rules) { expected.pose = new.pose }
             if expected != new { log.add(.init(rule: "preserved", objects: [old.name])) }
         }
         if base.nets.count != state.nets.count { log.add(.init(rule: "preserved", objects: ["nets"])) }
         for (old, new) in zip(base.nets, state.nets) {
             try budget.spend(old.terminals.count + 1)
-            let isMoved = old.terminals.contains { terminal in
-                if case .pin(let instance, _) = terminal { moved.contains(instance) } else { false }
-            }
-            if new != (isMoved ? old.unrouted() : old) { log.add(.init(rule: "preserved", objects: [old.name])) }
+            if new != old { log.add(.init(rule: "preserved", objects: [old.name])) }
         }
     }
 }

@@ -78,13 +78,7 @@ public struct Placer: Sendable {
                                                 orientation: place.isMirrored ? orientation.mirroredAboutY : orientation)
         }
         let moved = Set(problem.instances.lazy.filter { state.instances[$0].pose != base.instances[$0].pose }.map { state.instances[$0].name })
-        for index in state.nets.indices {
-            let isMoved = state.nets[index].terminals.contains { terminal in
-                if case .pin(let instance, _) = terminal { moved.contains(instance) } else { false }
-            }
-            if isMoved { state.nets[index] = state.nets[index].unrouted() }
-        }
-        return state
+        return moved.isEmpty ? state : state.unrouting(state.netNames(touching: moved))
     }
 
     private func measured(_ state: PhysicalState, _ parameters: PlacementParameters) throws -> Candidate {

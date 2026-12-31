@@ -2,8 +2,13 @@ import PhysicalDesignModel
 
 // The fixed metal, the pins of the nets and the order in which pins join.
 extension RoutingNegotiation {
-    func fix(_ layer: Int?, _ rect: Rect, net: Int32, instance: Int = -1, condition: ProcessRules.Master.SpacingCondition? = nil) {
-        guard let layer, store.holds(layer) else { return }
+    /// Adds metal that no net can move.
+    ///
+    /// - Returns: The shape, or `nil` when no wire can come near its layer.
+    @discardableResult
+    func fix(_ layer: Int?, _ rect: Rect, net: Int32, instance: Int = -1,
+             condition: ProcessRules.Master.SpacingCondition? = nil) -> (layer: Int, shape: MetalStore.Shape)? {
+        guard let layer, store.holds(layer) else { return nil }
         var shape = MetalStore.Shape(rect: rect, net: net, width: rect.shortSide, statedSpacing: nil, instance: Int32(instance), isFixed: true)
         switch condition {
         case .minimumSpacing(let value): shape.statedSpacing = value
@@ -12,6 +17,7 @@ extension RoutingNegotiation {
         }
         store.insert(shape, on: layer)
         occupancy.fix(shape, on: layer)
+        return (layer, shape)
     }
 
     func addFixedMetal(routed: Set<Int>) throws {
@@ -69,52 +75,65 @@ extension RoutingNegotiation {
     func addJobs(_ nets: [Int]) throws {
         let ports = Dictionary(uniqueKeysWithValues: state.ports.map { ($0.name, $0) })
         let instances = Dictionary(uniqueKeysWithValues: state.instances.map { ($0.name, $0) })
-        let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
-        let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, leaveMetal: leaveMetal, viaPrice: prices.via, isOpen: { [occupancy] in occupancy.isOpen($0, for: $1) })
-        var resolved: [String: LayeredPinAntenna] = [:]
         for net in nets {
-            var pins: [Pin] = [], antennas: [NetAntenna.Terminal?] = []
-            for (index, terminal) in state.nets[net].terminals.enumerated() {
-                var shapes: [LayerRect] = [], name = "", antenna: LayeredPinAntenna?
+            let pins = try state.nets[net].terminals.enumerated().map { index, terminal in
                 switch terminal {
-                case .port(let port):
-                    shapes = ports[port]?.shapes ?? []
-                    name = "port \(port)"
-                case .pin(let instance, let pin):
-                    name = "\(instance)/\(pin)"
-                    if let instance = instances[instance], let pose = instance.pose, let master = rules.masters[instance.master],
-                       let pin = master.pins.first(where: { $0.name == pin }) {
-                        antenna = resolved["\(master.name)/\(pin.name)"] ?? LayeredPinAntenna(pin, rules: rules)
-                        resolved["\(master.name)/\(pin.name)"] = antenna
-                        shapes = pin.shapes.map { LayerRect($0.layer, master.place($0.rect, at: pose)) }
-                    }
+                case .port(let port): try pin(index, terminal, shapes: ports[port]?.shapes ?? [], net: net)
+                case .pin(let instance, _): try pin(index, terminal, instances[instance], net: net)
                 }
-                guard let center = NetPins.center(of: shapes) else {
-                    throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(name) has no position.")
-                }
-                let placed = shapes.compactMap { shape in rules.layerIndex(shape.layer).map { (layer: $0, rect: shape.rect) } }
-                antennas.append(antenna.map { NetAntenna.Terminal(antenna: $0, shapes: placed) })
-                let found = finder.accesses(terminal: index, net: Int32(net), shapes: placed)
-                try budget.spend(found.count + 1)
-                guard !found.isEmpty else {
-                    throw Refusal(.infeasible, code: "pin_access", subject: state.nets[net].name,
-                                  "No track of the selected layers reaches the pin \(name) with a listed via.")
-                }
-                let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }
-                let reach = places.dropFirst().reduce(Rect(places[0].x, places[0].y, places[0].x, places[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
-                    .expanded(x: largestVia + 2 * unit, y: largestVia + 2 * unit)
-                pins.append(Pin(accesses: found, history: found.map { Array(repeating: 0, count: max(1, $0.vias.count)) }, leaveHistory: found.map { Array(repeating: 0, count: $0.leaves.count) }, center: Point(center.x / 2, center.y / 2), reach: reach))
             }
-            let xs = pins.map(\.center.x), ys = pins.map(\.center.y)
-            let extent = (xs.max() ?? 0) - (xs.min() ?? 0) + (ys.max() ?? 0) - (ys.min() ?? 0)
-            let centers = pins.map(\.center)
-            let tree = NetTrees.connections(of: centers).reduce(Int64(0)) { sum, pair in
-                sum + abs(centers[pair.0].x - centers[pair.1].x) + abs(centers[pair.0].y - centers[pair.1].y)
-            }
-            jobs.append(Job(net: net, pins: pins, order: Self.order(centers), extent: extent, terminals: antennas, longest: tree + maximumDetour))
+            jobs.append(Job(net: net, pins: pins.map(\.pin), terminals: pins.map(\.antenna)))
+            orderPins(of: jobs.count - 1)
         }
         // Short nets have the fewest ways, so they choose first.
         jobs.sort { ($0.extent, $0.pins.count, $0.pins[0].center, $0.net) < ($1.extent, $1.pins.count, $1.pins[0].center, $1.net) }
+    }
+
+    /// Returns a pin of a cell with its antenna values.
+    func pin(_ index: Int, _ terminal: Terminal, _ instance: PhysicalState.Instance?, net: Int) throws -> (pin: Pin, antenna: NetAntenna.Terminal?) {
+        guard case .pin(_, let name) = terminal, let instance, let pose = instance.pose, let master = rules.masters[instance.master],
+              let pin = master.pins.first(where: { $0.name == name }) else { return try self.pin(index, terminal, shapes: [], net: net) }
+        let key = "\(master.name)/\(pin.name)", antenna = pinAntennas[key] ?? LayeredPinAntenna(pin, rules: rules)
+        pinAntennas[key] = antenna
+        return try self.pin(index, terminal, shapes: pin.shapes.map { LayerRect($0.layer, master.place($0.rect, at: pose)) }, antenna, net: net)
+    }
+
+    private func pin(_ index: Int, _ terminal: Terminal, shapes: [LayerRect], _ antenna: LayeredPinAntenna? = nil, net: Int) throws -> (pin: Pin, antenna: NetAntenna.Terminal?) {
+        func name() -> String {
+            switch terminal {
+            case .port(let port): "port \(port)"
+            case .pin(let instance, let pin): "\(instance)/\(pin)"
+            }
+        }
+        guard let center = NetPins.center(of: shapes) else {
+            throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(name()) has no position.")
+        }
+        let placed = shapes.compactMap { shape in rules.layerIndex(shape.layer).map { (layer: $0, rect: shape.rect) } }
+        let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, leaveMetal: leaveMetal, viaPrice: prices.via,
+                                     isOpen: { [occupancy] in occupancy.isOpen($0, for: $1) })
+        let found = finder.accesses(terminal: index, net: Int32(net), shapes: placed)
+        try budget.spend(found.count + 1)
+        guard !found.isEmpty else {
+            throw Refusal(.infeasible, code: "pin_access", subject: state.nets[net].name,
+                          "No track of the selected layers reaches the pin \(name()) with a listed via.")
+        }
+        let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }
+        let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
+        let reach = places.dropFirst().reduce(Rect(places[0].x, places[0].y, places[0].x, places[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
+            .expanded(x: largestVia + 2 * unit, y: largestVia + 2 * unit)
+        return (Pin(accesses: found, history: found.map { Array(repeating: 0, count: max(1, $0.vias.count)) },
+                    leaveHistory: found.map { Array(repeating: 0, count: $0.leaves.count) }, center: Point(center.x / 2, center.y / 2), reach: reach),
+                antenna.map { NetAntenna.Terminal(antenna: $0, shapes: placed) })
+    }
+
+    /// Sets the order in which the pins of a net join, its extent and its largest length.
+    func orderPins(of job: Int) {
+        let centers = jobs[job].pins.map(\.center), xs = centers.map(\.x), ys = centers.map(\.y)
+        jobs[job].extent = (xs.max() ?? 0) - (xs.min() ?? 0) + (ys.max() ?? 0) - (ys.min() ?? 0)
+        jobs[job].order = Self.order(centers)
+        jobs[job].longest = maximumDetour + NetTrees.connections(of: centers).reduce(Int64(0)) { sum, pair in
+            sum + abs(centers[pair.0].x - centers[pair.1].x) + abs(centers[pair.0].y - centers[pair.1].y)
+        }
     }
 
     /// Orders pins from the one nearest to the middle outward along a spanning tree.

@@ -10,7 +10,7 @@ extension RoutingNegotiation {
     /// - Returns: The nets to route again.
     func raiseGuards(_ candidates: [Int]) throws -> [Int] {
         let check = NetAntenna(rules: rules), top = graph.layers[graph.layers.count - 1].process
-        var changed: [Int] = []
+        var changed: Set<Int> = []
         for job in candidates {
             try budget.spend(jobs[job].metal.shapes.count + 1)
             var isChanged = false
@@ -23,14 +23,17 @@ extension RoutingNegotiation {
                     // The wires on the last layer collect the charge themselves, so only the way to the gate uses it.
                     jobs[job].guards[violation.terminal] = top - 1
                     jobs[job].avoidsTop = true
+                } else if let moved = try protect(violation.terminal, of: job) {
+                    // The metal of the cell can stand where other nets have theirs.
+                    changed.formUnion(moved)
                 } else { continue }
                 isChanged = true
             }
             guard isChanged else { continue }
             jobs[job].guarded = jobs[job].guards.reduce(into: []) { $0.formUnion(crossings(around: jobs[job].pins[$1.key], upTo: $1.value)) }
-            changed.append(job)
+            changed.insert(job)
         }
-        return changed
+        return changed.sorted()
     }
 
     /// Returns the edges and jogs up to a process layer that leave the surroundings of a pin.

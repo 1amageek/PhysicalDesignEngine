@@ -13,17 +13,21 @@ public struct Router: Sendable {
     public func route(_ parameters: RoutingParameters, on original: PhysicalState) throws -> Candidate {
         let selected = try selectedNets(parameters, original)
         var state = original.withoutFill()
-        for net in selected { state.nets[net] = state.nets[net].unrouted() }
+        state = state.unrouting(Set(selected.map { state.nets[$0].name }))
         let negotiation = try RoutingNegotiation(state: state, nets: selected.filter { state.nets[$0].terminals.count > 1 },
                                                  parameters: parameters, rules: rules, budget: budget)
         try negotiation.run()
+        let count = state.instances.count
+        state = negotiation.state
         for (net, metal) in negotiation.results() {
             state.nets[net].wires = metal.wires.sorted()
             state.nets[net].vias = metal.vias.sorted()
             state.nets[net].patches = metal.patches.sorted()
             state.nets[net].state = .connected
         }
-        return Candidate(state: state, measurements: RoutingMeasurement(rules: rules).measurements(of: state, parameters: parameters))
+        let measurements = RoutingMeasurement(rules: rules).measurements(of: state, parameters: parameters)
+            + [Measurement(name: "protectionCells", unit: "count", value: Int64(state.instances.count - count))]
+        return Candidate(state: state, measurements: measurements)
     }
 
     private func selectedNets(_ parameters: RoutingParameters, _ state: PhysicalState) throws -> [Int] {

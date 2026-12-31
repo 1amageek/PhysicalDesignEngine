@@ -51,6 +51,7 @@ public struct PhysicalConnectivity: Sendable, Hashable, Codable {
     /// Creates the connections of `state`.
     ///
     /// Cells without a signal connection, such as taps, carry no logic and are left out.
+    /// So are protection cells, whose pin drives nothing.
     /// Cell pins are named `cell/pin`. Ports keep their name.
     ///
     /// - Throws: `PhysicalLogicHandoffError` for a terminal without a master pin or port.
@@ -59,12 +60,14 @@ public struct PhysicalConnectivity: Sendable, Hashable, Codable {
         self.init(topCell: state.designName)
         let instances = Dictionary(state.instances.map { ($0.name, $0.master) }, uniquingKeysWith: { first, _ in first })
         let ports = Dictionary(state.ports.map { ($0.name, $0.direction) }, uniquingKeysWith: { first, _ in first })
+        let protections = Set(state.instances.lazy.filter { $0.origin == .physicalOnly && masters[$0.master]?.protectionPin != nil }.map(\.name))
         var used: Set<String> = []
         for net in state.nets {
             var members: [String] = []
             for terminal in net.terminals {
                 let pin: Pin
                 switch terminal {
+                case .pin(let instance, _) where protections.contains(instance): continue
                 case .pin(let instance, let name):
                     guard let master = instances[instance],
                           let definition = masters[master]?.pins.first(where: { $0.name == name }) else {

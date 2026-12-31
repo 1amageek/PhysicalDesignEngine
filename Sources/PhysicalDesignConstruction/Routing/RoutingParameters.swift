@@ -12,12 +12,15 @@ public struct RoutingParameters: Sendable, Hashable, Codable {
     public var maximumDetour: Int64
     /// The names of the via masters that can be used, in order of preference.
     public var vias: [String]
+    /// The master of the cells that protect gates against charge, or `nil` to insert none.
+    public var protection: String?
 
-    public init(nets: [String]? = nil, layers: [RoutingCapacity.Layer], tile: Int64, maximumDetour: Int64, vias: [String]) {
+    public init(nets: [String]? = nil, layers: [RoutingCapacity.Layer], tile: Int64, maximumDetour: Int64, vias: [String], protection: String? = nil) {
         self.nets = nets
         self.layers = layers
         self.tile = tile
         self.maximumDetour = maximumDetour
         self.vias = vias
+        self.protection = protection
     }
 }

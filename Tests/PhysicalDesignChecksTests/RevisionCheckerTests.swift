@@ -74,7 +74,7 @@ import Testing
 
     private func placementViolations(_ state: PhysicalState, _ scope: PlacementScope) throws -> [CheckName] {
         try RevisionChecker(rules: ReferenceDesign.rules, design: ReferenceDesign.design, reportLimit: 5, budget: .ample)
-            .check(state, base: ReferenceDesign.state, changed: [.instances, .nets], placement: scope).filter { $0.outcome == .violated }.map(\.name)
+            .check(state, base: ReferenceDesign.state, changed: [.instances, .nets], scope: .placement(scope)).filter { $0.outcome == .violated }.map(\.name)
     }
 
     @Test func reportLimitKeepsTheFullCount() throws {

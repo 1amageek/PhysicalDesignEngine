@@ -173,7 +173,7 @@ public struct ProcessRules: Sendable {
 
     /// The physical abstract of a cell.
     public struct Master: Sendable, Hashable {
-        public enum Class: String, Sendable, Hashable { case core, wellTap, endCap, spacer, block, pad }
+        public enum Class: String, Sendable, Hashable { case core, wellTap, endCap, spacer, antenna, block, pad }
         public enum Use: String, Sendable, Hashable { case signal, clock, power, ground, analog }
 
         public struct Pin: Sendable, Hashable {

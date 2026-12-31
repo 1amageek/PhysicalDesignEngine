@@ -21,20 +21,22 @@ final class RoutingNegotiation {
         let net: Int
         var pins: [Pin]
         /// The pins in the order in which they join, each with an earlier pin nearby.
-        var order: [(pin: Int, near: Int)]
-        let extent: Int64
+        var order: [(pin: Int, near: Int)] = []
+        var extent: Int64 = 0
         var route = NetRoute()
         var metal = NetMetal()
         var numbers: [(layer: Int, number: Int32)] = []
         /// The antenna values and shapes of the pins, or `nil` for ports.
-        let terminals: [NetAntenna.Terminal?]
+        var terminals: [NetAntenna.Terminal?]
+        /// The number of protection cells for each pin.
+        var protections: [Int: Int] = [:]
         /// The highest process layer on which wires should not leave the surroundings of a pin, and the elements that do.
         var guards: [Int: Int] = [:]
         var guarded: Set<Int> = []
         /// Whether long wires should not use the highest layer.
         var avoidsTop = false
         /// The largest length of the net.
-        let longest: Int64
+        var longest: Int64 = 0
         /// How often the net was routed again because of a conflict.
         var tries = 0
         /// How often the net was longer than that.
@@ -42,7 +44,13 @@ final class RoutingNegotiation {
         var length: Int64 { metal.wires.reduce(0) { $0 + abs($1.from.x - $1.to.x) + abs($1.from.y - $1.to.y) } }
     }
 
-    let state: PhysicalState
+    /// The base with the protection cells inserted so far.
+    var state: PhysicalState
+    /// The free sites for protection cells, when the request names their master.
+    var protection: ProtectionSites?
+    var instanceNames: Set<String>
+    /// The antenna values of the pins used so far, by master and pin.
+    var pinAntennas: [String: LayeredPinAntenna] = [:]
     let rules: ProcessRules
     let budget: ExecutionBudget
     let graph: TrackGraph
@@ -66,6 +74,14 @@ final class RoutingNegotiation {
         self.state = state
         self.rules = rules
         self.budget = budget
+        instanceNames = Set(state.instances.map(\.name))
+        protection = try parameters.protection.map { name in
+            guard let master = rules.masters[name] else {
+                throw Refusal.input("unknown_master", field: "parameters.protection", "The technology defines no cell \(name).",
+                                    correction: "Name an antenna cell of the technology or omit the field.")
+            }
+            return try ProtectionSites(master, state: state, rules: rules, budget: budget)
+        }
         graph = try TrackGraph(state: state, layers: parameters.layers.map(\.layer), rules: rules)
         let vias = try parameters.vias.enumerated().map { index, name in
             guard let via = rules.vias[name] else {

@@ -371,6 +371,7 @@ public struct ProcessCompiler: Sendable {
         let kind: ProcessRules.Master.Class = switch (source.macroClass, source.subClass) {
         case (.core, "WELLTAP"): .wellTap
         case (.core, "SPACER"): .spacer
+        case (.core, "ANTENNACELL"): .antenna
         case (.endcap, _): .endCap
         case (.core, _), (nil, _): .core
         case (.pad, _): .pad
