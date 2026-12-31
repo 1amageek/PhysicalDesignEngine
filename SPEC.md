@@ -104,7 +104,7 @@ of the operation with its scope, rule source, checked object count and one outco
 | PD-07 | A **required** check must be `satisfied` or `notApplicable`, or no revision is published. A **measured** check is reported with any outcome. The caller can promote a measured check to required and cannot demote or disable a required one. |
 | PD-08 | Checks are computed from the encoded candidate bytes and the process sources by a module that does not depend on any constructor. It reuses no occupancy, count or success flag of construction. It may use DRCEngine kernels, which are then not independent evidence. |
 | PD-09 | Every statement in the selected process sources is classified as evaluated, irrelevant to physical construction, or unsupported. An unsupported statement that governs an object in the candidate refuses the operation. Statements are never dropped silently. |
-| PD-10 | The package never changes logic. It can insert only non-inverting buffers and physical-only cells, and records each with its reason and the net or row it belongs to. A physical-only cell has no signal pin, except a protection cell, whose single signal pin joins one net and drives nothing. Contracting those buffers and removing those cells with their pins reproduces the mapped design exactly. Every other change of instance, master or connection arrives as a new mapped design that the caller supplies, as in PD-26. |
+| PD-10 | The package never changes logic. It can insert only non-inverting buffers and physical-only cells, and records each with its reason and the net or row it belongs to. A physical-only cell has no signal pin, except a protection cell: its master is an antenna cell in the cell source, and its single signal pin joins one net and drives nothing. Contracting those buffers and removing those cells with their pins reproduces the mapped design exactly. Every other change of instance, master or connection arrives as a new mapped design that the caller supplies, as in PD-26. |
 | PD-11 | There is no aggregate geometry, timing or production claim. `completed` means only that a revision was committed and its required checks hold. |
 | PD-12 | A result never outlives what it was built on. When a signal pin moves, disappears or changes net, the wires, patches and vias of its net are removed, unless the request routes that net; the net is then `unrouted`. When an operation other than `fill` changes a cell or metal, all recorded fill is removed. The diff lists both. Supply shapes are kept; the common checks decide whether they are still legal and connected. Checks and measurements belong to one revision and are never carried to another. |
 
@@ -124,29 +124,37 @@ Checks common to every published revision, all required:
 
 ### Operations
 
-One implementation is built in layers. Each operation owns one layer and reads only the layers before
-it, so no operation can invalidate what it was built on.
+One implementation is built in layers. Each operation writes one of them:
 
 ```mermaid
 flowchart LR
   floorplan --> powerGrid --> placement --> clockTree --> routing --> fill
 ```
 
-| Operation | Writes | Keeps |
+| Operation | Writes | Depends on |
 |---|---|---|
-| `floorplan` | Die, rows, tracks, ports, macros, regions, blockages, tap and end-cap cells | It has no base |
-| `powerGrid` | Supply shapes, in place of an earlier grid | Everything else |
-| `placement` | Poses of movable cells | Frame, macros, supply, fixed cells |
-| `clockTree` | Clock buffers and clock wires, in place of an earlier tree | Everything else, except cells displaced within the stated distance |
-| `routing` | Wires of the selected nets in place of earlier ones, protection cells | Everything else |
-| `fill` | Fill cells and fill metal | Everything else |
-| `eco` | Exactly the listed edits, and cells displaced within the stated distance | Everything else |
+| `floorplan` | Die, rows, tracks, ports, macros, regions, blockages, tap and end-cap cells. It has no base | Mapped design |
+| `powerGrid` | Supply shapes, in place of an earlier grid | Frame, macros |
+| `placement` | Poses of movable cells | Frame, macros, supply |
+| `clockTree` | Clock buffers and clock wires, in place of an earlier tree | Poses, supply |
+| `routing` | Wires of the selected nets in place of earlier ones, and protection cells | Poses, supply, other wires |
+| `fill` | Fill cells and fill metal of a region | Everything before it |
+| `eco` | Exactly the listed edits | The edited objects |
 
-PD-12 removes wires and fill that lost their premise. `check`, `import` and `export` change no revision
-that exists. A macro has one owner: the caller states its pose in `floorplan`, because rows, taps and
-supply depend on it. Every other operation treats a macro as an obstacle, also when an imported one is not
-fixed. The caller compares macro poses by running `floorplan`, `powerGrid` and `placement` for each and reading
-the measurements.
+Every operation keeps what it does not write, with two exceptions that the diff lists: `clockTree` and `eco`
+displace cells within the stated distance, and PD-12 removes wires and fill that lost their premise.
+An operation can be repeated on a later revision. What depends on its layer is then removed by PD-12 or
+judged by the common checks, so nothing outdated is published.
+
+| Object | Rule |
+|---|---|
+| Macro | The caller states its pose in `floorplan`, because rows, taps and supply depend on it. Every other operation treats it as an obstacle, also when an imported one is not fixed. Naming one as movable or in an edit is refused |
+| Tap, end-cap, protection and fill cells | No `placement` moves them. A protection cell whose net loses its wires is removed with them |
+| Clock buffer | A `placement` can move it like any cell. The measured skew then belongs to the earlier revision |
+| Clock net | `routing` changes it only when the request names it |
+
+The caller compares macro poses by running `floorplan`, `powerGrid` and `placement` for each and reading the
+measurements.
 
 An operation exists only when it has a required result of its own. A change that the caller already
 knows is an edit of `eco`. A property that every wire needs is a rule of `routing`.
@@ -159,7 +167,7 @@ Each operation adds these checks. "Measured" values are always reported.
 | PD-21 | `powerGrid` | Domains, supply nets and their sources, and for each grid part its layers, width, pitch, offset and via arrays | Every requested grid part exists and is connected to its declared source; domains are isolated | Shape and via counts, metal use per layer |
 | PD-22 | `placement` | Movable cells, density limit with its tile, objective weights for wirelength, congestion and timing, routing capacity of each layer, timing corners when timing is weighted | Global optimization followed by legalization and detailed improvement; every movable cell is placed legally; cells cover at most the density limit of the free row area of each tile; no other object changes | Half-perimeter wirelength, overflow by layer and tile, setup slack by corner with the named wire model. The values are computed from the stored state, so the same request without movable objects measures any other placement |
 | PD-23 | `clockTree` | Clock roots, buffer masters, routing rules, corners, limits for skew, latency, transition and load, and the largest distance by which an existing cell can be displaced | Every sink is reached by exactly one path from its root; every limit holds at every corner on the constructed wires. Any tree topology is allowed. An existing tree can be measured again or rebuilt | Arrival, transition and load at each sink and corner; buffers; wire length; displaced cells |
-| PD-25 | `routing` | Nets, layers, nondefault rules, shields, permitted via masters in order of preference, and optionally a protection master | Every selected net is `connected` and meets every antenna limit; obstacles are avoided and conflicts between selected nets are resolved by rerouting them. A protection cell takes free sites and displaces nothing | Length by layer, single-cut and multi-cut vias, antenna ratio by pin and layer, protection cells |
+| PD-25 | `routing` | Nets, layers with the part of the tracks that the nets can use, largest detour, nondefault rules, shields, permitted via masters in order of preference, and optionally a protection master | Every selected net is `connected`; obstacles are avoided and conflicts between selected nets are resolved by rerouting them. Antenna ratios beyond a limit are removed by layer changes, and by protection cells when their master is given. A protection cell takes free sites and displaces nothing | Length by layer, single-cut and multi-cut vias, track use by layer and tile, protection cells. The check `antennaRatio` reports every ratio that remains, and the caller can require it. A refusal names the unconnected nets and the layers and tiles without free tracks |
 | PD-26 | `eco` | An ordered list of physical edits: move, insert buffer, remove an inserted buffer, change blockage, reroute net. The largest distance by which an existing cell can be displaced. For a logical change, also the new mapped design; a new instance gets a stated pose or has no place until a `placement` moves it | The revision agrees with the named mapped design, every edit is applied exactly, and all edits are published together or not at all. A rerouted net meets the requirements of `routing` | Difference between the two mapped designs, displaced cells, net states, rule values of the edited objects before and after, timing change when corners are given |
 | PD-29 | `fill` | A region and the fill that it contains afterwards: filler and decoupling masters; for each layer the fill shapes, windows, step, minimum and maximum density, and nets that keep a distance. Without masters and layers the region is left without fill | Recorded fill of the region is replaced. Stated masters close every row gap, and every density window of a stated layer is inside both limits, including windows at the boundary | Density of each window before and after |
 | PD-31 | `check` | A revision and the checks to run | No revision is created. All requested outcomes are returned | Every requested check |
@@ -285,14 +293,14 @@ These results of revision `71e56e8` must be impossible:
 | An operation completes although its design, constraint and process files do not exist | PD-02 |
 | A clock wire longer than the stated maximum, or on another layer than requested, is published | PD-06 |
 | Renaming cells multiplies the placed wirelength | PD-45 |
-| Estimated routes are published as detailed wires | PD-25 |
+| Global and detailed routing return the same wires | PD-25: only wires exist, and an estimate is a measurement of `placement` |
 
 ### Formal verification before implementation
 
 | Contract | Method |
 |---|---|
 | PD-41 and PD-42: staging, commit, cancellation, termination, unknown outcome, repeated request | TLA+ model checking. No visible partial revision, no cancelled or blocked run with a revision, at most one revision for a request, and every run eventually resolvable |
-| PD-10: insertion and contraction | Lean proof that, for one mapped design, any sequence of inserting buffers and removing inserted buffers contracts to the original connectivity |
+| PD-10: insertion and contraction | Lean proof that, for one mapped design, any sequence of inserting buffers and removing inserted buffers contracts to the original connectivity. Protection cells are outside the model: removing one removes a pin that the mapped design does not have, and changes no other pin and no parent net |
 
 Other requirements are established by execution. A model result does not cover the
 implementation until the fault tests above connect them.
