@@ -7,6 +7,8 @@ final class PathSearch {
         var via: Int64
         var conflict: Int64
         var history: Int64
+        /// The price of a jog relative to its length.
+        var jog: Int64
     }
 
     private let graph: TrackGraph
@@ -14,7 +16,8 @@ final class PathSearch {
     private let leastRuns: [Int64]
     private var costs: [Int64]
     private var stamps: [Int32]
-    /// How a node was reached: 0 from a start, 1 and 2 along the track upward and downward, 3 from the layer below, 4 from above.
+    /// How a node was reached: 0 from a start, 1 and 2 along the track upward and downward, 3 from the layer below, 4 from above,
+    /// 5 and 6 from the track before and after.
     private var arrivals: [UInt8]
     private var stamp: Int32 = 0
     private var heap = MinimumHeap()
@@ -90,6 +93,18 @@ final class PathSearch {
                 let next = layer.positions[position - 1], place = point(next)
                 if isInside(place), let price = price(node - 1) { reach(node - 1, entry.cost + along - next + price, 2, place) }
             }
+            if track + 1 < layer.tracks.count {
+                let next = layer.tracks[track + 1], place = layer.isHorizontal ? Point(along, next) : Point(next, along)
+                if isInside(place), let price = price(graph.firstJog + node) {
+                    reach(node + width, entry.cost + (next - across) * prices.jog + price, 5, place)
+                }
+            }
+            if track > 0 {
+                let next = layer.tracks[track - 1], place = layer.isHorizontal ? Point(along, next) : Point(next, along)
+                if isInside(place), let price = price(graph.firstJog + node - width) {
+                    reach(node - width, entry.cost + (across - next) * prices.jog + price, 6, place)
+                }
+            }
             let place = point(along), extensionPrice = extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
             if layer.trackAbove[position] >= 0 {
                 let upper = Int(layer.trackAbove[position]), via = graph.nodeCount + graph.via(above: index, track: track, upperTrack: upper)
@@ -119,7 +134,12 @@ final class PathSearch {
         let arrival = arrivals[node]
         func run() -> Int64 { abs(layer.positions[node - first] - layer.positions[start - first]) }
         while run() < leastRuns[index], arrivals[start] == 1 || arrivals[start] == 2 { start += arrivals[start] == 1 ? -1 : 1 }
-        let missing = leastRuns[index] - run()
+        var missing = leastRuns[index] - run()
+        if arrivals[start] >= 5 {
+            // The metal of a jog counts too.
+            let track = (first - layer.firstNode) / width, other = arrivals[start] == 5 ? track - 1 : track + 1
+            missing -= abs(layer.tracks[track] - layer.tracks[other])
+        }
         guard missing > 0, !(arrivals[start] == 0 && startsInTree) else { return 0 }
         func beyond(_ end: Int, isUpward: Bool) -> Int64 {
             var place = end - first, sum: Int64 = 0
@@ -147,6 +167,12 @@ final class PathSearch {
             case 2:
                 path.elements.append(node)
                 node += 1
+            case 5:
+                node -= width
+                path.elements.append(graph.firstJog + node)
+            case 6:
+                path.elements.append(graph.firstJog + node)
+                node += width
             case 3:
                 let lower = Int(layer.trackBelow[position])
                 path.elements.append(graph.nodeCount + graph.via(above: index - 1, track: lower, upperTrack: track))

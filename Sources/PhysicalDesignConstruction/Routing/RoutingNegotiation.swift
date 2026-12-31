@@ -7,8 +7,8 @@ import PhysicalDesignModel
 final class RoutingNegotiation {
     private struct Pin {
         var accesses: [PinAccess]
-        /// How often each access took part in a conflict.
-        var history: [Int64]
+        /// How often each access took part in a conflict with each of its via masters.
+        var history: [[Int64]]
         var center: Point
     }
 
@@ -56,11 +56,11 @@ final class RoutingNegotiation {
         builder = NetBuilder(die: state.die, graph: graph, rules: rules, vias: vias, assumed: assumed)
         search = PathSearch(graph: graph, vias: assumed.map { vias[$0] }, rules: rules)
         occupancy = TrackOccupancy(graph: graph, vias: assumed.map { vias[$0] }, rules: rules)
-        history = Array(repeating: 0, count: graph.nodeCount + graph.viaCount)
+        history = Array(repeating: 0, count: graph.elementCount)
         let first = graph.layers[0].process, last = graph.layers[graph.layers.count - 1].process
         store = MetalStore(area: state.die, rules: rules, layers: Set(max(0, first - 2)...min(rules.layers.count - 1, last + 2)))
         let pitch = graph.layers.map { $0.tracks.count > 1 ? $0.tracks[1] - $0.tracks[0] : $0.width }.min() ?? 1
-        prices = .init(via: RoutingTrace.value("V", 8) * pitch / 4, conflict: RoutingTrace.value("C", 16) * pitch / 4, history: RoutingTrace.value("H", 4) * pitch / 4)
+        prices = .init(via: RoutingTrace.value("V", 16) * pitch / 4, conflict: RoutingTrace.value("C", 16) * pitch / 4, history: RoutingTrace.value("H", 4) * pitch / 4, jog: RoutingTrace.value("J", 2))
         unit = pitch
         margin = 20 * pitch
         try addFixedMetal(routed: Set(nets))
@@ -176,7 +176,7 @@ final class RoutingNegotiation {
                     throw Refusal(.infeasible, code: "pin_access", subject: state.nets[net].name,
                                   "No track of the selected layers reaches the pin \(name) with a listed via.")
                 }
-                pins.append(Pin(accesses: found, history: Array(repeating: 0, count: found.count), center: Point(center.x / 2, center.y / 2)))
+                pins.append(Pin(accesses: found, history: found.map { Array(repeating: 0, count: max(1, $0.vias.count)) }, center: Point(center.x / 2, center.y / 2)))
             }
             let xs = pins.map(\.center.x), ys = pins.map(\.center.y)
             let extent = (xs.max() ?? 0) - (xs.min() ?? 0) + (ys.max() ?? 0) - (ys.min() ?? 0)
@@ -329,7 +329,7 @@ final class RoutingNegotiation {
             isRaised = true
             if let index = jobs[job].pins[access.terminal].accesses.firstIndex(where: {
                 ($0.layer, $0.track, $0.at, $0.vias.isEmpty) == (access.layer, access.track, access.at, access.vias.isEmpty)
-            }) { jobs[job].pins[access.terminal].history[index] += 1 }
+            }) { jobs[job].pins[access.terminal].history[index][exit.choice] += 1 }
         }
         return isRaised
     }
@@ -346,17 +346,19 @@ final class RoutingNegotiation {
 
     /// Returns the metal of an element on a process layer.
     private func metal(of element: Int, on layer: Int) -> [Rect] {
-        if element < graph.nodeCount {
-            let index = graph.layer(ofNode: element), place = graph.layers[index], width = place.positions.count
-            guard place.process == layer else { return [] }
-            let track = (element - place.firstNode) / width, position = (element - place.firstNode) % width
-            return [graph.metal(index, track: track, from: place.positions[position], to: place.positions[position + 1])]
+        switch graph.element(element) {
+        case .edge(let index, let track, let position):
+            let place = graph.layers[index]
+            return place.process == layer ? [graph.metal(index, track: track, from: place.positions[position], to: place.positions[position + 1])] : []
+        case .jog(let index, let track, let position):
+            let place = graph.layers[index]
+            return place.process == layer ? [graph.crossMetal(index, position: position, from: place.tracks[track], to: place.tracks[track + 1])] : []
+        case .via(let index, _, _):
+            let at = graph.point(ofVia: element - graph.nodeCount), via = vias[builder.assumed[index]]
+            if graph.layers[index].process == layer { return [via.lower.rect.offset(by: at)] }
+            if graph.layers[index + 1].process == layer { return [via.upper.rect.offset(by: at)] }
+            return rules.layerIndex(via.cutLayer) == layer ? via.cuts.map { $0.offset(by: at) } : []
         }
-        let place = graph.place(ofVia: element - graph.nodeCount), at = graph.point(ofVia: element - graph.nodeCount)
-        let via = vias[builder.assumed[place.layer]]
-        if graph.layers[place.layer].process == layer { return [via.lower.rect.offset(by: at)] }
-        if graph.layers[place.layer + 1].process == layer { return [via.upper.rect.offset(by: at)] }
-        return rules.layerIndex(via.cutLayer) == layer ? via.cuts.map { $0.offset(by: at) } : []
     }
 
     private func remove(_ job: Int) {
@@ -394,12 +396,14 @@ final class RoutingNegotiation {
         var doors: [Int: Door] = [:]
         for (index, access) in pin.accesses.enumerated() {
             let point = graph.point(access.layer, track: access.track, at: access.at)
-            var choice = 0, isFree = access.vias.isEmpty
-            for (number, master) in access.vias.enumerated() where !isFree && isViaFree(vias[master], at: point, net: net) {
-                choice = number
-                isFree = true
+            // The master in a conflict is priced like a track, so a neighbor in the way of the others moves in turn.
+            var choice = 0, least = Int64.max
+            for number in pin.history[index].indices where least > 0 {
+                let isFree = access.vias.isEmpty || isViaFree(vias[access.vias[number]], at: point, net: net)
+                let price = pin.history[index][number] * prices.history + (isFree ? 0 : prices.conflict)
+                if price < least { (choice, least) = (number, price) }
             }
-            let base = pin.history[index] * prices.history + (isFree ? 0 : prices.conflict) + (access.isInside ? 0 : prices.via / 4)
+            let base = least + (access.isInside ? 0 : prices.via / 4)
                 + (access.vias.isEmpty ? 0 : prices.via)
             for (position, length) in access.nodes {
                 let layer = graph.layers[access.layer]

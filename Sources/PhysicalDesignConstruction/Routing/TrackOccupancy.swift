@@ -2,7 +2,7 @@ import PhysicalDesignModel
 
 /// The parts of the track graph that metal blocks for other nets.
 ///
-/// An element is an edge of the graph or a via between two layers. Fixed metal gives an element an owner, and
+/// An element is an edge, a via or a jog of the graph. Fixed metal gives an element an owner, and
 /// only that net can use it. Metal of routed nets is counted, so removing it restores the earlier state.
 struct TrackOccupancy {
     static let free: Int32 = -1
@@ -12,7 +12,7 @@ struct TrackOccupancy {
     private let rules: ProcessRules
     /// The via master that the search assumes above each layer.
     let vias: [ViaDefinition]
-    /// Edges come first, then vias.
+    /// The owner of each element of the graph.
     private(set) var owners: [Int32]
     private(set) var counts: [UInt16]
     private let pads: [(lower: Rect, upper: Rect, cuts: [Rect], cutLayer: Int)]
@@ -21,8 +21,8 @@ struct TrackOccupancy {
         self.graph = graph
         self.rules = rules
         self.vias = vias
-        owners = Array(repeating: Self.free, count: graph.nodeCount + graph.viaCount)
-        counts = Array(repeating: 0, count: graph.nodeCount + graph.viaCount)
+        owners = Array(repeating: Self.free, count: graph.elementCount)
+        counts = Array(repeating: 0, count: graph.elementCount)
         pads = vias.map { ($0.lower.rect, $0.upper.rect, $0.cuts, rules.layerIndex($0.cutLayer) ?? -1) }
     }
 
@@ -66,6 +66,13 @@ struct TrackOccupancy {
                     guard first <= last else { return }
                     let base = layer.firstNode + track * layer.positions.count
                     for position in first...last { body(base + position) }
+                }
+                Self.forEach(layer.positions, half: half, rest: rest, along, spacing(layer.width)) { position, reach in
+                    let first = max(0, layer.tracks.firstIndex(atLeast: across.0 - half - reach) - 1)
+                    let last = min(layer.tracks.count - 2, layer.tracks.firstIndex(atLeast: across.1 + half + reach + 1) - 1)
+                    guard first <= last else { return }
+                    let base = graph.firstJog + layer.firstNode + position
+                    for track in first...last { body(base + track * layer.positions.count) }
                 }
                 if index < pads.count { forEachVia(index, pads[index].lower, near: shape.rect, spacing(pads[index].lower.shortSide), body) }
                 if index > 0 { forEachVia(index - 1, pads[index - 1].upper, near: shape.rect, spacing(pads[index - 1].upper.shortSide), body) }

@@ -1,11 +1,12 @@
-"""Measures the wirelength of placed DEF files, independent of PhysicalDesignEngine and the reference tool.
+"""Measures placed and routed DEF files, independent of PhysicalDesignEngine and the reference tool.
 
 Usage: python3 -I measure.py <directory with the LEF files of the process> <DEF>...
 
 The length of a signal net is the half perimeter of the box around its pins. A pin lies at
-the center of the box around its shapes. The result is in database units.
+the center of the box around its shapes. The result is in database units. For a routed file the length of
+the center lines of all signal wires and the number of vias follow. Wires on top of each other count once.
 """
-import pathlib, re, sys
+import collections, pathlib, re, sys
 
 TURN = {"N": lambda x, y, w, h: (x, y), "S": lambda x, y, w, h: (w - x, h - y), "FN": lambda x, y, w, h: (w - x, y), "FS": lambda x, y, w, h: (x, h - y),
         "W": lambda x, y, w, h: (h - y, x), "E": lambda x, y, w, h: (y, w - x), "FW": lambda x, y, w, h: (y, x), "FE": lambda x, y, w, h: (h - y, w - x)}
@@ -65,8 +66,39 @@ def wirelength(path, cells):
         if len(points) > 1: total += max(p[0] for p in points) - min(p[0] for p in points) + max(p[1] for p in points) - min(p[1] for p in points)
     return total, missing
 
+def routing(path):
+    """Returns the wire length of each layer and the number of each via master in the signal nets."""
+    text = path.read_text(); body = re.search(r"^\s*NETS \d+ ;(.*?)^\s*END NETS", text, re.M | re.S)[1]
+    lengths, vias = collections.Counter(), collections.Counter()
+    for net in body.split(";"):
+        if "+ ROUTED" not in net or re.search(r"\+ USE (POWER|GROUND)", net): continue
+        lines, placed = collections.defaultdict(list), set()
+        for part in re.split(r"\bNEW\b", net.split("+ ROUTED", 1)[1].split("+", 1)[0]):
+            # A rectangle is a patch and has no center line.
+            t = re.sub(r"RECT \([^)]*\)|TAPER\b|STYLE \d+", "", part).replace("(", " ( ").replace(")", " ) ").split()
+            layer, at, i = t[0], None, 1
+            while i < len(t):
+                if t[i] == "(":
+                    x, y = t[i + 1], t[i + 2]; new = (at[0] if x == "*" else int(x), at[1] if y == "*" else int(y))
+                    if at and at != new:
+                        axis = 0 if at[1] == new[1] else 1
+                        lines[(layer, axis, at[1 - axis])].append(tuple(sorted((at[axis], new[axis]))))
+                    at = new; i = t.index(")", i) + 1
+                else:
+                    placed.add((t[i], at)); i += 1
+        for (layer, _, _), spans in lines.items():
+            end = None
+            for a, b in sorted(spans):
+                start = a if end is None or a > end else end
+                if b > start: lengths[layer] += b - start
+                end = b if end is None else max(end, b)
+        for name, _ in placed: vias[name] += 1
+    return lengths, vias
+
 if __name__ == "__main__":
     cells = masters(sorted(pathlib.Path(sys.argv[1]).glob("*.lef")))
     for name in sys.argv[2:]:
         total, missing = wirelength(pathlib.Path(name), cells)
         print(f"{name} {total:.0f}" + (f" ({missing} pins without a position)" if missing else ""))
+        lengths, vias = routing(pathlib.Path(name))
+        if vias: print(f"  wires {sum(lengths.values())} {dict(sorted(lengths.items()))}\n  vias {sum(vias.values())} {dict(sorted(vias.items()))}")

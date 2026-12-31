@@ -3,7 +3,8 @@ import PhysicalDesignModel
 /// The tracks of the selected layers and the places at which vias can join them.
 ///
 /// A layer has a node wherever one of its tracks meets a track of a neighboring selected layer.
-/// Edge `n` runs from node `n` to the next node of the track.
+/// Edge `n` runs from node `n` to the next node of the track. A jog joins a node to the same position on the
+/// next track, against the direction of the layer. Elements number the edges first, then the vias, then the jogs.
 struct TrackGraph {
     struct Layer {
         /// The index of the layer in the process rules.
@@ -89,6 +90,33 @@ struct TrackGraph {
             }
         }
         return found.sorted()
+    }
+
+    enum Element {
+        case edge(layer: Int, track: Int, position: Int)
+        case via(layer: Int, track: Int, upperTrack: Int)
+        case jog(layer: Int, track: Int, position: Int)
+    }
+
+    var elementCount: Int { 2 * nodeCount + viaCount }
+    var firstJog: Int { nodeCount + viaCount }
+
+    func element(_ number: Int) -> Element {
+        if number >= nodeCount, number < firstJog {
+            let place = place(ofVia: number - nodeCount)
+            return .via(layer: place.layer, track: place.track, upperTrack: place.upperTrack)
+        }
+        let node = number < nodeCount ? number : number - firstJog
+        let index = layer(ofNode: node), width = layers[index].positions.count, offset = node - layers[index].firstNode
+        return number < nodeCount ? .edge(layer: index, track: offset / width, position: offset % width)
+            : .jog(layer: index, track: offset / width, position: offset % width)
+    }
+
+    /// Returns the metal of a wire that crosses the tracks of its layer.
+    func crossMetal(_ layer: Int, position: Int, from: Int64, to: Int64) -> Rect {
+        let half = layers[layer].width / 2, rest = layers[layer].width - half, along = layers[layer].positions[position]
+        return layers[layer].isHorizontal ? Rect(along - half, from - half, along + rest, to + half)
+            : Rect(from - half, along - half, to + half, along + rest)
     }
 
     func layer(ofNode node: Int) -> Int {
