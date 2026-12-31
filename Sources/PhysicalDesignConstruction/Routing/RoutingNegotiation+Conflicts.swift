@@ -60,11 +60,22 @@ extension RoutingNegotiation {
     /// Returns the price of a place after one more conflict. It grows faster where conflicts repeat.
     func raised(_ price: Int64) -> Int64 { min(price * Self.growthPercent / 100 + unit / 2 + field.prices.conflict * RoutingTrace.step / 100, 65_536 * unit) }
 
-    /// Raises the prices on both sides of each conflict.
+    /// What a net uses at a conflict and has a price of its own.
+    private enum Place: Hashable {
+        case element(Int)
+        case leave(job: Int, pin: Int, access: Int, leave: Int)
+        case master(job: Int, pin: Int, access: Int, choice: Int)
+    }
+
+    /// Raises the prices on both sides of the conflicts of a net.
+    ///
+    /// Several pieces of metal often meet at one place, for example the pads, cuts and wires at a pin. The place still
+    /// has one conflict, so its price rises once.
     func raiseHistory(of job: Int, _ conflicts: [Conflict]) {
+        var raised: Set<Place> = []
         func raise(_ job: Int, _ layer: Int, _ own: Rect, _ region: Rect) {
             // Metal that closes a gap follows from what lies around it.
-            if !raiseHistory(of: job, on: layer, near: region, metal: own) { _ = raiseHistory(of: job, on: layer, near: own.expanded(x: 1, y: 1), metal: own) }
+            if !raiseHistory(of: job, on: layer, near: region, metal: own, &raised) { _ = raiseHistory(of: job, on: layer, near: own.expanded(x: 1, y: 1), metal: own, &raised) }
         }
         for conflict in conflicts {
             raise(job, conflict.layer, conflict.metal, conflict.other.expanded(x: conflict.reach, y: conflict.reach))
@@ -73,9 +84,12 @@ extension RoutingNegotiation {
     }
 
     /// Raises the price of what a net uses inside `region`, and of every access of its pins that would meet it there.
-    func raiseHistory(of job: Int, on layer: Int, near region: Rect, metal own: Rect) -> Bool {
+    private func raiseHistory(of job: Int, on layer: Int, near region: Rect, metal own: Rect, _ places: inout Set<Place>) -> Bool {
         var isRaised = false
-        func raise(_ element: Int) { isRaised = true; field.history[element] = Int32(raised(Int64(field.history[element]))) }
+        func raise(_ element: Int) {
+            isRaised = true
+            if places.insert(.element(element)).inserted { field.history[element] = Int32(raised(Int64(field.history[element]))) }
+        }
         for element in field.occupancy.elements(touching: region, on: layer) where jobs[job].route.elements.contains(element) {
             if field.metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
         }
@@ -90,6 +104,7 @@ extension RoutingNegotiation {
                     isRaised = isRaised || jobs[job].route.exits.contains {
                         $0.access.terminal == number && ($0.access.layer, $0.access.across, $0.access.at) == (access.layer, access.across, access.at) && $0.leave == leave
                     }
+                    guard places.insert(.leave(job: job, pin: number, access: index, leave: choice)).inserted else { continue }
                     jobs[job].pins[number].leaveHistory[index][choice] = raised(pin.leaveHistory[index][choice])
                 }
                 let at = graph.point(access.layer, across: access.across, at: access.at)
@@ -105,6 +120,7 @@ extension RoutingNegotiation {
                     }
                     guard isNear else { continue }
                     isRaised = isRaised || jobs[job].route.exits.contains { $0.access.terminal == number && ($0.access.across, $0.access.at, $0.choice) == (access.across, access.at, choice) }
+                    guard places.insert(.master(job: job, pin: number, access: index, choice: choice)).inserted else { continue }
                     jobs[job].pins[number].history[index][choice] = raised(pin.history[index][choice])
                 }
             }

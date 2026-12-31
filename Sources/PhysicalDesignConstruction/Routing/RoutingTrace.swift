@@ -10,6 +10,8 @@ enum RoutingTrace {
     static let period = Int(ProcessInfo.processInfo.environment["RT_U"] ?? "2") ?? 2
     static let growth = Int64(ProcessInfo.processInfo.environment["RT_G"] ?? "110") ?? 110
     static let initial = Int64(ProcessInfo.processInfo.environment["RT_I"] ?? "4") ?? 4
+    nonisolated(unsafe) static var discarded = 0, batches = 0, kept = 0
+    static let batch = Int64(ProcessInfo.processInfo.environment["RT_B"] ?? "8") ?? 8
     static let weight = Int64(ProcessInfo.processInfo.environment["RT_E"] ?? "105") ?? 105
     static let start = Date()
     static func mark(_ text: String) { write("TIME \(Int(Date().timeIntervalSince(start) * 1000)) \(text)") }

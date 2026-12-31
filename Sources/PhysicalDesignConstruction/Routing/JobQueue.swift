@@ -16,11 +16,13 @@ struct JobQueue {
 
     mutating func append(_ job: Int) { waiting.append(job) }
 
-    /// Returns the next nets, at least one, that share no tile among `places`.
-    mutating func next(_ count: Int, places: (Int) -> [Int]) -> [Int] {
-        var taken: [Int] = [], used: Set<Int> = [], rest: [(job: Int, places: [Int])] = []
+    /// Returns the next nets that share no tile among `places`.
+    ///
+    /// - Parameter present: The tiles of nets that already belong to the group. Without any, at least one net is returned.
+    mutating func next(_ room: Int, weight: (Int) -> Int, besides present: Set<Int> = [], places: (Int) -> [Int]) -> [(job: Int, places: [Int])] {
+        var room = room, taken: [(job: Int, places: [Int])] = [], used = present, rest: [(job: Int, places: [Int])] = []
         for (job, places) in held { take(job, places) }
-        while taken.count < count, rest.count < Self.depth, next < waiting.count {
+        while room > 0, rest.count < Self.depth, next < waiting.count {
             take(waiting[next], places(waiting[next]))
             next += 1
         }
@@ -28,9 +30,10 @@ struct JobQueue {
         return taken
 
         func take(_ job: Int, _ places: [Int]) {
-            guard taken.count < count, used.isDisjoint(with: places) else { return rest.append((job, places)) }
+            guard room > 0, used.isDisjoint(with: places) else { return rest.append((job, places)) }
             used.formUnion(places)
-            taken.append(job)
+            taken.append((job, places))
+            room -= weight(job)
         }
     }
 }

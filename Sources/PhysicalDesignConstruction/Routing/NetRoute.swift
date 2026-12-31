@@ -8,6 +8,9 @@ struct NetRoute {
         var leave: PinAccess.Leave
         /// The place of the used master in the list of the access.
         var choice = 0
+
+        /// Returns the node to which the exit leads.
+        func node(in graph: TrackGraph) -> Int { graph.node(leave.layer, track: leave.track, position: leave.position) }
     }
 
     /// Edges and vias as `TrackOccupancy` numbers them.
