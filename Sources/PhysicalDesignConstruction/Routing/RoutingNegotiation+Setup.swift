@@ -106,7 +106,7 @@ extension RoutingNegotiation {
             }
         }
         guard let center = NetPins.center(of: shapes) else {
-            throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(name()) has no position.")
+            throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(name()) has no position.", nets: [state.nets[net].name])
         }
         let placed = shapes.compactMap { shape in rules.layerIndex(shape.layer).map { (layer: $0, rect: shape.rect) } }
         let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, leaveMetal: leaveMetal, viaPrice: prices.via,
@@ -115,7 +115,7 @@ extension RoutingNegotiation {
         try budget.spend(found.count + 1)
         guard !found.isEmpty else {
             throw Refusal(.infeasible, code: "pin_access", subject: state.nets[net].name,
-                          "No track of the selected layers reaches the pin \(name()) with a listed via.")
+                          "No track of the selected layers reaches the pin \(name()) with a listed via.", nets: [state.nets[net].name])
         }
         let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }
         let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0

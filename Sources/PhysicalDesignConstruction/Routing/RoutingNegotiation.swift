@@ -139,7 +139,6 @@ final class RoutingNegotiation {
         while !changed.isEmpty {
             let open = changed.filter(isOpen)
             changed = try raiseGuards(try negotiate(open, changed: Set(changed)).sorted())
-            RoutingTrace.write("GUARDS \(changed.count)")
             for job in changed { try reroute(job) }
         }
     }
@@ -155,33 +154,6 @@ final class RoutingNegotiation {
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
             guard idle < RoutingTrace.value("I", 40) else {
-                for job in open.prefix(Int(RoutingTrace.value("P", 60))) {
-                    let owner = jobs[job]
-                    for pin in owner.pins.indices {
-                        RoutingTrace.write("PIN \(state.nets[owner.net].name) \(state.nets[owner.net].terminals[pin])")
-                        for (index, access) in owner.pins[pin].accesses.enumerated() {
-                            let at = graph.point(access.layer, across: access.across, at: access.at)
-                            let used = owner.route.exits.contains { $0.access.terminal == pin && $0.access.across == access.across && $0.access.at == access.at && $0.access.layer == access.layer }
-                            RoutingTrace.write("  ACCESS \(access.layer) \(at.x) \(at.y) nodes \(access.leaves) history \(owner.pins[pin].history[index]) \(used ? "USED" : "")")
-                        }
-                    }
-                    for element in owner.route.elements.sorted() where RoutingTrace.value("E", 0) > 0 {
-                        RoutingTrace.write("  ELEMENT \(state.nets[owner.net].name) \(graph.element(element)) owner \(occupancy.owners[element]) count \(occupancy.counts[element]) history \(history[element])")
-                    }
-                    RoutingTrace.write("  PRICES \(prices)")
-                    remove(job)
-                    for pin in jobs[job].pins where RoutingTrace.value("E", 0) > 0 {
-                        for (node, door) in doors(pin, net: Int32(jobs[job].net), prices).sorted(by: { $0.key < $1.key }) {
-                            let place = graph.element(node)
-                            func about(_ element: Int) -> String { "\(occupancy.owners[element])/\(occupancy.counts[element])/\(history[element])" }
-                            RoutingTrace.write("  DOOR \(state.nets[jobs[job].net].name) at \(door.exit.access.at) track \(door.exit.access.across) choice \(door.exit.choice) \(place) cost \(door.cost) edges \(about(node - 1)) \(about(node)) jogs \(about(graph.firstJog + node)) \(about(graph.firstJog + node - graph.layers[0].positions.count))")
-                        }
-                    }
-                    for (layer, shape) in jobs[job].metal.shapes { occupancy.add(shape, on: layer, by: 1); jobs[job].numbers.append((layer, store.insert(shape, on: layer))) }
-                    for conflict in conflicts(of: job).prefix(3) {
-                        RoutingTrace.write("OPEN \(state.nets[jobs[job].net].name) \(rules.layers[conflict.layer].name) \(conflict.region) other \(conflict.net.map { state.nets[jobs[$0].net].name } ?? "fixed/self") faults \(jobs[job].metal.faults.count)")
-                    }
-                }
                 throw failure(open)
             }
             prices.conflict = min(prices.conflict * RoutingTrace.value("G", 110) / 100, RoutingTrace.value("M", 256) * unit / 4)
@@ -214,15 +186,22 @@ final class RoutingNegotiation {
     private func shorten(_ job: Int) throws {
         guard jobs[job].relief < 40 else {
             throw Refusal(.infeasible, code: "detour", subject: state.nets[jobs[job].net].name,
-                          "The net exceeds the spanning tree of its pins by more than \(maximumDetour) also on the shortest way past the fixed metal.")
+                          "The net exceeds the spanning tree of its pins by more than \(maximumDetour) also on the shortest way past the fixed metal.", nets: [state.nets[jobs[job].net].name])
         }
         jobs[job].relief += 1
     }
 
+    /// Returns the refusal that names the open nets and the tiles in which they found no free track.
     private func failure(_ open: [Int]) -> Refusal {
-        let names = open.prefix(8).map { state.nets[jobs[$0].net].name }.sorted().joined(separator: ", ")
-        return Refusal(.infeasible, code: "unresolved_conflicts", subject: "routing",
-                       "\(open.count) nets still conflict after no round improved the result: \(names).")
+        let names = open.map { state.nets[jobs[$0].net].name }.sorted()
+        var tiles: Set<LayerRect> = []
+        for job in open {
+            for conflict in conflicts(of: job) {
+                self.tiles.tiles.forEachTile(overlapping: conflict.region) { tile, _ in tiles.insert(LayerRect(rules.layers[conflict.layer].name, self.tiles.tiles.rect(column: tile % self.tiles.tiles.columns, line: tile / self.tiles.tiles.columns))) }
+            }
+        }
+        return Refusal(.unresolved, code: "unresolved_conflicts", subject: "routing",
+                       "\(names.count) nets still conflict after no round improved the result.", nets: names, tiles: tiles.sorted())
     }
 
     func results() -> [(net: Int, metal: NetMetal)] { jobs.map { ($0.net, $0.metal) } }
@@ -275,20 +254,9 @@ final class RoutingNegotiation {
                 if window.contains(state.die) { break }
                 window = window.expanded(x: 4 * margin + window.width, y: 4 * margin + window.height)
             }
-            if path == nil {
-                for number in [near, pin] {
-                    let place = jobs[job].pins[number]
-                    RoutingTrace.write("PIN \(state.nets[jobs[job].net].terminals[number]) center \(place.center) accesses \(place.accesses.count)")
-                    for (node, door) in doors(place, net: net, prices).sorted(by: { $0.key < $1.key }) {
-                        let element = graph.element(node)
-                        func about(_ element: Int) -> String { "\(occupancy.owners[element])/\(occupancy.counts[element])/\(history[element])" }
-                        RoutingTrace.write("  DOOR \(door.exit.access.layer) \(door.exit.access.across) \(door.exit.access.at) leave \(door.exit.leave) \(element) edges \(about(node - 1)) \(about(node))")
-                    }
-                }
-            }
             guard let path, let start = path.nodes.first, let end = path.nodes.last, let door = targets[end] else {
                 throw Refusal(.infeasible, code: "unreachable_pin", subject: state.nets[jobs[job].net].name,
-                              "Fixed metal separates pin \(state.nets[jobs[job].net].terminals[pin]) from the rest of the net on the selected layers.")
+                              "Fixed metal separates pin \(state.nets[jobs[job].net].terminals[pin]) from the rest of the net on the selected layers.", nets: [state.nets[jobs[job].net].name])
             }
             if tree.isEmpty, let door = first[start] { route.exits.append(door.exit) }
             route.exits.append(door.exit)

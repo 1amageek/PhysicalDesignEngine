@@ -15,7 +15,6 @@ extension RoutingNegotiation {
             try budget.spend(jobs[job].metal.shapes.count + 1)
             var isChanged = false
             for violation in check.violations(jobs[job].terminals, jobs[job].metal.shapes) {
-                RoutingTrace.write("ANT \(state.nets[jobs[job].net].name) terminal \(violation.terminal) layer \(rules.layers[violation.layer].name) guards \(jobs[job].guards) length \(jobs[job].length)")
                 let last = jobs[job].guards[violation.terminal], level = max(violation.layer, (last ?? -1) + 1)
                 if level < top {
                     jobs[job].guards[violation.terminal] = level

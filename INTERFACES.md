@@ -186,7 +186,7 @@ lose their orientation in that format only.
 | `checks` | Outcomes as below, also when one of them blocks the operation |
 | `measurements` | `name`, optional `subject`, `unit`, `value` |
 | `valueOrigins` | `field` and `source` of each value that a process source supplied |
-| `refusal` | `reason`, `code`, `subject`, `message`. `suggestedActions` corrects one input field and is empty for every other reason |
+| `refusal` | `reason`, `code`, `subject`, `message`. `suggestedActions` corrects one input field and is empty for every other reason. `nets` and `tiles` name the unconnected nets of a routing and, with layer and rectangle, the tiles in which they found no free track. Both are empty for other operations |
 | `failure` | `code`, `message` |
 
 | Refusal reason | Meaning |
@@ -196,6 +196,7 @@ lose their orientation in that format only.
 | `unsupportedOperation` | The operation has no conforming implementation |
 | `violatedCheck` | A required check is violated or was not evaluated. A violation is named first, because it can be the cause of a missing evaluation |
 | `infeasible` | No solution exists for the supplied values |
+| `unresolved` | The search ended without a solution. It is no proof that none exists |
 | `exhaustedLimit` | A limit ended the work |
 
 `failed` can be repeated with the same request. With `unknown` publication the repetition

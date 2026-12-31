@@ -3,7 +3,8 @@ public struct Refusal: Error, Sendable, Hashable, Codable {
     /// Why no revision exists.
     public enum Reason: String, Sendable, Hashable, Codable {
         case inputContract, unsupportedStatement, unsupportedOperation
-        case violatedCheck, infeasible, exhaustedLimit
+        /// `unresolved` states that the search found no solution. It is no proof that none exists.
+        case violatedCheck, infeasible, unresolved, exhaustedLimit
     }
 
     public var reason: Reason
@@ -15,13 +16,19 @@ public struct Refusal: Error, Sendable, Hashable, Codable {
     public var subject: String
     /// The correction of the named input field. It is present only for `inputContract`.
     public var suggestedActions: [String]
+    /// The nets that have no legal connection when a routing ends, in name order.
+    public var nets: [String]
+    /// The tiles in which these nets found no free track, with their layers.
+    public var tiles: [LayerRect]
 
-    public init(_ reason: Reason, code: String, subject: String, _ message: String) {
+    public init(_ reason: Reason, code: String, subject: String, _ message: String, nets: [String] = [], tiles: [LayerRect] = []) {
         self.reason = reason
         self.code = code
         self.message = message
         self.subject = subject
         suggestedActions = []
+        self.nets = nets
+        self.tiles = tiles
     }
 
     /// Creates a violation of the input contract with the correction that satisfies it.
