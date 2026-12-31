@@ -242,6 +242,7 @@ struct NetBuilder {
             metal.patches += additions.map { LayerRect(rule.name, $0) }
         }
         for gap in Self.gaps(own, pins: pins, rule: rule) { metal.faults.append((layer, gap.region)) }
+        for neck in Self.necks(own, pins: pins, rule: rule) { metal.faults.append((layer, neck)) }
         for patch in own[group.count...] where meetsFixed(patch, net, layer, store) { metal.faults.append((layer, patch)) }
         let pieces = LocalMetal(own + pins).maximalRects
         for piece in pieces where own.contains(where: { $0.overlaps(piece) }) {
@@ -269,17 +270,28 @@ struct NetBuilder {
         return found
     }
 
-    /// Returns metal that closes the gaps of a group.
+    /// Returns the parts of the metal that are narrower than the layer allows.
+    private static func necks(_ own: [Rect], pins: [Rect], rule: ProcessRules.Layer) -> [Rect] {
+        let pieces = LocalMetal(own + pins).maximalRects
+        return pieces.filter { piece in
+            guard piece.shortSide < rule.minimumWidth, own.contains(where: { $0.overlaps(piece) }) else { return false }
+            return RectCover.width(across: piece, in: pieces.filter { $0.touches(piece) }).map { $0 < rule.minimumWidth } ?? false
+        }
+    }
+
+    /// Returns metal that closes the gaps of a group and widens its necks.
     private static func fillers(_ own: [Rect], pins: [Rect], rule: ProcessRules.Layer, grid: Int64) -> [Rect] {
         var found: Set<Rect> = []
+        /// Returns what each side lacks for the least width.
+        func side(_ present: Int64) -> Int64 { (max(0, rule.minimumWidth - present) + 2 * grid - 1) / (2 * grid) * grid }
         for gap in gaps(own, pins: pins, rule: rule) {
             // The filler covers the space and is at least as wide as a wire.
-            func side(_ present: Int64) -> Int64 { (max(0, rule.minimumWidth - present) + 2 * grid - 1) / (2 * grid) * grid }
             let region = gap.region, x = side(region.width), y = side(region.height)
             let isAcross = gap.first.gap(to: gap.second).x > 0, isAlong = gap.first.gap(to: gap.second).y > 0
             found.insert(region.expanded(x: isAlong && !isAcross ? x : isAcross && isAlong ? rule.minimumWidth : 0,
                                          y: isAcross && !isAlong ? y : isAcross && isAlong ? rule.minimumWidth : 0))
         }
+        for neck in necks(own, pins: pins, rule: rule) { found.insert(neck.expanded(x: side(neck.width), y: side(neck.height))) }
         let all = own + pins + found
         for hole in LocalMetal(all).holes where hole.area < rule.minimumEnclosedArea ?? 0 { found.insert(hole.box) }
         return found.sorted()

@@ -320,7 +320,7 @@ final class RoutingNegotiation {
     }
 
     /// Returns the price of a place after one more conflict. It grows faster where conflicts repeat.
-    private func raised(_ price: Int64) -> Int64 { min(price * RoutingTrace.value("K", 130) / 100 + RoutingTrace.value("H", 4) * unit / 4, 1_000_000 * unit) }
+    private func raised(_ price: Int64) -> Int64 { min(price * RoutingTrace.value("K", 110) / 100 + RoutingTrace.value("H", 2) * unit / 4, 1_000_000 * unit) }
 
     /// Raises the prices on both sides of each conflict.
     private func raiseHistory(of job: Int, _ conflicts: [Conflict]) {

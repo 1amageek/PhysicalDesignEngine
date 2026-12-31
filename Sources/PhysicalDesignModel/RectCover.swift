@@ -61,4 +61,42 @@ public enum RectCover {
         return (isRising ? [[left, top], [bottom, right]] : [[left, bottom], [top, right]])
             .contains { path in path.allSatisfy { contains($0, in: metal) } }
     }
+
+    /// Returns the smallest distance through a maximal rectangle between two opposite edges of its metal, rounded down.
+    ///
+    /// Edges that do not face each other are measured between their ends. Any two edges that are
+    /// closer than a limit bound a maximal rectangle that is narrower than the limit.
+    public static func width(across rect: Rect, in metal: [Rect]) -> Int64? {
+        /// The parts of a side with no metal behind them.
+        func edges(_ low: Int64, _ high: Int64, _ behind: [(Int64, Int64)]) -> [(low: Int64, high: Int64)] {
+            var result: [(low: Int64, high: Int64)] = [], start = low
+            for part in behind.sorted(by: { $0 < $1 }) where part.1 > start {
+                if part.0 > start { result.append((start, min(part.0, high))) }
+                start = max(start, part.1)
+                if start >= high { return result }
+            }
+            result.append((start, high))
+            return result
+        }
+        func distance(_ extent: Int64, _ first: [(low: Int64, high: Int64)], _ second: [(low: Int64, high: Int64)]) -> Int64? {
+            var best: Int64?
+            for one in first {
+                for other in second {
+                    let offset = max(0, one.low - other.high, other.low - one.high)
+                    best = min(best ?? .max, extent * extent + offset * offset)
+                }
+            }
+            return best
+        }
+        let across = metal.filter { $0.y0 < rect.y1 && $0.y1 > rect.y0 }, along = metal.filter { $0.x0 < rect.x1 && $0.x1 > rect.x0 }
+        let horizontal = distance(rect.width, edges(rect.y0, rect.y1, across.filter { $0.x0 < rect.x0 && $0.x1 >= rect.x0 }.map { ($0.y0, $0.y1) }),
+                                  edges(rect.y0, rect.y1, across.filter { $0.x0 <= rect.x1 && $0.x1 > rect.x1 }.map { ($0.y0, $0.y1) }))
+        let vertical = distance(rect.height, edges(rect.x0, rect.x1, along.filter { $0.y0 < rect.y0 && $0.y1 >= rect.y0 }.map { ($0.x0, $0.x1) }),
+                                edges(rect.x0, rect.x1, along.filter { $0.y0 <= rect.y1 && $0.y1 > rect.y1 }.map { ($0.x0, $0.x1) }))
+        guard let square = [horizontal, vertical].compactMap({ $0 }).min() else { return nil }
+        var root = Int64(Double(square).squareRoot())
+        while root * root > square { root -= 1 }
+        while (root + 1) * (root + 1) <= square { root += 1 }
+        return root
+    }
 }
