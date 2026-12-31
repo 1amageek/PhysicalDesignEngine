@@ -58,7 +58,23 @@ extension RoutingNegotiation {
     }
 
     /// Returns the price of a place after one more conflict. It grows faster where conflicts repeat.
-    func raised(_ price: Int64) -> Int64 { min(price * Self.growthPercent / 100 + unit * RoutingTrace.base / 100 + field.prices.conflict * RoutingTrace.step / 100, 65_536 * unit) }
+    func raised(_ price: Int64) -> Int64 { min(price * Self.growthPercent / 100 + unit / 2 + field.prices.conflict / 5, 65_536 * unit) }
+
+    /// Lowers the prices of all earlier conflicts.
+    ///
+    /// While the conflicts decrease, the places of those that are solved would otherwise keep nets on longer ways.
+    func fadeHistory() {
+        for index in field.history.indices where field.history[index] > 0 { field.history[index] = Int32(Int64(field.history[index]) * Self.fadePercent / 100) }
+        func fade(_ prices: inout [[Int64]]) {
+            for index in prices.indices { for choice in prices[index].indices { prices[index][choice] = prices[index][choice] * Self.fadePercent / 100 } }
+        }
+        for job in jobs.indices {
+            for pin in jobs[job].pins.indices {
+                fade(&jobs[job].pins[pin].history)
+                fade(&jobs[job].pins[pin].leaveHistory)
+            }
+        }
+    }
 
     /// What a net uses at a conflict and has a price of its own.
     private enum Place: Hashable {

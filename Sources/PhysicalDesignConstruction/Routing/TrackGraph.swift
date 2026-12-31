@@ -111,17 +111,6 @@ struct TrackGraph {
             : .jog(layer: index, track: offset / width, position: offset % width)
     }
 
-    /// Returns the nodes that an element joins.
-    func ends(of number: Int) -> (Int, Int) {
-        switch element(number) {
-        case .edge: return (number, number + 1)
-        case .jog(let index, _, _): return (number - firstJog, number - firstJog + layers[index].positions.count)
-        case .via(let index, let track, let upperTrack):
-            return (node(index, track: track, position: Int(layers[index].positionOfAbove[upperTrack])),
-                    node(index + 1, track: upperTrack, position: Int(layers[index + 1].positionOfBelow[track])))
-        }
-    }
-
     /// Returns the metal of a wire that crosses the tracks of its layer.
     func crossMetal(_ layer: Int, at along: Int64, from: Int64, to: Int64) -> Rect {
         let half = layers[layer].width / 2, rest = layers[layer].width - half

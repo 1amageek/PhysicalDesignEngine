@@ -32,8 +32,6 @@ struct RoutingField: Sendable {
         let emphasis: Int
         let guarded: Set<Int>
         let avoidsTop: Bool
-        /// The connections that keep their place.
-        let kept: NetRoute
     }
 
     /// The memory that one search uses at a time.
@@ -71,42 +69,26 @@ struct RoutingField: Sendable {
 
     private func route(_ request: Request, in workspace: inout Workspace, meter: inout ExecutionBudget.Meter) throws -> NetRoute {
         let net = request.net, urgency = request.urgency, margin = margin << Int64(urgency)
-        let parts = request.kept.parts(in: graph)
-        var route = request.kept, tree: [Int] = [], isInTree: Set<Int> = [], isJoined = parts.nodes.map { _ in false }, partOfNode: [Int: Int] = [:]
-        for (part, nodes) in parts.nodes.enumerated() { for node in nodes { partOfNode[node] = part } }
-        func join(_ part: Int) {
-            isJoined[part] = true
-            for node in parts.nodes[part] where isInTree.insert(node).inserted { tree.append(node) }
-        }
+        var route = NetRoute(), tree: [Int] = [], isInTree: Set<Int> = []
         var prices = prices
         // It also accepts a longer way for each conflict that it avoids. Prices keep their proportions among each other.
         prices.relief = request.relief - request.emphasis
         prices.guarded = request.guarded
         prices.guardPrice = 4096 * unit
         prices.topFactor = request.avoidsTop ? 8 : 0
-        var first: [Int: Door] = [:]
-        if let part = parts.partOfPin[request.order[0].pin] { join(part) } else { first = doors(request.pins[request.order[0].pin], net: net, prices) }
-        var next = 1
-        while next < request.order.count {
-            let pin = request.order[next]
-            if let part = parts.partOfPin[pin.pin], isJoined[part] {
-                next += 1
-                continue
-            }
-            let targets = parts.partOfPin[pin.pin] == nil ? doors(request.pins[pin.pin], net: net, prices) : [:]
-            var window = box(request.pins[pin.pin]).union(box(request.pins[pin.near])).expanded(x: margin, y: margin)
-            var path: PathSearch.Path?, isBounded = RoutingTrace.reach >= 0
+        let first = doors(request.pins[request.order[0].pin], net: net, prices)
+        for join in request.order.dropFirst() {
+            let targets = doors(request.pins[join.pin], net: net, prices)
+            var window = box(request.pins[join.pin]).union(box(request.pins[join.near])).expanded(x: margin, y: margin)
+            var path: PathSearch.Path?, isBounded = true
             while path == nil {
                 let starts = tree.isEmpty ? first.map { ($0.key, $0.value.cost) }.sorted { $0 < $1 } : tree.filter { isInside(window, $0) }.map { ($0, 0) }
-                // A path ends at the first part that it meets.
-                var ends = targets.mapValues(\.cost)
-                for (part, nodes) in parts.nodes.enumerated() where !isJoined[part] { for node in nodes where isInside(window, node) { ends[node] = 0 } }
                 // A search over the whole window of a long connection would visit its area instead of its length.
                 let corridor = !isBounded ? nil : try workspace.corridors.corridor(
-                    from: starts.map { graph.point(ofNode: $0.0) }, to: ends.keys.map { graph.point(ofNode: $0) }, window: window,
-                    reach: Int(RoutingTrace.reach + 1) << urgency - 1, tiles: tiles, viaPrice: prices.via, meter: &meter)
+                    from: starts.map { graph.point(ofNode: $0.0) }, to: targets.keys.map { graph.point(ofNode: $0) }, window: window,
+                    reach: 1 << urgency - 1, tiles: tiles, viaPrice: prices.via, meter: &meter)
                 path = try workspace.search.path(
-                    net: net, from: starts.map { (node: $0.0, cost: $0.1) }, to: ends, window: corridor == nil ? window : die, corridor: corridor,
+                    net: net, from: starts.map { (node: $0.0, cost: $0.1) }, to: targets.mapValues(\.cost), window: corridor == nil ? window : die, corridor: corridor,
                     prices: prices, startsInTree: !tree.isEmpty, occupancy: occupancy, history: history, tiles: tiles, meter: &meter)
                 if path == nil, corridor != nil {
                     isBounded = false
@@ -115,16 +97,11 @@ struct RoutingField: Sendable {
                 if window.contains(die) { break }
                 window = window.expanded(x: 4 * margin + window.width, y: 4 * margin + window.height)
             }
-            guard let path, let start = path.nodes.first, let end = path.nodes.last else { throw Unreachable(pin: pin.pin) }
+            guard let path, let start = path.nodes.first, let end = path.nodes.last, let door = targets[end] else { throw Unreachable(pin: join.pin) }
             if tree.isEmpty, let door = first[start] { route.exits.append(door.exit) }
+            route.exits.append(door.exit)
             route.elements.formUnion(path.elements)
             for node in path.nodes where isInTree.insert(node).inserted { tree.append(node) }
-            if let part = partOfNode[end], !isJoined[part] {
-                join(part)
-            } else if let door = targets[end] {
-                route.exits.append(door.exit)
-                next += 1
-            }
         }
         return route
     }

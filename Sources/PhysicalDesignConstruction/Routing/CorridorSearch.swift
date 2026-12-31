@@ -29,16 +29,15 @@ struct CorridorSearch {
     /// Returns the tiles around the cheapest way between two sets of places.
     ///
     /// - Parameters:
-    ///   - window: The area that the way cannot leave.
+    ///   - window: The area that a search without a corridor would visit. The way can leave it.
     ///   - reach: How many tiles beside the way belong to the corridor.
     /// - Returns: The corridor, or `nil` when it would not make the window much smaller.
     mutating func corridor(from starts: [Point], to targets: [Point], window: Rect, reach: Int, tiles: TileUse, viaPrice: Int64,
                            meter: inout ExecutionBudget.Meter) throws -> Corridor? {
         let grid = tiles.tiles, count = grid.count
-        var columns = grid.column(at: window.x0)...grid.column(at: window.x1), lines = grid.line(at: window.y0)...grid.line(at: window.y1)
+        let width = grid.column(at: window.x1) - grid.column(at: window.x0) + 1, height = grid.line(at: window.y1) - grid.line(at: window.y0) + 1
         // The way crosses at least this many tiles, each with its neighbors.
-        guard !starts.isEmpty, !targets.isEmpty, columns.count * lines.count > 2 * (2 * reach + 1) * max(columns.count, lines.count) else { return nil }
-        if RoutingTrace.isWide { (columns, lines) = (0...grid.columns - 1, 0...grid.lines - 1) }
+        guard !starts.isEmpty, !targets.isEmpty, width * height > 2 * (2 * reach + 1) * max(width, height) else { return nil }
         func tile(_ point: Point) -> (column: Int, line: Int) { (grid.column(at: point.x), grid.line(at: point.y)) }
         let ends = targets.map(tile), goal = Set(ends.map { $0.line * grid.columns + $0.column })
         let low = (column: ends.map(\.column).min() ?? 0, line: ends.map(\.line).min() ?? 0), high = (column: ends.map(\.column).max() ?? 0, line: ends.map(\.line).max() ?? 0)
@@ -59,7 +58,7 @@ struct CorridorSearch {
             if goal.contains(place) { end = node; break }
             let cost = costs[node]
             func step(_ column: Int, _ line: Int) {
-                guard columns.contains(column), lines.contains(line) else { return }
+                guard (0..<grid.columns).contains(column), (0..<grid.lines).contains(line) else { return }
                 enter(layer, column, line, cost + tiles.price(layer, from: place, to: line * grid.columns + column), from: Int32(node))
             }
             if tiles.layers[layer].isHorizontal {

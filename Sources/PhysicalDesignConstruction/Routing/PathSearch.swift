@@ -129,7 +129,8 @@ struct PathSearch {
             let x = max(0, goal.x0 - point.x, point.x - goal.x1), y = max(0, goal.y0 - point.y, point.y - goal.y1)
             let across = layers[layer].isHorizontal ? y : x
             let least = across == 0 ? straight[layer] : min(bent[layer], straight[layer] + (prices.jog - 1) * across)
-            let rest = (x + y + least) * RoutingTrace.weight / 100
+            // A slightly larger estimate visits far fewer nodes. The path costs at most 5% more than the cheapest one.
+            let rest = (x + y + least) * 105 / 100
             queue.push(.init(total: cost + rest, rest: rest, node: Int32(node)))
             places[node].isOpen = true
         }

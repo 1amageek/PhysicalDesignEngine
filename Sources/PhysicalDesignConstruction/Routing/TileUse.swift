@@ -85,13 +85,17 @@ struct TileUse {
         return layer.isHorizontal ? across * tiles.columns + along : along * tiles.columns + across
     }
 
+    /// The part of the limit of a tile from which wires in it cost more.
+    private static let crowdedPercent: Int64 = 60
+
+    /// Returns the extra price of a length in a tile. It doubles the length at the limit and rises steeply beyond it.
     private func rate(_ index: Int, _ tile: Int) -> Int32 {
-        let limit = layers[index].limits[tile], used = use[index][tile] * 100, start = limit * RoutingTrace.crowdStart
+        let limit = layers[index].limits[tile], used = use[index][tile] * 100, start = limit * Self.crowdedPercent
         let largest = 64 * Self.rateUnit
         guard limit > 0 else { return Int32(largest) }
         guard used > start else { return 0 }
-        let filling = (min(used, 100 * limit) - start) * RoutingTrace.crowdSlope * Self.rateUnit / ((100 - RoutingTrace.crowdStart) * 100 * limit)
-        return Int32(min(largest, filling + max(0, used - 100 * limit) * RoutingTrace.overSlope * Self.rateUnit / (100 * limit)))
+        let filling = (min(used, 100 * limit) - start) * Self.rateUnit / ((100 - Self.crowdedPercent) * limit)
+        return Int32(min(largest, filling + max(0, used - 100 * limit) * 64 * Self.rateUnit / (100 * limit)))
     }
 
     /// Returns whether another wire on an edge of a track would exceed the limit of its tile.
