@@ -63,7 +63,7 @@ several input violations, no single action is added.
 
 | In scope | Owner outside this package |
 |---|---|
-| Gate-level floorplan, power grid, macros, placement, clock tree, routing, ECO, repair and fill | Device-level and custom cell layout: semiconductor-layout |
+| Gate-level floorplan with macro poses that the caller states, power grid, placement of cells, clock tree, routing, ECO and fill | Device-level and custom cell layout: semiconductor-layout |
 | Construction checks against the rules in the process sources | Signoff DRC and LVS verdicts: DRCEngine, LVSEngine |
 | Measurements needed to drive construction | Timing and extraction algorithms: TimingEngine, PEXEngine. IR, EM, ESD and latch-up: ElectricalSignoffEngine |
 | Projection of physical state to DEF, OASIS and GDSII | Byte codecs: swift-mask-data. Release stream packaging, validation and authorization: ReleaseEngine, which can take the exported stream as its source |
@@ -104,9 +104,9 @@ of the operation with its scope, rule source, checked object count and one outco
 | PD-07 | A **required** check must be `satisfied` or `notApplicable`, or no revision is published. A **measured** check is reported with any outcome. The caller can promote a measured check to required and cannot demote or disable a required one. |
 | PD-08 | Checks are computed from the encoded candidate bytes and the process sources by a module that does not depend on any constructor. It reuses no occupancy, count or success flag of construction. It may use DRCEngine kernels, which are then not independent evidence. |
 | PD-09 | Every statement in the selected process sources is classified as evaluated, irrelevant to physical construction, or unsupported. An unsupported statement that governs an object in the candidate refuses the operation. Statements are never dropped silently. |
-| PD-10 | The package never changes logic. It can insert only non-inverting buffers and physical-only cells, and records each with its reason and the net or row it belongs to. Contracting those buffers and removing those cells reproduces the mapped design exactly. Every other change of instance, master or connection arrives as a new mapped design that the caller supplies, as in PD-26. |
+| PD-10 | The package never changes logic. It can insert only non-inverting buffers and physical-only cells, and records each with its reason and the net or row it belongs to. A physical-only cell has no signal pin, except a protection cell, whose single signal pin joins one net and drives nothing. Contracting those buffers and removing those cells with their pins reproduces the mapped design exactly. Every other change of instance, master or connection arrives as a new mapped design that the caller supplies, as in PD-26. |
 | PD-11 | There is no aggregate geometry, timing or production claim. `completed` means only that a revision was committed and its required checks hold. |
-| PD-12 | When a signal pin moves, disappears or changes net, the wires, patches, vias and guides of its net are removed, unless the request reroutes that net. The diff lists them and the net becomes `unrouted`. Supply shapes are kept; the common checks decide whether they are still legal and connected. Checks and measurements belong to one revision and are never carried to another. |
+| PD-12 | A result never outlives what it was built on. When a signal pin moves, disappears or changes net, the wires, patches and vias of its net are removed, unless the request routes that net; the net is then `unrouted`. When an operation other than `fill` changes a cell or metal, all recorded fill is removed. The diff lists both. Supply shapes are kept; the common checks decide whether they are still legal and connected. Checks and measurements belong to one revision and are never carried to another. |
 
 Checks common to every published revision, all required:
 
@@ -114,15 +114,42 @@ Checks common to every published revision, all required:
 |---|---|
 | Structure | Identities, references, units, coordinate range, manufacturing grid |
 | Design correspondence | PD-03 and PD-10 |
-| Containment | Every object of the state inside its declared outline: rows and cells in the core; every other object, including the metal and cuts of vias, guides, supply sources, tracks, regions and blockages, in the die. A cell that a region names lies inside it, and no other cell overlaps the region |
+| Containment | Every object of the state inside its declared outline: rows and cells in the core; every other object, including the metal and cuts of vias, supply sources, tracks, regions and blockages, in the die. A cell that a region names lies inside it, and no other cell overlaps the region |
 | Cell legality | Placed cells: site, row, orientation, symmetry, overlap, blockage, fixed state. A `placement` leaves no movable object without a place |
 | Conductor rules | Present wires, vias, power shapes and fill: width, spacing, area, enclosure, cut, step and direction rules of the process sources, against all other metal, pins, obstructions and the cuts that cell abstracts state. Shapes conduct into each other only through a common edge or area |
 | Shorts | No two nets share or touch metal, including supply nets, pins, obstructions and fill |
-| Net state | The recorded state of every signal net equals the state computed from its shapes and guides: `unrouted`, `guided`, `partial` or `connected`. Any state can be published unless the operation requires a specific one |
+| Net state | The recorded state of every signal net equals the state computed from its shapes: `unrouted`, `partial` or `connected`. Any state can be published unless the operation requires a specific one |
 | Supply connection | Where a domain has a grid, every grid shape and every supply pin of a placed cell is connected through metal to the declared source of its net |
 | Preservation | Objects outside the operation's stated scope are identical to the base revision |
 
 ### Operations
+
+One implementation is built in layers. Each operation owns one layer and reads only the layers before
+it, so no operation can invalidate what it was built on.
+
+```mermaid
+flowchart LR
+  floorplan --> powerGrid --> placement --> clockTree --> routing --> fill
+```
+
+| Operation | Writes | Keeps |
+|---|---|---|
+| `floorplan` | Die, rows, tracks, ports, macros, regions, blockages, tap and end-cap cells | It has no base |
+| `powerGrid` | Supply shapes, in place of an earlier grid | Everything else |
+| `placement` | Poses of movable cells | Frame, macros, supply, fixed cells |
+| `clockTree` | Clock buffers and clock wires, in place of an earlier tree | Everything else, except cells displaced within the stated distance |
+| `routing` | Wires of the selected nets in place of earlier ones, protection cells | Everything else |
+| `fill` | Fill cells and fill metal | Everything else |
+| `eco` | Exactly the listed edits, and cells displaced within the stated distance | Everything else |
+
+PD-12 removes wires and fill that lost their premise. `check`, `import` and `export` change no revision
+that exists. A macro has one owner: the caller states its pose in `floorplan`, because rows, taps and
+supply depend on it. Every other operation treats a macro as an obstacle, also when an imported one is not
+fixed. The caller compares macro poses by running `floorplan`, `powerGrid` and `placement` for each and reading
+the measurements.
+
+An operation exists only when it has a required result of its own. A change that the caller already
+knows is an edit of `eco`. A property that every wire needs is a rule of `routing`.
 
 Each operation adds these checks. "Measured" values are always reported.
 
@@ -130,18 +157,16 @@ Each operation adds these checks. "Measured" values are always reported.
 |---|---|---|---|---|
 | PD-20 | `floorplan` | Die and core shape or utilization with aspect ratio, sites, tracks when the technology does not define them, macro poses, regions for macros and hierarchy, port positions or edge regions, blockages, tap and end-cap masters with their distance rule | All mapped instances exist; rows, tracks, ports, macros and physical-only cells are legal, also next to blockages and regions; tap distance holds for every point of a row that a cell can cover | Core area, utilization |
 | PD-21 | `powerGrid` | Domains, supply nets and their sources, and for each grid part its layers, width, pitch, offset and via arrays | Every requested grid part exists and is connected to its declared source; domains are isolated | Shape and via counts, metal use per layer |
-| PD-22 | `placement` | Movable cells and macros, density limit with its tile, objective weights for wirelength, congestion and timing, routing capacity of each layer, timing corners when timing is weighted | Global optimization followed by legalization and detailed improvement; every movable object is placed legally; cells cover at most the density limit of the free row area of each tile; no other object changes | Half-perimeter wirelength, overflow by layer and tile, setup slack by corner with the named wire model. The values are computed from the stored state, so the same request without movable objects measures any other placement |
-| PD-23 | `clockTree` | Clock roots, buffer masters, routing rules, corners, limits for skew, latency, transition and load | Every sink is reached by exactly one path from its root; every limit holds at every corner on the constructed wires. Any tree topology is allowed. An existing tree can be measured again or rebuilt | Arrival, transition and load at each sink and corner; buffers; wire length |
-| PD-24 | `globalRouting` | Nets, layers, capacity adjustments, detour and layer rules | A connected guide for every selected net within the capacity limit. It creates no wires | Overflow by layer and tile, estimated length and vias |
-| PD-25 | `detailedRouting` | Nets, layers, nondefault rules and shields | Every selected net is `connected`; obstacles are avoided and conflicts between selected nets are resolved by rerouting them. When given, guides are followed or each departure is listed | Length, vias, antenna ratio by pin and layer, guide departures |
-| PD-26 | `eco` | An ordered list of physical edits: move, insert buffer, remove an inserted buffer, change blockage, reroute net. For a logical change, also the new mapped design and the placement of its new instances | The revision agrees with the named mapped design, every edit is applied exactly, and all edits are published together or not at all | Difference between the two mapped designs, displaced objects, net states, timing change when corners are given |
-| PD-27 | `antennaRepair` | Target nets, strategy, protection master when used | Target violations are removed, no new violation exists and connectivity is unchanged | Ratio and limit before and after |
-| PD-28 | `hotspotRepair` | Target findings, allowed change for each | As PD-27 | Rule values before and after |
-| PD-29 | `fill` | Whether to add, replace or remove fill in a region. For added fill: filler and decoupling masters; for each layer the fill shapes, windows, step, minimum and maximum density, and nets that keep a distance | Added fill closes row gaps and brings every density window over the stated region inside both limits, including windows at the boundary. Removal deletes only recorded fill | Density of each window before and after |
-| PD-30 | `redundantVia` | Target nets or layers, permitted via masters | Added cuts satisfy every via and metal rule | Single-cut and multi-cut counts; reason for each unchanged via |
+| PD-22 | `placement` | Movable cells, density limit with its tile, objective weights for wirelength, congestion and timing, routing capacity of each layer, timing corners when timing is weighted | Global optimization followed by legalization and detailed improvement; every movable cell is placed legally; cells cover at most the density limit of the free row area of each tile; no other object changes | Half-perimeter wirelength, overflow by layer and tile, setup slack by corner with the named wire model. The values are computed from the stored state, so the same request without movable objects measures any other placement |
+| PD-23 | `clockTree` | Clock roots, buffer masters, routing rules, corners, limits for skew, latency, transition and load, and the largest distance by which an existing cell can be displaced | Every sink is reached by exactly one path from its root; every limit holds at every corner on the constructed wires. Any tree topology is allowed. An existing tree can be measured again or rebuilt | Arrival, transition and load at each sink and corner; buffers; wire length; displaced cells |
+| PD-25 | `routing` | Nets, layers, nondefault rules, shields, permitted via masters in order of preference, and optionally a protection master | Every selected net is `connected` and meets every antenna limit; obstacles are avoided and conflicts between selected nets are resolved by rerouting them. A protection cell takes free sites and displaces nothing | Length by layer, single-cut and multi-cut vias, antenna ratio by pin and layer, protection cells |
+| PD-26 | `eco` | An ordered list of physical edits: move, insert buffer, remove an inserted buffer, change blockage, reroute net. The largest distance by which an existing cell can be displaced. For a logical change, also the new mapped design; a new instance gets a stated pose or has no place until a `placement` moves it | The revision agrees with the named mapped design, every edit is applied exactly, and all edits are published together or not at all. A rerouted net meets the requirements of `routing` | Difference between the two mapped designs, displaced cells, net states, rule values of the edited objects before and after, timing change when corners are given |
+| PD-29 | `fill` | A region and the fill that it contains afterwards: filler and decoupling masters; for each layer the fill shapes, windows, step, minimum and maximum density, and nets that keep a distance. Without masters and layers the region is left without fill | Recorded fill of the region is replaced. Stated masters close every row gap, and every density window of a stated layer is inside both limits, including windows at the boundary | Density of each window before and after |
 | PD-31 | `check` | A revision and the checks to run | No revision is created. All requested outcomes are returned | Every requested check |
 | PD-32 | `import` | DEF, mapped design, process sources | The state represents every DEF statement, or the operation is refused | Record counts |
 | PD-33 | `export` | A revision, format, cell layouts for a layout stream | DEF, OASIS or GDSII that represents every shape, net, pin and label of the revision, with cell geometry from the exact sources. Reading it back gives the same geometry and connectivity | Shape counts by layer |
+
+PD-24, 27, 28 and 30 are retired and their numbers are not used again.
 
 Pre-route values name the estimate that produced them. Extracted values name the
 extraction. Neither can be presented as the other.
@@ -194,7 +219,7 @@ These have no replacement alias. Code, fixtures and documents for them are delet
 | `requireRepairVerification` | PD-07 |
 | The shared configuration type with defaults, `wirelengthWeight` and `congestionWeight` as unread values, `hotspotRepairMargin`, `deterministicSeed` | PD-04, PD-05, PD-44 |
 | `timing_eco` and `drc_repair` as separate stages | They execute the same edits; `eco` replaces them |
-| Stage identifiers `power_planning`, `clock_tree_synthesis`, `global_routing`, `detailed_routing`, `antenna_repair`, `hotspot_repair`, `fill_insertion` and `redundant_via_insertion` | The operation names above replace them, also in engine identifiers |
+| Stage identifiers `power_planning`, `clock_tree_synthesis`, `global_routing`, `detailed_routing`, `antenna_repair`, `hotspot_repair`, `fill_insertion` and `redundant_via_insertion` | The operations above replace them, also in engine identifiers |
 | ECO master replacement without a new mapped design | PD-10 |
 | Request schemas 7, 8 and 9 and other legacy decoding | PD-51 |
 | Metadata values such as `requires_routing` | Net state replaces them |
@@ -236,9 +261,9 @@ judges is implemented. It is not changed to make a result pass.
 | PD-40 | Small cases with a known proof of infeasibility and feasible cases with an insufficient limit return their own reason |
 | PD-43 | Changing any retained byte or reference of a revision is detected when it is read, and an existing revision is never overwritten |
 | PD-11, 51 | Encoded results contain no removed key, and removed schemas are refused |
-| PD-20 to 30 | Each design completes the full operation sequence through the API and the command. Required checks hold after every operation, and no operation in the sequence is refused. Each refusal reason in this file has a real case |
-| PD-22 to 25 quality | For wirelength, clock skew, routed length and via count, the geometric mean over the design set is no worse than the reference tool with the same inputs. Overflow is zero wherever the reference tool reaches zero. No design is worse than the worst result of the reference tool over the profile's fixed seeds. One evaluator measures both |
-| PD-22, 24, 25 | Known-optimum results report their distance from the optimum. Raising an objective weight never worsens that term's geometric mean over the design set |
+| PD-20 to 29 | Each design completes the full operation sequence through the API and the command. Required checks hold after every operation, and no operation in the sequence is refused. Each refusal reason in this file has a real case |
+| PD-22, 23, 25 quality | For wirelength, clock skew, routed length and via count, the geometric mean over the design set is no worse than the reference tool with the same inputs. Overflow is zero wherever the reference tool reaches zero. No design is worse than the worst result of the reference tool over the profile's fixed seeds. One evaluator measures both |
+| PD-22, 25 | Known-optimum results report their distance from the optimum. Raising an objective weight never worsens that term's geometric mean over the design set |
 | PD-32, 33 | Export followed by import or stream reading reproduces geometry and connectivity for the design set |
 | PD-08, 09, 33 | A DRC and LVS implementation that shares no rule evaluation with the checker runs on the exported stream. It finds no violation of a rule that the result reports as `satisfied` and matches the mapped netlist |
 | PD-41, 42 | The formal model below holds, and the implementation passes termination, cancellation and storage faults injected at every step |
@@ -260,7 +285,7 @@ These results of revision `71e56e8` must be impossible:
 | An operation completes although its design, constraint and process files do not exist | PD-02 |
 | A clock wire longer than the stated maximum, or on another layer than requested, is published | PD-06 |
 | Renaming cells multiplies the placed wirelength | PD-45 |
-| Global and detailed routing return the same wires | PD-24 |
+| Estimated routes are published as detailed wires | PD-25 |
 
 ### Formal verification before implementation
 
