@@ -4,6 +4,10 @@
 approval by a person before the operation that it judges is implemented. This file is not
 changed to make a result pass.
 
+One correction was made on 2026-12-31 with the consent of the owner: the clock of tinyRocket on IHP
+is 8.0 ns. The table said 10.0 ns, but the approved netlist was synthesized with the
+[constraints](Acceptance/tinyRocket/constraint_ihp-sg13g2.sdc) of 8.0 ns, which are stricter.
+
 ## Processes
 
 Both implementations read the same files. [sources.sha256](Acceptance/sources.sha256)
@@ -49,7 +53,7 @@ equal bytes.
 | IHP | aes | 15,876 | 16,135 | 562 | 0 | 60% | 2.0 | `e216661860f24306170c85d78959e8a5e4ccfe3adf44213ab9515bf8ee95b99f` |
 | IHP | ibex | 18,917 | 19,075 | 1,938 | 0 | 70% | 8.0 | `e6ffd65904b99c9f96fa4091eae200e66cf7c5f30dd8686c2f3787b2ddeeb3fe` |
 | IHP | jpeg | 79,238 | 79,258 | 4,384 | 0 | 50% | 4.0 | `74d74563dc530904426a9225817fee4902386d431735afd51ad5463271d70690` |
-| IHP | tinyRocket | 34,551 | 34,877 | 3,725 | 3 | 45% | 10.0 | `5728190828f4c5b447bb78451e694da54700d5bcb218717024b48b2a5a3a04ea` |
+| IHP | tinyRocket | 34,551 | 34,877 | 3,725 | 3 | 45% | 8.0 | `5728190828f4c5b447bb78451e694da54700d5bcb218717024b48b2a5a3a04ea` |
 
 Cells include the macros.
 
