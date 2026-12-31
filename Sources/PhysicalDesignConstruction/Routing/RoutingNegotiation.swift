@@ -35,6 +35,8 @@ final class RoutingNegotiation {
         var avoidsTop = false
         /// The largest length of the net.
         let longest: Int64
+        /// How often the net was routed again because of a conflict.
+        var tries = 0
         /// How often the net was longer than that.
         var relief = 0
         var length: Int64 { metal.wires.reduce(0) { $0 + abs($1.from.x - $1.to.x) + abs($1.from.y - $1.to.y) } }
@@ -57,8 +59,6 @@ final class RoutingNegotiation {
     var jobs: [Job] = []
     var jobOfNet: [Int32: Int] = [:]
     var prices: PathSearch.Prices
-    /// The growth of a repeated price in hundredths. It rises while rounds bring no improvement.
-    var growth: Int64 = 110
     let margin: Int64
     let unit: Int64
 
@@ -138,7 +138,6 @@ final class RoutingNegotiation {
             round += 1
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
-            growth = min(200, RoutingTrace.growth + RoutingTrace.value("D", 10) * Int64(idle))
             guard idle < RoutingTrace.value("I", 40) else {
                 for job in open.prefix(Int(RoutingTrace.value("P", 60))) {
                     let owner = jobs[job]
@@ -178,6 +177,7 @@ final class RoutingNegotiation {
                 guard isOpen(job) else { continue }
                 raiseHistory(of: job, conflicts(of: job))
                 if jobs[job].length > jobs[job].longest { try shorten(job) }
+                jobs[job].tries += 1
                 try reroute(job)
                 changed.insert(job)
                 for conflict in conflicts(of: job) {
@@ -238,10 +238,12 @@ final class RoutingNegotiation {
     }
 
     private func route(_ job: Int, _ net: Int32) throws -> NetRoute {
-        let order = jobs[job].order
+        // A net that keeps its conflicts looks for ways farther around them.
+        let order = jobs[job].order, margin = margin << Int64(min(6, jobs[job].tries / Int(RoutingTrace.value("T", 2))))
         var route = NetRoute(), tree: [Int] = [], isInTree: Set<Int> = []
         var prices = prices
-        prices.relief = jobs[job].relief
+        // It also accepts a longer way for each conflict that it avoids. Prices keep their proportions among each other.
+        prices.relief = jobs[job].relief - min(Int(RoutingTrace.value("U", 6)), jobs[job].tries / Int(RoutingTrace.value("T", 2)))
         prices.guarded = jobs[job].guarded
         prices.guardPrice = 4096 * unit
         prices.topFactor = jobs[job].avoidsTop ? 8 : 0
