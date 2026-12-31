@@ -23,7 +23,7 @@ extension StateChecks {
                 if original.master != instance.master {
                     log.add(.init(rule: "master", objects: [instance.name, instance.master, original.master]))
                 }
-            case .buffer, .physicalOnly:
+            case .buffer, .physicalOnly, .fill:
                 if expected[instance.name] != nil {
                     log.add(.init(rule: "insertedIdentity", objects: [instance.name]))
                 }

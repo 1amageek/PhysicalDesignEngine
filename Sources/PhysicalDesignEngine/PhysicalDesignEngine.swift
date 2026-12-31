@@ -127,8 +127,7 @@ public struct PhysicalDesignEngine: Sendable {
     /// - Parameter content: The bytes that the digest identifies.
     private func perform(_ request: PhysicalDesignRequest, _ digest: ObjectID, _ content: Data) throws -> PhysicalDesignResult {
         if case .unavailable(let name) = request.operation {
-            // FIXME(INCOMPLETE_IMPLEMENTATION): Clock tree, routing, ECO, repair, fill and
-            // redundant vias have no conforming implementation. Every request for them ends here.
+            // FIXME(INCOMPLETE_IMPLEMENTATION): Clock tree, routing, fill and ECO have no conforming implementation. Every request for them ends here.
             // They must not be reported as available before the acceptance profile of each one passes.
             throw Refusal(.unsupportedOperation, code: "unsupported_operation", subject: name.rawValue,
                           "This version has no conforming implementation of \(name.rawValue).")
@@ -200,10 +199,6 @@ public struct PhysicalDesignEngine: Sendable {
             return Product(candidate: try Floorplanner(rules: inputs.rules, design: inputs.design, budget: budget).floorplan(parameters))
         case .powerGrid(let base, let parameters):
             let state = try self.state(revision(base, for: request, budget).state, budget)
-            guard !state.nets.contains(where: \.isRouted) else {
-                throw Refusal(.inputContract, code: "routed_base", subject: base.hexadecimal,
-                              "The base revision has signal wires, which a new power grid could touch.")
-            }
             return Product(candidate: try PowerGridBuilder(rules: inputs.rules, budget: budget).build(parameters, on: state), base: state)
         case .placement(let base, let parameters, let timing):
             let state = try self.state(revision(base, for: request, budget).state, budget)

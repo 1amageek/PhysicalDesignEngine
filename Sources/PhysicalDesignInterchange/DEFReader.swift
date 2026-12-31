@@ -317,7 +317,10 @@ public struct DEFReader: Sendable {
         switch component.source {
         case nil, "NETLIST": origin = .mapped
         case "TIMING": origin = .buffer
-        case "DIST": origin = .physicalOnly
+        case "DIST":
+            // Taps and end caps are fixed. A protection cell has a signal pin.
+            let hasSignal = rules.masters[component.macro]?.pins.contains { $0.use == .signal || $0.use == .clock } ?? true
+            origin = component.placementStatus == .placed && !hasSignal ? .fill : .physicalOnly
         case let source?: throw unsupported("unsupported_component", component.name, "SOURCE \(source) is not supported.")
         }
         let isPlaced = component.placementStatus == .placed || component.placementStatus == .fixed

@@ -153,7 +153,6 @@ struct Defect: Sendable, CustomTestStringConvertible {
         Defect("via outside the die", [.containment, .metalArea]) { state in
             state.nets[state.nets.firstIndex { $0.name == "out" }!].vias.append(.init(definition: "V", at: Point(1300, -200)))
         },
-        Defect("guide outside the die", [.containment]) { $0.nets[0].guides = [LayerRect("m1", Rect(0, 0, 2300, 100))] },
         Defect("supply source outside the die", [.containment]) { $0.supplyNets[0].sources.append(LayerRect("m1", Rect(-300, -50, 100, 50))) },
         Defect("tracks outside the die", [.containment]) { $0.tracks = [.init(layer: "m1", axis: .y, start: 0, step: 200, count: 100)] },
         Defect("tracks without a step", [.structure]) { $0.tracks = [.init(layer: "m1", axis: .y, start: 0, step: 0, count: 2)] },

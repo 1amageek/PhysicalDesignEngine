@@ -15,7 +15,7 @@ extension StateChecks {
         for instance in state.instances {
             guard let pose = instance.pose, let master = rules.masters[instance.master] else { continue }
             let outline = master.outline(at: pose)
-            if scope.allows(instance), master.kind != .block {
+            if scope.allows(instance, rules) {
                 tiles.forEachTile(overlapping: outline) { cells[$0] += $1 }
             } else {
                 obstacles.append(outline)
@@ -43,7 +43,7 @@ extension StateChecks {
 
     /// Reports movable instances without a place.
     func addUnplaced(_ scope: PlacementScope, to log: inout ViolationLog) throws {
-        for instance in state.instances where instance.pose == nil && scope.allows(instance) {
+        for instance in state.instances where instance.pose == nil && scope.allows(instance, rules) {
             try budget.spend()
             log.checkedObjects += 1
             log.add(.init(rule: "placed", objects: [instance.name]))
@@ -52,7 +52,7 @@ extension StateChecks {
 
     /// Reports changes of instances and nets other than new places of movable instances.
     ///
-    /// A net whose pin moved has no metal or guide.
+    /// A net whose pin moved has no metal.
     func addPlacementChanges(from base: PhysicalState, _ scope: PlacementScope, to log: inout ViolationLog) throws {
         log.checkedObjects += 2
         var moved: Set<String> = []
@@ -61,7 +61,7 @@ extension StateChecks {
             try budget.spend()
             guard old != new else { continue }
             var expected = old
-            if scope.allows(old) {
+            if scope.allows(old, rules) {
                 expected.pose = new.pose
                 moved.insert(old.name)
             }

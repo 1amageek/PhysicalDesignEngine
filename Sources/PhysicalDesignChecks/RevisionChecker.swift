@@ -77,7 +77,12 @@ public struct RevisionChecker: Sendable {
         outcomes.append(try states.legalityOutcome(placement))
         outcomes.append(try states.densityOutcome(placement))
         outcomes.append(try states.tapOutcome())
-        outcomes.append(try states.preservationOutcome(base: base, changed: changed, placement))
+        // A placement that moves nothing keeps the fill. Any other change removes it.
+        let kept = try base.map { base in
+            try budget.spend(base.instances.count)
+            return placement != nil && base == state ? base : base.withoutFill()
+        }
+        outcomes.append(try states.preservationOutcome(base: kept, changed: changed, placement))
 
         let conductors = try ConductorSet(state, rules: rules, budget: budget)
         let metal = try ConductorChecks(conductors, rules: rules, limit: reportLimit, budget: budget)

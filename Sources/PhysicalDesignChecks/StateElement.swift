@@ -7,7 +7,7 @@ struct StateElement {
         /// Metal and cuts that belong to the implementation.
         case metal, cut
         /// Shapes that describe metal of another owner or an intention.
-        case guide, supplySource
+        case supplySource
     }
 
     let kind: Kind
@@ -52,7 +52,6 @@ extension PhysicalState {
             }
         }
         for net in nets {
-            for guide in net.guides { try add(.guide, net.name, guide.layer, guide.rect) }
             for wire in net.wires { try add(.metal, net.name, wire.layer, wire.rect) }
             for patch in net.patches { try add(.metal, net.name, patch.layer, patch.rect) }
             try add(net.vias, net.name)

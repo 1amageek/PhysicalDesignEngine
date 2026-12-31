@@ -12,7 +12,6 @@ import Testing
         state.regions = [.init(name: "r", rects: [shape.rect], instances: ["u1"])]
         state.blockages = [.init(layer: "m1", rect: shape.rect)]
         state.tapRule = .init(master: "TAP", distance: 5)
-        state.nets[0].guides = [shape]
         state.nets[0].patches = [shape]
         state.nets[0].vias = [.init(definition: "V", at: Point(1, 2))]
         state.supplyNets[0].vias = [.init(definition: "V", at: Point(1, 2))]

@@ -28,7 +28,6 @@ extension PhysicalState {
         for instance in instances { if let pose = instance.pose { try point(pose.at, instance.name) } }
         for port in ports { for shape in port.shapes { try rect(shape.rect, port.name) } }
         for net in nets {
-            for guide in net.guides { try rect(guide.rect, net.name) }
             for wire in net.wires {
                 try point(wire.from, net.name)
                 try point(wire.to, net.name)

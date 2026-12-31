@@ -18,6 +18,7 @@ import Testing
         state.tapRule = .init(master: "TAP", distance: 1700)
         state.instances.append(.init(name: "tap[0]/x", master: "TAP", pose: .init(at: Point(1900, 0), orientation: .fn), isFixed: true,
                                      origin: .physicalOnly, reason: "DEF SOURCE DIST"))
+        state.instances.append(.init(name: "gap", master: "GAP", pose: .init(at: Point(1800, 0), orientation: .n), origin: .fill, reason: "DEF SOURCE DIST"))
         state.instances.append(.init(name: "b1", master: "BUF", origin: .buffer, reason: "DEF SOURCE TIMING"))
         state.nets.append(.init(name: "in_b", terminals: [.pin(instance: "b1", pin: "Y")], parent: "in", state: .connected))
         state.nets[0].terminals.append(.pin(instance: "b1", pin: "A"))
@@ -151,7 +152,6 @@ import Testing
         }
         #expect(try code { _ in } == nil)
         #expect(try code { $0.nets[0].wires[0].width = 200 } == "wire_width_in_def")
-        #expect(try code { $0.nets[0].guides = [LayerRect("m1", Rect(0, 0, 100, 100))] } == "guides_in_def")
         #expect(try code { $0.instances[0].name = "a b" } == "name_in_def")
         #expect(try code { $0.supplyNets[0].name = $0.ports[0].name } == "supply_port_name")
         #expect(try code { $0.supplyNets[0].shapes[0].rect.y1 += 5 } == "odd_width_in_def")

@@ -164,11 +164,10 @@ import Testing
         }
     }
 
-    /// The nets of a moved pin lose their metal and guides. All others keep them.
+    /// The nets of a moved pin lose their metal. All others keep them.
     @Test(arguments: [["u1"], ["u2"], ["u1", "u2"]]) func movedPinsLoseTheirMetal(_ movable: [String]) throws {
         var base = ReferenceDesign.state
         base.nets[0].terminals = [.pin(instance: "u1", pin: "A")]
-        base.nets[1].guides = [LayerRect("m1", Rect(0, 0, 1000, 1000))]
         let parameters = parameters(density: .init(tile: 2000, maximumPPM: 1_000_000), movable: movable), candidate = try place(base, parameters).state
         #expect(try violations(candidate, base: base, parameters) == [])
         let moved = Set(zip(base.instances, candidate.instances).filter { $0 != $1 }.map(\.0.name))
@@ -178,7 +177,6 @@ import Testing
             #expect(candidate.nets[net].isRouted == !isMoved)
             // A net with one pin needs no metal.
             #expect(candidate.nets[net].state == (isMoved && net != 0 ? .unrouted : .connected))
-            #expect(!isMoved || candidate.nets[net].guides.isEmpty)
         }
     }
 
@@ -189,6 +187,41 @@ import Testing
         let moved = zip(placed.instances, candidate.state.instances).filter { $0 != $1 }.map(\.0.name)
         #expect(!moved.isEmpty && Set(moved).isSubset(of: movable))
         #expect(try place(placed, self.parameters(movable: [])).state == placed)
+    }
+
+    /// Fill closes the gaps between other objects, so it goes when a cell moves and stays when none does.
+    @Test func fillGoesWhenACellMoves() throws {
+        var filled = try place(GeneratedPlacement.random(cells: 100, seed: 7), parameters()).state
+        filled.instances.append(.init(name: "gap", master: "GAP", pose: .init(at: Point(0, 0), orientation: .n), origin: .fill, reason: "row"))
+        filled.regions[0].instances.append("gap")
+        filled.fill = [LayerRect("m2", Rect(0, 0, 100, 100))]
+        filled = filled.canonical()
+        #expect(try place(filled, parameters(movable: [])).state == filled)
+        #expect(try violations(filled, base: filled, parameters(movable: [])).contains(.preservation) == false)
+        let moved = try place(filled, parameters(density: .init(tile: 4000, maximumPPM: 700_000))).state
+        #expect(moved.instances.map(\.pose) != filled.withoutFill().instances.map(\.pose))
+        #expect(moved.fill.isEmpty && !moved.instances.contains { $0.origin == .fill } && !moved.regions[0].instances.contains("gap"))
+        #expect(try violations(moved, base: filled, parameters(density: .init(tile: 4000, maximumPPM: 700_000))) == [])
+        var kept = moved
+        kept.fill = filled.fill
+        #expect(try violations(kept, base: filled, parameters(density: .init(tile: 4000, maximumPPM: 700_000))) == [.preservation])
+    }
+
+    /// Rows and supply depend on macros, so no placement moves one.
+    @Test func macrosAndPhysicalOnlyCellsStay() throws {
+        var rules = ReferenceDesign.rules, base = GeneratedPlacement.random(cells: 100, seed: 8)
+        rules.masters["RAM"] = .init(name: "RAM", kind: .block, width: 2000, height: 3000, site: nil, isSymmetricAboutX: false, isSymmetricAboutY: false,
+                                    isSymmetricUnderRotation: false, pins: [], obstructions: [], layoutCell: "RAM", layoutOrigin: Point(0, 0))
+        base.instances += [.init(name: "ram", master: "RAM", pose: .init(at: Point(1000, 0), orientation: .n)),
+                           .init(name: "tap", master: "TAP", pose: .init(at: Point(0, 0), orientation: .n), origin: .physicalOnly, reason: "tap")]
+        base = base.canonical()
+        let placer = Placer(rules: rules, budget: .ample), placed = try placer.place(parameters(), on: base).state
+        for name in ["ram", "tap"] {
+            #expect(placed.instances.first { $0.name == name } == base.instances.first { $0.name == name })
+            #expect { try placer.place(parameters(movable: [name]), on: base) } throws: { ($0 as? Refusal)?.code == "movable_instance" }
+        }
+        let outlines = placed.instances.filter { $0.name != "ram" }.compactMap { cell in cell.pose.map { rules.masters[cell.master]!.outline(at: $0) } }
+        #expect(!outlines.contains { $0.overlaps(Rect(1000, 0, 3000, 3000)) })
     }
 
     @Test func impossibleDemandsAreRefused() throws {

@@ -58,8 +58,7 @@ struct ConnectionChecks {
             let located = net.terminals.map { terminalRoots[$0] }
             let isJoined = net.terminals.count < 2 || (!located.contains(nil) && Set(located).count == 1)
             let actual: PhysicalState.Net.State = isJoined ? .connected
-                : net.isRouted ? .partial
-                : !net.guides.isEmpty ? .guided : .unrouted
+                : net.isRouted ? .partial : .unrouted
             if actual != net.state {
                 log.add(.init(rule: "recordedState", objects: [net.name, net.state.rawValue, actual.rawValue]))
             }
@@ -70,7 +69,7 @@ struct ConnectionChecks {
                               region: conductors.shapes[part.layer][part.shape].rect))
             }
         }
-        return log.outcome(.netState, scope: "Signal nets", source: "shapes and guides")
+        return log.outcome(.netState, scope: "Signal nets", source: "shapes")
     }
 
     func supplyOutcome() throws -> CheckOutcome {

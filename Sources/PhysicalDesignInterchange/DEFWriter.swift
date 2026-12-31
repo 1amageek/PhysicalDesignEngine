@@ -73,7 +73,7 @@ public struct DEFWriter: Sendable {
             let source = switch instance.origin {
             case .mapped: "NETLIST"
             case .buffer: "TIMING"
-            case .physicalOnly: "DIST"
+            case .physicalOnly, .fill: "DIST"
             }
             guard let pose = instance.pose else {
                 return DEFComponent(name: try token(instance.name), macro: instance.master, x: 0, y: 0, orientation: .n,
@@ -142,9 +142,6 @@ public struct DEFWriter: Sendable {
     }
 
     private func net(_ net: PhysicalState.Net, vias: [String: String]) throws -> DEFNet {
-        guard net.guides.isEmpty else {
-            throw inexpressible("guides_in_def", net.name, "DEF has no statement for routing guides.")
-        }
         try budget.spend(net.wires.count + net.patches.count + net.vias.count + net.terminals.count + 1)
         var routing: [DEFRouteWire] = []
         func status() -> DEFRouteWire.RouteStatus { routing.isEmpty ? .routed : .new_ }

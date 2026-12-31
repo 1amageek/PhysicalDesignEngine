@@ -15,24 +15,21 @@ public struct PlacementParameters: Sendable, Hashable, Codable {
         }
     }
 
-    /// The instances to move; every instance that is not fixed when absent.
+    /// The instances to move; every cell that a placement can move when absent.
     public var movable: [String]?
     public var density: DensityLimit
     public var objective: Objective
     public var congestion: RoutingCapacity
-    /// The distance that other cells keep from a macro that moves.
-    public var macroHalo: Int64?
 
-    public init(movable: [String]? = nil, density: DensityLimit, objective: Objective, congestion: RoutingCapacity, macroHalo: Int64? = nil) {
+    public init(movable: [String]? = nil, density: DensityLimit, objective: Objective, congestion: RoutingCapacity) {
         self.movable = movable
         self.density = density
         self.objective = objective
         self.congestion = congestion
-        self.macroHalo = macroHalo
     }
 
     /// Refuses decisions that no placement can follow.
-    func validate(for state: PhysicalState) throws {
+    func validate(for state: PhysicalState, _ rules: ProcessRules) throws {
         func require(_ isValid: Bool, _ code: String, _ field: String, _ message: String, _ correction: String) throws {
             guard !isValid else { return }
             throw Refusal.input(code, field: "parameters.\(field)", message, correction: correction)
@@ -58,10 +55,11 @@ public struct PlacementParameters: Sendable, Hashable, Codable {
         for layer in congestion.layers { try requireRange(layer.capacityPPM, 0...1_000_000, "congestion.layers.\(layer.layer)") }
         guard let movable else { return }
         try require(Set(movable).count == movable.count, "repeated_instance", "movable", "An instance is repeated.", "Name each instance once.")
-        let fixed = Dictionary(state.instances.map { ($0.name, $0.isFixed) }, uniquingKeysWith: { first, _ in first })
+        let canMove = Dictionary(state.instances.map { ($0.name, rules.canMove($0)) }, uniquingKeysWith: { first, _ in first })
         for name in movable {
-            try require(fixed[name] == false, "movable_instance", "movable", "\(name) is \(fixed[name] == nil ? "no instance" : "fixed").",
-                        "Name instances of the base that are not fixed.")
+            try require(canMove[name] == true, "movable_instance", "movable",
+                        "\(name) is \(canMove[name] == nil ? "no instance" : "fixed, a macro or a physical-only cell").",
+                        "Name cells of the base that are not fixed.")
         }
     }
 }

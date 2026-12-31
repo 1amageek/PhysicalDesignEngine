@@ -101,9 +101,9 @@ properties of the state.
 | Part | Content |
 |---|---|
 | Frame | Die, core, rows, tracks, global routing cells, placement regions, blockages, tap rule |
-| Instances | Master, pose, fixed state, and origin: `mapped`, `buffer` or `physicalOnly` |
+| Instances | Master, pose, fixed state, and origin: `mapped`, `buffer`, `physicalOnly` or `fill` |
 | Ports | Direction, signal net and shapes |
-| Signal nets | Terminals, parent net for a buffer output, state, guides, wires, metal patches beside wires, vias |
+| Signal nets | Terminals, parent net for a buffer output, state, wires, metal patches beside wires, vias |
 | Supply | Domains, supply nets, pin rules, sources, shapes, vias |
 | Via definitions | Fixed technology vias and arrays built from generate rules |
 | Fill | Metal shapes without a net |

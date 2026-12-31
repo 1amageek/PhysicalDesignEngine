@@ -98,7 +98,10 @@ public struct PhysicalState: Sendable, Hashable, Codable {
 
     /// A cell in the implementation.
     public struct Instance: Sendable, Hashable, Codable, Comparable {
-        public enum Origin: String, Sendable, Hashable, Codable { case mapped, buffer, physicalOnly }
+        /// Where an instance comes from.
+        ///
+        /// Fill is recorded apart from other physical-only cells, because it goes when a cell or metal changes.
+        public enum Origin: String, Sendable, Hashable, Codable { case mapped, buffer, physicalOnly, fill }
         /// The lower left corner of the oriented outline.
         public struct Pose: Sendable, Hashable, Codable {
             public var at: Point
@@ -196,13 +199,12 @@ public struct PhysicalState: Sendable, Hashable, Codable {
 
     /// A signal net.
     public struct Net: Sendable, Hashable, Codable, Comparable {
-        public enum State: String, Sendable, Hashable, Codable { case unrouted, guided, partial, connected }
+        public enum State: String, Sendable, Hashable, Codable { case unrouted, partial, connected }
         public var name: String
         public var terminals: [Terminal]
         /// The net that drives the inserted buffer of this net.
         public var parent: String?
         public var state: State
-        public var guides: [LayerRect]
         public var wires: [Wire]
         /// Metal beside the wires, such as the metal that brings a wire to the minimum area.
         public var patches: [LayerRect]
@@ -210,17 +212,16 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         /// Whether the net has constructed metal.
         public var isRouted: Bool { !wires.isEmpty || !patches.isEmpty || !vias.isEmpty }
 
-        /// Returns the net without metal and guides.
+        /// Returns the net without metal.
         ///
         /// A net with fewer than two terminals needs no metal, so its state is `connected`.
         public func unrouted() -> Net { Net(name: name, terminals: terminals, parent: parent, state: terminals.count < 2 ? .connected : .unrouted) }
         public init(name: String, terminals: [Terminal], parent: String? = nil, state: State,
-                    guides: [LayerRect] = [], wires: [Wire] = [], patches: [LayerRect] = [], vias: [Via] = []) {
+                    wires: [Wire] = [], patches: [LayerRect] = [], vias: [Via] = []) {
             self.name = name
             self.terminals = terminals
             self.parent = parent
             self.state = state
-            self.guides = guides
             self.wires = wires
             self.patches = patches
             self.vias = vias
@@ -353,7 +354,6 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         state.nets = try ordered(nets.map { net in
             var net = net
             try order(&net.terminals)
-            try order(&net.guides)
             try order(&net.wires)
             try order(&net.patches)
             try order(&net.vias)

@@ -129,8 +129,7 @@ public struct PhysicalDesignRequest: Sendable, Hashable, Codable {
         case .importDEF: .importDEF(try values.decode(ImportParameters.self, forKey: .parameters))
         case .export: .export(base: try values.decode(ObjectID.self, forKey: .base),
                               try values.decode(ExportParameters.self, forKey: .parameters))
-        case .clockTree, .globalRouting, .detailedRouting, .eco, .antennaRepair, .hotspotRepair, .fill,
-             .redundantVia: .unavailable(name)
+        case .clockTree, .routing, .fill, .eco: .unavailable(name)
         }
     }
 

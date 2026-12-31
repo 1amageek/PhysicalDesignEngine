@@ -6,7 +6,7 @@ bytes for the grids of all twelve designs and for the routed and filled gcd and 
 tinyRocket on both processes.
 
 `floorplan`, `powerGrid`, `check`, `import` and `export` are implemented. `placement` is
-implemented for standard cells. Every other operation is refused. The package cannot complete a design. No requirement is accepted.
+implemented. Every other operation is refused. The package cannot complete a design. No requirement is accepted.
 The owner approved the [acceptance profile](ACCEPTANCE_PROFILE.md) on 2026-12-30, and its
 criteria have not been evaluated on the complete sequence.
 
@@ -24,12 +24,12 @@ criteria have not been evaluated on the complete sequence.
 | PD-05 value origins | Partial | Tracks from the technology are recorded. Other operations have no such value yet |
 | PD-07, 08, 11 checks | Met here | The checker target depends on the model only. `RevisionCheckerTests` and `ConditionalRuleTests` place defects that their check must find. `MergedMetalTests` compares 12,000 random unions with a full grid. `StateEnumerationTests` compares the enumeration of a state with its stored properties |
 | PD-09 rule coverage | Partial | Every statement of the sky130 and IHP SG13G2 technology, cell and memory views used here is classified, none as unsupported. A test fails for a property of the codec without a treatment. `AntennaTests`, `WellTests` and the comparisons below |
-| PD-10, 12 insertions | Partial | Contraction is checked. No source proves a buffer master yet |
+| PD-10, 12 insertions | Partial | Contraction is checked. Moved cells lose the wires of their nets and all recorded fill (`PlacementTests`). No source proves a buffer master yet, and the checker refuses the signal pin of a protection cell |
 | PD-13 number range | Met here | `StateEnumerationTests`, `ProcessCompilerTests`, `OperationTests` |
 | PD-20 floorplan | Met here | `ConstructionTests`, `TapArrangementTests`; twelve designs below |
 | PD-21 power grid | Met here | `ConstructionTests`, also for straps that no connection reaches; twelve designs below |
-| PD-22 placement | Partial | Standard cells for wirelength, congestion and timing, see below. Movable macros are refused with `unsupportedOperation` |
-| PD-23 to 30 | Absent | Refused with `unsupportedOperation` |
+| PD-22 placement | Met here | `PlacementTests`, `TimingTests`; twelve designs below. The quality is compared for the wirelength only, and slack with wires has the accuracy of a setup analysis that is itself Partial |
+| PD-23, 25, 26, 29 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
 | PD-32 import | Partial | `DEFTests`; placed and routed DEF of OpenROAD for gcd on each process, placed DEF for tinyRocket on IHP |
 | PD-33 export | Partial | DEF, GDSII and OASIS are read back. The streams of imported routed designs passed the independent rule checks below |
@@ -144,23 +144,7 @@ gcd for sky130 was too small for equal weights, because its gates cause most of 
 Slack with wires has the accuracy that
 [TimingEngine](https://github.com/1amageek/TimingEngine/blob/main/GOAL_STATUS.md) records for its setup
 analysis, whose state is Partial. The designs have no buffers for large nets yet, so their slacks say
-nothing about a finished design. The profile states 10.0 ns as clock of tinyRocket on IHP, but
-its constraints have 8.0 ns. Its timing results do not count for the profile until this is decided. Without them, the first row has the same
-value and the second row has one zero less.
-
-### Movable macros
-
-`PD-22` and `macroHalo` require macros that move, but the contracts do not say how a design gets one:
-
-| Contract | Statement |
-|---|---|
-| `floorplan` | Needs a pose for every macro and fixes it. Rows end at its halo |
-| `powerGrid` | Cuts straps at each macro and connects its supply pins |
-| `placement` | Moves only instances that are not fixed, and changes no rows and no supply metal |
-
-So only an imported DEF can contain a movable macro, and after a power grid each move breaks the grid.
-The refusal stays until the specification states where a macro becomes movable, who owns the rows
-after the move and that the power grid follows.
+nothing about a finished design.
 
 ### Work
 

@@ -13,21 +13,17 @@ public struct Placer: Sendable {
         self.slack = slack
     }
 
-    public func place(_ parameters: PlacementParameters, on base: PhysicalState) throws -> Candidate {
-        try parameters.validate(for: base)
+    public func place(_ parameters: PlacementParameters, on original: PhysicalState) throws -> Candidate {
+        try parameters.validate(for: original, rules)
         let objective = parameters.objective
         guard objective.timing == 0 || slack != nil else {
             throw Refusal.input("timing_corners", field: "parameters.timing", "The objective weights timing without a corner.",
                                 correction: "Supply the constraints and at least one corner.")
         }
-        let movable = Set(parameters.movable ?? base.instances.filter { !$0.isFixed }.map(\.name))
-        // FIXME(INCOMPLETE_IMPLEMENTATION): Movable macros have no implementation. Every placement request ends
-        // here when it names one. placement must not be reported as conforming to PD-22 before they have one.
-        for instance in base.instances where movable.contains(instance.name) && rules.masters[instance.master]?.kind == .block {
-            throw Refusal(.unsupportedOperation, code: "movable_macro", subject: instance.name, "A macro cannot be moved yet.")
-        }
+        try budget.spend(original.instances.count)
+        let base = original.withoutFill(), movable = Set(parameters.movable ?? base.instances.filter(rules.canMove).map(\.name))
         let problem = try PlacementProblem(base, movable: movable, rules: rules, budget: budget)
-        guard !problem.instances.isEmpty else { return try measured(base, parameters) }
+        guard !problem.instances.isEmpty else { return try measured(original, parameters) }
         var weights = NetWeights(count: problem.netCount)
         var global = try GlobalPlacer(problem, area: base.core, target: Double(parameters.density.maximumPPM) / 1e6, weights: weights.values, budget: budget)
         var map = objective.congestion > 0 ? try CongestionMap(base, capacity: parameters.congestion, rules: rules, budget: budget) : nil
@@ -53,7 +49,7 @@ public struct Placer: Sendable {
             }
             guard isChanged else { break }
         }
-        return try measured(best, parameters)
+        return try measured(best == base ? original : best, parameters)
     }
 
     /// Returns the slacks of a state whose pins all have a position.

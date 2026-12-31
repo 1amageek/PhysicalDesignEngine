@@ -89,12 +89,14 @@ refused with `undeclared_bit_order`.
 
 | Field | Meaning |
 |---|---|
-| `movable` | Optional names of the instances to move. When absent, all that are not fixed. An empty list moves nothing and measures the base |
+| `movable` | Optional names of the cells to move. When absent, all that are not fixed. An empty list moves nothing and measures the base. Naming a macro, a physical-only cell or a fixed cell is refused |
 | `density` | `tile` and `maximumPPM`: in each square tile, cells that the request can move cover at most this part of the row area that blockages and all other placed instances leave free |
 | `objective` | `wirelength`, `congestion` and `timing`: weights from 0 to 1000, at least one of them positive. Only the ratio of positive weights matters |
 | `congestion` | `tile` and `layers` with `layer` and `capacityPPM`, the part of the tracks that signal nets can use |
 | `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. At least one corner. The libraries of a corner have the same units of time and capacitance, and the constraints use them. Required when timing is weighted |
-| `macroHalo` | Distance that other cells keep from a macro that moves. Required when a macro is movable |
+
+A placement that moves a cell removes the wires of its nets and all recorded fill. A new power grid removes
+all recorded fill.
 
 The first tile begins at the lower left corner of the core. The last tile of each axis contains the
 remainder, so no tile is smaller than the stated size.
@@ -136,7 +138,7 @@ A statement or attribute that the state cannot hold refuses the import, for exam
 signal net or pin with a `USE` other than `SIGNAL`, a pin whose net does not list it, or a group
 that does not have the name of its region. Component `SOURCE` gives
 the origin of an instance: `NETLIST` is mapped, `TIMING` an inserted buffer, `DIST`
-physical-only.
+physical-only. A `DIST` component that is `PLACED` and has no signal pin is recorded as fill.
 
 ### `export`
 
@@ -151,8 +153,7 @@ lose their orientation in that format only.
 
 ### Unavailable operations
 
-`clockTree`, `globalRouting`, `detailedRouting`, `eco`, `antennaRepair`,
-`hotspotRepair`, `fill` and `redundantVia` end with `unsupportedOperation`.
+`clockTree`, `routing`, `fill` and `eco` end with `unsupportedOperation`.
 
 ## Result
 

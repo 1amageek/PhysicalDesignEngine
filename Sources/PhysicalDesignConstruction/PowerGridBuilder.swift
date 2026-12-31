@@ -27,7 +27,7 @@ public struct PowerGridBuilder: Sendable {
         self.budget = budget
     }
 
-    /// Returns `base` with the requested grid in place of any earlier one.
+    /// Returns `base` with the requested grid in place of any earlier one and without fill.
     ///
     /// - Throws: `Refusal` when a decision contradicts the process or a grid part cannot exist.
     public func build(_ parameters: PowerGridParameters, on base: PhysicalState) throws -> Candidate {
@@ -93,7 +93,7 @@ public struct PowerGridBuilder: Sendable {
             for (name, metal) in shapes { nets[name]?.shapes += metal }
             for (name, placed) in vias { nets[name]?.vias += placed }
         }
-        var state = base
+        var state = base.withoutFill()
         state.domains = domains
         state.supplyNets = nets.map { name, net in
             .init(name: name, use: net.use, sources: net.sources, shapes: net.shapes, vias: net.vias)
