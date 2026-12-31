@@ -58,7 +58,7 @@ extension RoutingNegotiation {
     }
 
     /// Returns the price of a place after one more conflict. It grows faster where conflicts repeat.
-    func raised(_ price: Int64) -> Int64 { min(price * Self.growthPercent / 100 + unit / 2 + field.prices.conflict * RoutingTrace.step / 100, 65_536 * unit) }
+    func raised(_ price: Int64) -> Int64 { min(price * Self.growthPercent / 100 + unit * RoutingTrace.base / 100 + field.prices.conflict * RoutingTrace.step / 100, 65_536 * unit) }
 
     /// What a net uses at a conflict and has a price of its own.
     private enum Place: Hashable {

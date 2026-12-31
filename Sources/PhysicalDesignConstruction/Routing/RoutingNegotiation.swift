@@ -177,7 +177,7 @@ final class RoutingNegotiation {
     /// - Returns: `changed` with every net that was routed again.
     private func negotiate(_ first: [Int], changed: Set<Int>) async throws -> Set<Int> {
         var changed = changed
-        var open = Array(Set(first)).sorted(), best = open.count, idle = 0, round = 0
+        var open = Array(Set(first)).sorted(), best = open.count, idle = 0, round = 0, before = Int.max / 200
         while !open.isEmpty {
             round += 1
             RoutingTrace.mark("round")
@@ -264,6 +264,15 @@ final class RoutingNegotiation {
             guard idle < Self.patience else {
                 throw failure(open, .unresolved, code: "unresolved_conflicts", subject: "routing", "No round of the last \(Self.patience) improved the result.")
             }
+            if RoutingTrace.fade < 100, open.count * 100 < before * RoutingTrace.progress { // fades
+                let fade = Int32(RoutingTrace.fade)
+                for index in field.history.indices where field.history[index] > 0 { field.history[index] = Int32(Int64(field.history[index]) * Int64(fade) / 100) }
+                for job in jobs.indices { for pin in jobs[job].pins.indices {
+                    for index in jobs[job].pins[pin].history.indices { for k in jobs[job].pins[pin].history[index].indices { jobs[job].pins[pin].history[index][k] = jobs[job].pins[pin].history[index][k] * Int64(fade) / 100 } }
+                    for index in jobs[job].pins[pin].leaveHistory.indices { for k in jobs[job].pins[pin].leaveHistory[index].indices { jobs[job].pins[pin].leaveHistory[index][k] = jobs[job].pins[pin].leaveHistory[index][k] * Int64(fade) / 100 } }
+                } }
+            }
+            before = open.count
             field.prices.conflict = min(field.prices.conflict * RoutingTrace.growth / 100, 64 * unit)
             // A net without another way can only move its neighbors, so these take their turn in the same round.
             var queue = JobQueue(open), queued = Set(open), touched = queued, waiting: [Attempt] = []
@@ -464,7 +473,7 @@ final class RoutingNegotiation {
 
     private func request(_ attempt: Attempt) -> RoutingField.Request {
         let urgency = urgency(of: attempt.job), job = jobs[attempt.job]
-        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, relief: job.relief, emphasis: min(RoutingTrace.capPrice, job.tries / RoutingTrace.period), guarded: job.guarded, avoidsTop: job.avoidsTop, kept: attempt.kept)
+        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, relief: job.relief, emphasis: min(RoutingTrace.capPrice, job.tries / RoutingTrace.pricePeriod), guarded: job.guarded, avoidsTop: job.avoidsTop, kept: attempt.kept)
     }
 
     /// Adds the metal of a route to a net, which has none.
