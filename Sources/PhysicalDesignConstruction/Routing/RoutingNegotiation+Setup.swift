@@ -71,10 +71,11 @@ extension RoutingNegotiation {
         let instances = Dictionary(uniqueKeysWithValues: state.instances.map { ($0.name, $0) })
         let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
         let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, isOpen: { [occupancy] in occupancy.isOpen($0, for: $1) })
+        var resolved: [String: LayeredPinAntenna] = [:]
         for net in nets {
-            var pins: [Pin] = []
+            var pins: [Pin] = [], antennas: [NetAntenna.Terminal?] = []
             for (index, terminal) in state.nets[net].terminals.enumerated() {
-                var shapes: [LayerRect] = [], name = ""
+                var shapes: [LayerRect] = [], name = "", antenna: LayeredPinAntenna?
                 switch terminal {
                 case .port(let port):
                     shapes = ports[port]?.shapes ?? []
@@ -83,15 +84,17 @@ extension RoutingNegotiation {
                     name = "\(instance)/\(pin)"
                     if let instance = instances[instance], let pose = instance.pose, let master = rules.masters[instance.master],
                        let pin = master.pins.first(where: { $0.name == pin }) {
+                        antenna = resolved["\(master.name)/\(pin.name)"] ?? LayeredPinAntenna(pin, rules: rules)
+                        resolved["\(master.name)/\(pin.name)"] = antenna
                         shapes = pin.shapes.map { LayerRect($0.layer, master.place($0.rect, at: pose)) }
                     }
                 }
                 guard let center = NetPins.center(of: shapes) else {
                     throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(name) has no position.")
                 }
-                let found = finder.accesses(terminal: index, net: Int32(net), shapes: shapes.compactMap { shape in
-                    rules.layerIndex(shape.layer).map { ($0, shape.rect) }
-                })
+                let placed = shapes.compactMap { shape in rules.layerIndex(shape.layer).map { (layer: $0, rect: shape.rect) } }
+                antennas.append(antenna.map { NetAntenna.Terminal(antenna: $0, shapes: placed) })
+                let found = finder.accesses(terminal: index, net: Int32(net), shapes: placed)
                 try budget.spend(found.count + 1)
                 guard !found.isEmpty else {
                     throw Refusal(.infeasible, code: "pin_access", subject: state.nets[net].name,
@@ -108,7 +111,7 @@ extension RoutingNegotiation {
             let tree = NetTrees.connections(of: centers).reduce(Int64(0)) { sum, pair in
                 sum + abs(centers[pair.0].x - centers[pair.1].x) + abs(centers[pair.0].y - centers[pair.1].y)
             }
-            jobs.append(Job(net: net, pins: pins, order: Self.order(centers), extent: extent, longest: tree + maximumDetour))
+            jobs.append(Job(net: net, pins: pins, order: Self.order(centers), extent: extent, terminals: antennas, longest: tree + maximumDetour))
         }
         // Short nets have the fewest ways, so they choose first.
         jobs.sort { ($0.extent, $0.pins.count, $0.pins[0].center, $0.net) < ($1.extent, $1.pins.count, $1.pins[0].center, $1.net) }

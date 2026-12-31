@@ -26,6 +26,13 @@ final class RoutingNegotiation {
         var route = NetRoute()
         var metal = NetMetal()
         var numbers: [(layer: Int, number: Int32)] = []
+        /// The antenna values and shapes of the pins, or `nil` for ports.
+        let terminals: [NetAntenna.Terminal?]
+        /// The highest process layer on which wires should not leave the surroundings of a pin, and the elements that do.
+        var guards: [Int: Int] = [:]
+        var guarded: Set<Int> = []
+        /// Whether long wires should not use the highest layer.
+        var avoidsTop = false
         /// The largest length of the net.
         let longest: Int64
         /// How often the net was longer than that.
@@ -107,12 +114,22 @@ final class RoutingNegotiation {
     // MARK: Rounds
 
     func run() throws {
-        for job in jobs.indices {
-            let before = budget.usedWork
-            try reroute(job)
-            if budget.usedWork - before > 2_000_000 { RoutingTrace.write("SLOW \(job)/\(jobs.count) \(state.nets[jobs[job].net].name) pins \(jobs[job].pins.count) extent \(jobs[job].extent) work \(budget.usedWork - before)") }
+        for job in jobs.indices { try reroute(job) }
+        var changed = Array(jobs.indices)
+        while !changed.isEmpty {
+            let open = changed.filter(isOpen)
+            changed = try raiseGuards(try negotiate(open, changed: Set(changed)).sorted())
+            RoutingTrace.write("GUARDS \(changed.count)")
+            for job in changed { try reroute(job) }
         }
-        var open = jobs.indices.filter(isOpen), best = open.count, idle = 0, round = 0
+    }
+
+    /// Routes nets in conflict again until none is left.
+    ///
+    /// - Returns: `changed` with every net that was routed again.
+    private func negotiate(_ first: [Int], changed: Set<Int>) throws -> Set<Int> {
+        var changed = changed
+        var open = Array(Set(first)).sorted(), best = open.count, idle = 0, round = 0
         while !open.isEmpty {
             round += 1
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
@@ -157,6 +174,7 @@ final class RoutingNegotiation {
                 raiseHistory(of: job, conflicts(of: job))
                 if jobs[job].length > jobs[job].longest { try shorten(job) }
                 try reroute(job)
+                changed.insert(job)
                 for conflict in conflicts(of: job) {
                     guard let other = conflict.net else { continue }
                     touched.insert(other)
@@ -165,6 +183,7 @@ final class RoutingNegotiation {
             }
             open = touched.sorted().filter(isOpen)
         }
+        return changed
     }
 
     /// Whether a net breaks a rule, uses a tile beyond its limit or is too long.
@@ -218,6 +237,9 @@ final class RoutingNegotiation {
         var route = NetRoute(), tree: [Int] = [], isInTree: Set<Int> = []
         var prices = prices
         prices.relief = jobs[job].relief
+        prices.guarded = jobs[job].guarded
+        prices.guardPrice = 4096 * unit
+        prices.topFactor = jobs[job].avoidsTop ? 8 : 0
         let first = doors(jobs[job].pins[order[0].pin], net: net, prices)
         for (pin, near) in order.dropFirst() {
             let targets = doors(jobs[job].pins[pin], net: net, prices)

@@ -14,27 +14,10 @@ struct AntennaChecks {
         let limit: Double?
     }
 
-    /// The declared areas of a pin, resolved for each layer.
-    private struct Pin {
-        struct Gate {
-            let oxide: AntennaRules.Oxide
-            let areas: [Double]
-            let ratios: [Double?]
-            let sideRatios: [Double?]
-        }
-        let gates: [Gate]
-        /// Diffusion area on each layer, or `nil` where the pin reaches none.
-        let diffusion: [Double?]
-        let areas: [Double]
-        let sideAreas: [Double]
-        /// Whether the source tells how much gate area is behind the pin.
-        let isKnown: Bool
-    }
-
     private struct GateState {
         let node: Int
-        let pin: Pin
-        let gate: Pin.Gate
+        let pin: LayeredPinAntenna
+        let gate: LayeredPinAntenna.Gate
         var ratio = 0.0
         var sideRatio = 0.0
         var cutRatio = 0.0
@@ -184,46 +167,18 @@ struct AntennaChecks {
     // MARK: Pins
 
     /// Returns the declared areas of every terminal on the nets, or `nil` for ports and other nets.
-    private func resolvedPins(on nets: Set<Int>) -> [Pin?] {
+    private func resolvedPins(on nets: Set<Int>) -> [LayeredPinAntenna?] {
         let masters = Dictionary(state.instances.map { ($0.name, $0.master) }, uniquingKeysWith: { first, _ in first })
-        var known: [String: Pin] = [:]
+        var known: [String: LayeredPinAntenna] = [:]
         return conductors.terminals.map { entry in
             // Metal and gates outside the design are unknown to every tool that reads only the design.
             guard nets.contains(entry.net), case .pin(let instance, let name) = entry.terminal, let master = masters[instance],
                   let pin = rules.masters[master]?.pins.first(where: { $0.name == name }) else { return nil }
             if let resolved = known["\(master)/\(name)"] { return resolved }
-            let resolved = resolve(pin)
+            let resolved = LayeredPinAntenna(pin, rules: rules)
             known["\(master)/\(name)"] = resolved
             return resolved
         }
-    }
-
-    private func resolve(_ pin: ProcessRules.Master.Pin) -> Pin {
-        let antenna = pin.antenna ?? PinAntenna()
-        /// The value of the closest declared layer at or below each layer.
-        func carried(_ values: PinAntenna.Values) -> [Double?] {
-            var last = values.common
-            return rules.layers.map { layer in
-                if let value = values.layers[layer.name] { last = value }
-                return last
-            }
-        }
-        func partial(_ layer: ProcessRules.Layer, _ metal: PinAntenna.Values, _ cut: PinAntenna.Values) -> Double {
-            let values = layer.kind == .routing ? metal : cut
-            return values.layers[layer.name] ?? values.common ?? 0
-        }
-        let gates = AntennaRules.Oxide.allCases.compactMap { oxide -> Pin.Gate? in
-            guard let areas = antenna.gateAreas[oxide], !areas.isEmpty else { return nil }
-            return Pin.Gate(oxide: oxide, areas: carried(areas).map { $0 ?? 0 },
-                            ratios: rules.layers.map { ($0.kind == .routing ? antenna.metalRatios : antenna.cutRatios)[oxide]?[$0.name] },
-                            sideRatios: rules.layers.map { $0.kind == .routing ? antenna.metalSideRatios[oxide]?[$0.name] : nil })
-        }
-        var diffusion = carried(antenna.diffusionArea)
-        // The standard gives a driving pin without a declared area a diffusion of zero area.
-        if pin.direction == .output || pin.direction == .bidirectional { diffusion = diffusion.map { $0 ?? 0 } }
-        return Pin(gates: gates, diffusion: diffusion, areas: rules.layers.map { partial($0, antenna.metalArea, antenna.cutArea) },
-                   sideAreas: rules.layers.map { $0.kind == .routing ? partial($0, antenna.metalSideArea, .init()) : 0 },
-                   isKnown: !gates.isEmpty || !antenna.diffusionArea.isEmpty || pin.direction == .output)
     }
 
     private static func name(_ terminal: Terminal) -> String {

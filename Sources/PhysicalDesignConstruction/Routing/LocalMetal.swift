@@ -31,6 +31,20 @@ struct LocalMetal {
         return sum
     }
 
+    /// The length of all edges of the metal.
+    var perimeter: Int64 {
+        func isSet(_ column: Int, _ line: Int) -> Bool { column >= 0 && line >= 0 && column < columns && line < lines && cells[line * columns + column] }
+        var sum: Int64 = 0
+        for line in 0..<lines {
+            for column in 0..<columns where isSet(column, line) {
+                let width = xs[column + 1] - xs[column], height = ys[line + 1] - ys[line]
+                sum += (isSet(column - 1, line) ? 0 : height) + (isSet(column + 1, line) ? 0 : height)
+                    + (isSet(column, line - 1) ? 0 : width) + (isSet(column, line + 1) ? 0 : width)
+            }
+        }
+        return sum
+    }
+
     /// The largest rectangles that the metal contains.
     ///
     /// - Complexity: O(*n*³) in the number of rectangles.

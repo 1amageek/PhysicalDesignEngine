@@ -10,6 +10,11 @@ struct PathSearch {
         var jog: Int64
         /// How many times the prices of conflicts are halved for a net that must take a shorter way.
         var relief = 0
+        /// Elements that the net should not use, and their price.
+        var guarded: Set<Int> = []
+        var guardPrice: Int64 = 0
+        /// What a wire on the highest layer costs beyond its length, relative to it.
+        var topFactor: Int64 = 0
     }
 
     private let graph: TrackGraph
@@ -95,13 +100,17 @@ struct PathSearch {
             func price(_ element: Int) -> Int64? {
                 let owner = occupancy.owners[element]
                 guard owner == TrackOccupancy.free || owner == net else { return nil }
-                return ((occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])) >> prices.relief
+                let extra = !prices.guarded.isEmpty && prices.guarded.contains(element) ? prices.guardPrice : 0
+                return ((occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])) >> prices.relief + extra
             }
             if places[node].target == stamp, let end = targets[node] {
                 let total = entry.cost + end + extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
                 if (total, node) < best { best = (total, node) }
             }
-            func tilePrice(_ position: Int) -> Int64 { tiles.isFull(index, track: track, position: position) ? prices.conflict >> prices.relief : 0 }
+            func tilePrice(_ position: Int) -> Int64 {
+                let extra = index == graph.layers.count - 1 ? prices.topFactor * (layer.positions[position + 1] - layer.positions[position]) : 0
+                return tiles.isFull(index, track: track, position: position) ? prices.conflict >> prices.relief + extra : extra
+            }
             func point(_ along: Int64) -> Point { layer.isHorizontal ? Point(along, across) : Point(across, along) }
             func isInside(_ point: Point) -> Bool { point.x >= window.x0 && point.x <= window.x1 && point.y >= window.y0 && point.y <= window.y1 }
             if position + 1 < width {
