@@ -46,6 +46,7 @@ final class RoutingNegotiation {
     let graph: TrackGraph
     let vias: [ViaDefinition]
     let builder: NetBuilder
+    let leaveMetal: LeaveMetal
     var search: PathSearch
     var store: MetalStore
     var occupancy: TrackOccupancy
@@ -56,6 +57,8 @@ final class RoutingNegotiation {
     var jobs: [Job] = []
     var jobOfNet: [Int32: Int] = [:]
     var prices: PathSearch.Prices
+    /// The growth of a repeated price in hundredths. It rises while rounds bring no improvement.
+    var growth: Int64 = 110
     let margin: Int64
     let unit: Int64
 
@@ -74,6 +77,7 @@ final class RoutingNegotiation {
         self.vias = vias
         let assumed = try Self.assumedVias(graph, vias, rules)
         builder = NetBuilder(die: state.die, graph: graph, rules: rules, vias: vias, assumed: assumed)
+        leaveMetal = LeaveMetal(graph: graph, rules: rules, vias: assumed.map { vias[$0] })
         search = PathSearch(graph: graph, vias: assumed.map { vias[$0] }, rules: rules)
         occupancy = TrackOccupancy(graph: graph, vias: assumed.map { vias[$0] }, rules: rules)
         history = Array(repeating: 0, count: graph.elementCount)
@@ -134,6 +138,7 @@ final class RoutingNegotiation {
             round += 1
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
+            growth = min(200, RoutingTrace.growth + RoutingTrace.value("D", 10) * Int64(idle))
             guard idle < RoutingTrace.value("I", 40) else {
                 for job in open.prefix(Int(RoutingTrace.value("P", 60))) {
                     let owner = jobs[job]

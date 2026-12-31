@@ -70,7 +70,7 @@ extension RoutingNegotiation {
         let ports = Dictionary(uniqueKeysWithValues: state.ports.map { ($0.name, $0) })
         let instances = Dictionary(uniqueKeysWithValues: state.instances.map { ($0.name, $0) })
         let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
-        let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, isOpen: { [occupancy] in occupancy.isOpen($0, for: $1) })
+        let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: store, leaveMetal: leaveMetal, viaPrice: prices.via, isOpen: { [occupancy] in occupancy.isOpen($0, for: $1) })
         var resolved: [String: LayeredPinAntenna] = [:]
         for net in nets {
             var pins: [Pin] = [], antennas: [NetAntenna.Terminal?] = []

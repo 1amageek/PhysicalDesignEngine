@@ -17,8 +17,11 @@ struct PinAccess {
     let isInside: Bool
 
     /// A way from the access to a node. It runs along the layer to `turn`, crosses to `track` there and follows the track.
-    struct Leave {
+    ///
+    /// The track can also belong to a neighboring layer, which a via at the turn reaches.
+    struct Leave: Equatable {
         let turn: Int64
+        let layer: Int
         let track: Int
         let position: Int
         let length: Int64
@@ -31,6 +34,9 @@ struct PinAccessFinder {
     let rules: ProcessRules
     let vias: [ViaDefinition]
     let store: MetalStore
+    let leaveMetal: LeaveMetal
+    /// The length of wire that a via is worth.
+    let viaPrice: Int64
     /// Whether fixed metal leaves a net a way on from a node.
     let isOpen: (_ node: Int, _ net: Int32) -> Bool
 
@@ -50,13 +56,14 @@ struct PinAccessFinder {
                 for rect in rects { add(rect, layer: index, vias: (below, usable), all: rects, terminal: terminal, net: net, to: &found) }
             }
         }
-        if found.isEmpty {
+        // A pin with few ways out competes with its neighbors, so it can also leave between the tracks.
+        if found.reduce(0, { $0 + $1.leaves.count }) < 6 {
             for (index, layer) in graph.layers.enumerated() {
                 for shape in shapes where shape.layer == layer.process { addEscape(shape.rect, index, terminal, net, to: &found) }
             }
         }
         var seen: Set<[Int64]> = []
-        return found.filter { seen.insert([Int64($0.layer), $0.across, $0.at, $0.vias.isEmpty ? 0 : 1]).inserted }
+        return found.filter { seen.insert([Int64($0.layer), $0.across, $0.at, $0.vias.isEmpty ? 0 : 1, Int64($0.leaves.first?.turn ?? 0)]).inserted }
     }
 
     private func add(_ rect: Rect, layer index: Int, vias usable: (pin: Int, masters: [Int])?, all: [Rect], terminal: Int, net: Int32,
@@ -107,18 +114,18 @@ struct PinAccessFinder {
         let next = layer.positions.firstIndex(atLeast: at)
         var leaves: [PinAccess.Leave] = []
         if next < layer.positions.count, layer.positions[next] == at {
-            leaves = [.init(turn: at, track: track, position: next, length: 0)]
+            leaves = [.init(turn: at, layer: index, track: track, position: next, length: 0)]
         } else {
             // Neighboring pins can share a track, so a wire can also cross to the next track right at the pin.
             for landing in [track, track - 1, track + 1] where layer.tracks.indices.contains(landing) {
                 let distance = abs(layer.tracks[landing] - layer.tracks[track])
                 for position in [next - 1, next] where layer.positions.indices.contains(position) {
-                    let leave = PinAccess.Leave(turn: at, track: landing, position: position, length: 2 * distance + abs(layer.positions[position] - at))
-                    if graph.metal(access, leave).allSatisfy({ store.isFree(shape($0, net), on: layer.process) }) { leaves.append(leave) }
+                    let leave = PinAccess.Leave(turn: at, layer: index, track: landing, position: position, length: 2 * distance + abs(layer.positions[position] - at))
+                    if isFree(access, leave, net) { leaves.append(leave) }
                 }
             }
         }
-        leaves.removeAll { !isOpen(graph.node(index, track: $0.track, position: $0.position), net) }
+        leaves.removeAll { !isOpen(graph.node($0.layer, track: $0.track, position: $0.position), net) }
         guard !leaves.isEmpty else { return false }
         access.leaves = leaves
         found.append(access)
@@ -132,20 +139,41 @@ struct PinAccessFinder {
         func middle(_ range: (Int64, Int64)) -> Int64 { (range.0 + range.1) / 2 / grid * grid }
         var access = PinAccess(terminal: terminal, layer: index, across: middle(across), at: middle(along), vias: [], leaves: [], isInside: true)
         let next = layer.tracks.firstIndex(atLeast: access.across), start = layer.positions.firstIndex(atLeast: access.at)
-        for track in [next - 1, next] where layer.tracks.indices.contains(track) {
+        for track in (next - 2)...(next + 1) where layer.tracks.indices.contains(track) {
             for places in [Array(layer.positions[start...].prefix(40)), Array(layer.positions[..<start].suffix(40).reversed())] {
                 var count = 0
-                for (offset, place) in places.enumerated() where count < 3 {
+                for (offset, place) in places.enumerated() where count < 12 {
                     let position = place >= access.at ? start + offset : start - 1 - offset
-                    let leave = PinAccess.Leave(turn: place, track: track, position: position,
+                    let leave = PinAccess.Leave(turn: place, layer: index, track: track, position: position,
                                                 length: abs(place - access.at) + 2 * abs(layer.tracks[track] - access.across))
-                    guard isOpen(graph.node(index, track: track, position: position), net), graph.metal(access, leave).allSatisfy({ store.isFree(shape($0, net), on: layer.process) }) else { continue }
+                    guard isOpen(graph.node(index, track: track, position: position), net), isFree(access, leave, net) else { continue }
                     access.leaves.append(leave)
                     count += 1
                 }
             }
         }
+        for places in [Array(layer.positions[start...].prefix(40)), Array(layer.positions[..<start].suffix(40).reversed())] {
+            var count = 0
+            for (offset, place) in places.enumerated() where count < 12 {
+                let position = place >= access.at ? start + offset : start - 1 - offset
+                for (other, track) in [(index + 1, layer.trackAbove[position]), (index - 1, layer.trackBelow[position])] where track >= 0 {
+                    let positions = graph.layers[other].positions, near = positions.firstIndex(atLeast: access.across)
+                    for end in Set([near, near > 0 && positions.indices.contains(near) && positions[near] == access.across ? near : near - 1]).sorted()
+                        where positions.indices.contains(end) {
+                        let leave = PinAccess.Leave(turn: place, layer: other, track: Int(track), position: end,
+                                                    length: abs(place - access.at) + abs(positions[end] - access.across) + viaPrice)
+                        guard isOpen(graph.node(other, track: Int(track), position: end), net), isFree(access, leave, net) else { continue }
+                        access.leaves.append(leave)
+                        count += 1
+                    }
+                }
+            }
+        }
         if !access.leaves.isEmpty { found.append(access) }
+    }
+
+    private func isFree(_ access: PinAccess, _ leave: PinAccess.Leave, _ net: Int32) -> Bool {
+        leaveMetal.shapes(access, leave).allSatisfy { store.isFree(shape($0.rect, net), on: $0.layer) }
     }
 
     private func isFree(_ via: ViaDefinition, at point: Point, net: Int32) -> Bool {

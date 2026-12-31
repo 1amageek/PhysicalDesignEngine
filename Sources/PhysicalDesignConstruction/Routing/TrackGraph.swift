@@ -119,16 +119,6 @@ struct TrackGraph {
             : Rect(from - half, along - half, to + half, along + rest)
     }
 
-    /// Returns the wires that join an access to the node of one of its leaves.
-    func metal(_ access: PinAccess, _ leave: PinAccess.Leave) -> [Rect] {
-        let layer = layers[access.layer], node = layer.positions[leave.position], landing = layer.tracks[leave.track]
-        var wires: [Rect] = []
-        if leave.turn != access.at { wires.append(metal(access.layer, across: access.across, from: min(access.at, leave.turn), to: max(access.at, leave.turn))) }
-        if landing != access.across { wires.append(crossMetal(access.layer, at: leave.turn, from: min(landing, access.across), to: max(landing, access.across))) }
-        if node != leave.turn { wires.append(metal(access.layer, across: landing, from: min(leave.turn, node), to: max(leave.turn, node))) }
-        return wires
-    }
-
     func layer(ofNode node: Int) -> Int {
         var index = layers.count - 1
         while layers[index].firstNode > node { index -= 1 }

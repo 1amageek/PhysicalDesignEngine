@@ -25,13 +25,12 @@ extension RoutingNegotiation {
             for (number, leave) in access.leaves.enumerated() {
                 var cost = base + leave.length + pin.leaveHistory[index][number] >> prices.relief
                 if leave.length > 0 {
-                    let process = graph.layers[access.layer].process
-                    for metal in graph.metal(access, leave) {
+                    for (process, metal) in leaveMetal.shapes(access, leave) {
                         let shape = MetalStore.Shape(rect: metal, net: net, width: metal.shortSide, statedSpacing: nil, instance: -1)
                         if !store.isFree(shape, on: process) { cost += prices.conflict >> prices.relief }
                     }
                 }
-                let node = graph.node(access.layer, track: leave.track, position: leave.position)
+                let node = graph.node(leave.layer, track: leave.track, position: leave.position)
                 if let present = doors[node], present.cost <= cost { continue }
                 doors[node] = Door(exit: .init(access: access, leave: leave, choice: choice), cost: cost)
             }

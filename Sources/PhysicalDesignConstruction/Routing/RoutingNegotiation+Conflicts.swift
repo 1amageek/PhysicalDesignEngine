@@ -58,7 +58,7 @@ extension RoutingNegotiation {
     }
 
     /// Returns the price of a place after one more conflict. It grows faster where conflicts repeat.
-    func raised(_ price: Int64) -> Int64 { min(price * RoutingTrace.growth / 100 + RoutingTrace.step * unit / 4, 1_000_000 * unit) }
+    func raised(_ price: Int64) -> Int64 { min(price * growth / 100 + RoutingTrace.step * unit / 4, 1_000_000 * unit) }
 
     /// Raises the prices on both sides of each conflict.
     func raiseHistory(of job: Int, _ conflicts: [Conflict]) {
@@ -83,13 +83,12 @@ extension RoutingNegotiation {
         }
         for (number, pin) in jobs[job].pins.enumerated() where pin.reach.overlaps(region) {
             for (index, access) in pin.accesses.enumerated() {
-                if graph.layers[access.layer].process == layer {
-                    for (choice, leave) in access.leaves.enumerated() where leave.length > 0 {
-                        let isNear = graph.metal(access, leave).contains { $0.overlaps(region) }
-                        guard isNear else { continue }
-                        isRaised = isRaised || jobs[job].route.exits.contains { $0.access.terminal == number && ($0.access.across, $0.access.at) == (access.across, access.at) && ($0.leave.turn, $0.leave.track, $0.leave.position) == (leave.turn, leave.track, leave.position) }
-                        jobs[job].pins[number].leaveHistory[index][choice] = raised(pin.leaveHistory[index][choice])
+                for (choice, leave) in access.leaves.enumerated() where leave.length > 0 {
+                    guard leaveMetal.shapes(access, leave).contains(where: { $0.layer == layer && $0.rect.overlaps(region) }) else { continue }
+                    isRaised = isRaised || jobs[job].route.exits.contains {
+                        $0.access.terminal == number && ($0.access.layer, $0.access.across, $0.access.at) == (access.layer, access.across, access.at) && $0.leave == leave
                     }
+                    jobs[job].pins[number].leaveHistory[index][choice] = raised(pin.leaveHistory[index][choice])
                 }
                 let at = graph.point(access.layer, across: access.across, at: access.at)
                 for choice in pin.history[index].indices {

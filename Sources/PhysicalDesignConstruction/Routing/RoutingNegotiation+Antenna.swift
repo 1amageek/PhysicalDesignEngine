@@ -38,7 +38,7 @@ extension RoutingNegotiation {
         var near = pin.reach
         for access in pin.accesses {
             for leave in access.leaves {
-                let at = graph.point(access.layer, track: leave.track, at: graph.layers[access.layer].positions[leave.position])
+                let at = graph.point(leave.layer, track: leave.track, at: graph.layers[leave.layer].positions[leave.position])
                 near = near.union(Rect(at.x, at.y, at.x, at.y).expanded(x: 2 * unit, y: 2 * unit))
             }
         }

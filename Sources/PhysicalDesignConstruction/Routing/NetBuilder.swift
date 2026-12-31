@@ -73,11 +73,20 @@ struct NetBuilder {
             }
         }
         for exit in route.exits {
-            let access = exit.access, layer = graph.layers[access.layer], node = layer.positions[exit.leave.position]
-            let landing = layer.tracks[exit.leave.track]
-            run(access.layer, across: access.across, access.at, exit.leave.turn)
-            if landing != access.across { cross(access.layer, at: exit.leave.turn, access.across, landing) }
-            run(access.layer, across: landing, exit.leave.turn, node)
+            let access = exit.access, leave = exit.leave, layer = graph.layers[access.layer]
+            let landing = graph.layers[leave.layer].tracks[leave.track], node = graph.layers[leave.layer].positions[leave.position]
+            run(access.layer, across: access.across, access.at, leave.turn)
+            if leave.layer == access.layer {
+                if landing != access.across { cross(access.layer, at: leave.turn, access.across, landing) }
+                run(access.layer, across: landing, leave.turn, node)
+            } else {
+                let number = assumed[min(access.layer, leave.layer)], master = vias[number], isUp = leave.layer > access.layer
+                let at = graph.point(access.layer, across: access.across, at: leave.turn)
+                placed.append((number, at))
+                add(Joint(at: leave.turn, pad: (isUp ? master.lower : master.upper).rect.offset(by: at)), access.layer, across: access.across)
+                add(Joint(at: access.across, pad: (isUp ? master.upper : master.lower).rect.offset(by: at)), leave.layer, across: landing)
+                run(leave.layer, across: landing, access.across, node)
+            }
             var pad: Rect?
             if !access.vias.isEmpty {
                 let number = access.vias[exit.choice], master = vias[number], at = graph.point(access.layer, across: access.across, at: access.at)
