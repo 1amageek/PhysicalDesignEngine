@@ -17,9 +17,39 @@ struct PathSearch {
         var topFactor: Int64 = 0
     }
 
+    /// The numbers of one layer. Its lists lie in `tracks` and `positions` of the search, so a step copies no reference.
+    private struct Layer {
+        let isHorizontal: Bool
+        let width: Int
+        let trackCount: Int
+        let firstNode: Int
+        let firstVia: Int
+        let firstTrack: Int
+        let firstPosition: Int
+        let leastRun: Int64
+    }
+
+    /// A coordinate along the tracks of a layer with what crosses it.
+    private struct Position {
+        let at: Int64
+        /// The tracks of the layers above and below, or -1.
+        let above: Int32
+        let below: Int32
+    }
+
+    /// A track with its position on the tracks of the layers above and below.
+    private struct Track {
+        let at: Int64
+        let above: Int32
+        let below: Int32
+    }
+
     private let graph: TrackGraph
-    /// For each layer, the distance between the ends of a wire that has the least area.
-    private let leastRuns: [Int64]
+    private let layers: [Layer]
+    private let tracks: [Track]
+    private let positions: [Position]
+    private let nodeCount: Int
+    private let firstJog: Int
     private struct Place {
         var cost: Int64 = 0
         /// The search that reached the node, and the search that can end there.
@@ -28,19 +58,31 @@ struct PathSearch {
         /// How the node was reached: 0 from a start, 1 and 2 along the track upward and downward, 3 from the layer below, 4 from
         /// above, 5 and 6 from the track before and after.
         var arrival: UInt8 = 0
+        /// Whether the node waits in the queue.
+        var isOpen = false
     }
 
     private var places: [Place]
     private var stamp: Int32 = 0
-    private var heap = MinimumHeap()
+    private var queue = MinimumHeap()
 
     init(graph: TrackGraph, vias: [ViaDefinition], rules: ProcessRules) {
         self.graph = graph
-        leastRuns = graph.layers.enumerated().map { index, layer in
+        nodeCount = graph.nodeCount
+        firstJog = graph.firstJog
+        var layers: [Layer] = [], tracks: [Track] = [], positions: [Position] = []
+        for (index, layer) in graph.layers.enumerated() {
             // The metal of the vias counts, so a stack can need no wire at all.
             let pad = max(index < vias.count ? vias[index].lower.rect.area : 0, index > 0 ? vias[index - 1].upper.rect.area : 0)
-            return max(0, ((rules.layers[layer.process].minimumArea ?? 0) - pad + layer.width - 1) / layer.width)
+            let leastRun = max(0, ((rules.layers[layer.process].minimumArea ?? 0) - pad + layer.width - 1) / layer.width)
+            layers.append(Layer(isHorizontal: layer.isHorizontal, width: layer.positions.count, trackCount: layer.tracks.count, firstNode: layer.firstNode,
+                                firstVia: layer.firstVia, firstTrack: tracks.count, firstPosition: positions.count, leastRun: leastRun))
+            // A track is a position of the neighboring layers.
+            let above = index + 1 < graph.layers.count ? graph.layers[index + 1].positionOfBelow : [], below = index > 0 ? graph.layers[index - 1].positionOfAbove : []
+            for (track, at) in layer.tracks.enumerated() { tracks.append(Track(at: at, above: above.isEmpty ? -1 : above[track], below: below.isEmpty ? -1 : below[track])) }
+            for (place, at) in layer.positions.enumerated() { positions.append(Position(at: at, above: layer.trackAbove[place], below: layer.trackBelow[place])) }
         }
+        (self.layers, self.tracks, self.positions) = (layers, tracks, positions)
         places = Array(repeating: Place(), count: graph.nodeCount)
     }
 
@@ -60,7 +102,7 @@ struct PathSearch {
     mutating func path(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], window: Rect, prices: Prices, startsInTree: Bool,
               occupancy: borrowing TrackOccupancy, history: [Int32], tiles: TileUse, budget: ExecutionBudget) throws -> Path? {
         stamp += 1
-        heap.removeAll()
+        queue.removeAll()
         guard var goal = targets.keys.first.map({ box(of: $0) }) else { return nil }
         var lowest = graph.layers.count, highest = 0
         for node in targets.keys {
@@ -82,21 +124,25 @@ struct PathSearch {
             places[node].cost = cost
             places[node].arrival = arrival
             let x = max(0, goal.x0 - point.x, point.x - goal.x1), y = max(0, goal.y0 - point.y, point.y - goal.y1)
-            let across = graph.layers[layer].isHorizontal ? y : x
+            let across = layers[layer].isHorizontal ? y : x
             let least = across == 0 ? straight[layer] : min(bent[layer], straight[layer] + (prices.jog - 1) * across)
-            heap.push(.init(total: cost + x + y + least, cost: cost, node: Int32(node)))
+            queue.push(.init(total: cost + x + y + least, rest: x + y + least, node: Int32(node)))
+            places[node].isOpen = true
         }
         for start in starts { reach(start.node, start.cost, 0, box(of: start.node).center, graph.layer(ofNode: start.node)) }
 
-        while let entry = heap.pop() {
+        while let entry = queue.pop() {
             guard entry.total < best.cost else { break }
             let node = Int(entry.node)
-            guard entry.cost == places[node].cost else { continue }
+            // An entry stays in the queue when a cheaper way to its node appears. That way came out first.
+            guard places[node].isOpen else { continue }
+            places[node].isOpen = false
+            let reached = places[node].cost
             visited += 1
             if visited & 1023 == 0 { try budget.spend(1024) }
-            let index = graph.layer(ofNode: node), layer = graph.layers[index], width = layer.positions.count
-            let track = (node - layer.firstNode) / width, position = (node - layer.firstNode) % width
-            let along = layer.positions[position], across = layer.tracks[track]
+            let index = self.layer(of: node), layer = layers[index], width = layer.width
+            let (track, position) = (node - layer.firstNode).quotientAndRemainder(dividingBy: width)
+            let here = positions[layer.firstPosition + position], line = tracks[layer.firstTrack + track], along = here.at, across = line.at
             func price(_ element: Int) -> Int64? {
                 let owner = occupancy.owners[element]
                 guard owner == TrackOccupancy.free || owner == net else { return nil }
@@ -104,48 +150,46 @@ struct PathSearch {
                 return ((occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])) >> prices.relief + extra
             }
             if places[node].target == stamp, let end = targets[node] {
-                let total = entry.cost + end + extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
+                let total = reached + end + extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
                 if (total, node) < best { best = (total, node) }
             }
             func tilePrice(_ position: Int) -> Int64 {
-                let extra = index == graph.layers.count - 1 ? prices.topFactor * (layer.positions[position + 1] - layer.positions[position]) : 0
+                let extra = prices.topFactor > 0 && index == layers.count - 1 ? prices.topFactor * (positions[layer.firstPosition + position + 1].at - positions[layer.firstPosition + position].at) : 0
                 return tiles.isFull(index, track: track, position: position) ? prices.conflict >> prices.relief + extra : extra
             }
             func point(_ along: Int64) -> Point { layer.isHorizontal ? Point(along, across) : Point(across, along) }
             func isInside(_ point: Point) -> Bool { point.x >= window.x0 && point.x <= window.x1 && point.y >= window.y0 && point.y <= window.y1 }
             if position + 1 < width {
-                let next = layer.positions[position + 1], place = point(next)
-                if isInside(place), let price = price(node) { reach(node + 1, entry.cost + next - along + price + tilePrice(position), 1, place, index) }
+                let next = positions[layer.firstPosition + position + 1].at, place = point(next)
+                if isInside(place), let price = price(node) { reach(node + 1, reached + next - along + price + tilePrice(position), 1, place, index) }
             }
             if position > 0 {
-                let next = layer.positions[position - 1], place = point(next)
-                if isInside(place), let price = price(node - 1) { reach(node - 1, entry.cost + along - next + price + tilePrice(position - 1), 2, place, index) }
+                let next = positions[layer.firstPosition + position - 1].at, place = point(next)
+                if isInside(place), let price = price(node - 1) { reach(node - 1, reached + along - next + price + tilePrice(position - 1), 2, place, index) }
             }
-            if track + 1 < layer.tracks.count {
-                let next = layer.tracks[track + 1], place = layer.isHorizontal ? Point(along, next) : Point(next, along)
-                if isInside(place), let price = price(graph.firstJog + node) {
-                    reach(node + width, entry.cost + (next - across) * prices.jog + price, 5, place, index)
+            if track + 1 < layer.trackCount {
+                let next = tracks[layer.firstTrack + track + 1].at, place = layer.isHorizontal ? Point(along, next) : Point(next, along)
+                if isInside(place), let price = price(firstJog + node) {
+                    reach(node + width, reached + (next - across) * prices.jog + price, 5, place, index)
                 }
             }
             if track > 0 {
-                let next = layer.tracks[track - 1], place = layer.isHorizontal ? Point(along, next) : Point(next, along)
-                if isInside(place), let price = price(graph.firstJog + node - width) {
-                    reach(node - width, entry.cost + (across - next) * prices.jog + price, 6, place, index)
+                let next = tracks[layer.firstTrack + track - 1].at, place = layer.isHorizontal ? Point(along, next) : Point(next, along)
+                if isInside(place), let price = price(firstJog + node - width) {
+                    reach(node - width, reached + (across - next) * prices.jog + price, 6, place, index)
                 }
             }
             let place = point(along), extensionPrice = extensionPrice(node, layer, index, startsInTree, prices.conflict, price)
-            if layer.trackAbove[position] >= 0 {
-                let upper = Int(layer.trackAbove[position]), via = graph.nodeCount + graph.via(above: index, track: track, upperTrack: upper)
-                if let price = price(via) {
-                    reach(graph.node(index + 1, track: upper, position: Int(graph.layers[index + 1].positionOfBelow[track])),
-                          entry.cost + prices.via + price + extensionPrice, 3, place, index + 1)
+            if here.above >= 0 {
+                let upper = Int(here.above), next = layers[index + 1]
+                if let price = price(nodeCount + layer.firstVia + track * next.trackCount + upper) {
+                    reach(next.firstNode + upper * next.width + Int(line.above), reached + prices.via + price + extensionPrice, 3, place, index + 1)
                 }
             }
-            if layer.trackBelow[position] >= 0 {
-                let lower = Int(layer.trackBelow[position]), via = graph.nodeCount + graph.via(above: index - 1, track: lower, upperTrack: track)
-                if let price = price(via) {
-                    reach(graph.node(index - 1, track: lower, position: Int(graph.layers[index - 1].positionOfAbove[track])),
-                          entry.cost + prices.via + price + extensionPrice, 4, place, index - 1)
+            if here.below >= 0 {
+                let lower = Int(here.below), next = layers[index - 1]
+                if let price = price(nodeCount + next.firstVia + lower * layer.trackCount + track) {
+                    reach(next.firstNode + lower * next.width + Int(line.below), reached + prices.via + price + extensionPrice, 4, place, index - 1)
                 }
             }
         }
@@ -155,24 +199,24 @@ struct PathSearch {
     }
 
     /// Returns the price of the metal that a short wire needs beyond its ends for the least area.
-    private func extensionPrice(_ node: Int, _ layer: TrackGraph.Layer, _ index: Int, _ startsInTree: Bool, _ conflict: Int64,
+    private func extensionPrice(_ node: Int, _ layer: Layer, _ index: Int, _ startsInTree: Bool, _ conflict: Int64,
                                 _ price: (Int) -> Int64?) -> Int64 {
-        let width = layer.positions.count, first = node - (node - layer.firstNode) % width
+        let width = layer.width, first = node - (node - layer.firstNode) % width
         var start = node
         let arrival = places[node].arrival
-        func run() -> Int64 { abs(layer.positions[node - first] - layer.positions[start - first]) }
-        while run() < leastRuns[index], places[start].arrival == 1 || places[start].arrival == 2 { start += places[start].arrival == 1 ? -1 : 1 }
-        var missing = leastRuns[index] - run()
+        func run() -> Int64 { abs(positions[layer.firstPosition + node - first].at - positions[layer.firstPosition + start - first].at) }
+        while run() < layer.leastRun, places[start].arrival == 1 || places[start].arrival == 2 { start += places[start].arrival == 1 ? -1 : 1 }
+        var missing = layer.leastRun - run()
         if places[start].arrival >= 5 {
             // The metal of a jog counts too.
             let track = (first - layer.firstNode) / width, other = places[start].arrival == 5 ? track - 1 : track + 1
-            missing -= abs(layer.tracks[track] - layer.tracks[other])
+            missing -= abs(tracks[layer.firstTrack + track].at - tracks[layer.firstTrack + other].at)
         }
         guard missing > 0, !(places[start].arrival == 0 && startsInTree) else { return 0 }
         func beyond(_ end: Int, isUpward: Bool) -> Int64 {
             var place = end - first, sum: Int64 = 0
-            let limit = layer.positions[place] + (isUpward ? missing : -missing)
-            while isUpward ? layer.positions[place] < limit : layer.positions[place] > limit {
+            let limit = positions[layer.firstPosition + place].at + (isUpward ? missing : -missing)
+            while isUpward ? positions[layer.firstPosition + place].at < limit : positions[layer.firstPosition + place].at > limit {
                 let edge = isUpward ? place : place - 1
                 guard edge >= 0, edge + 1 < width, let price = price(first + edge) else { return 4 * conflict }
                 sum += price
@@ -215,6 +259,12 @@ struct PathSearch {
         path.nodes.reverse()
         path.elements.reverse()
         return path
+    }
+
+    private func layer(of node: Int) -> Int {
+        var index = layers.count - 1
+        while layers[index].firstNode > node { index -= 1 }
+        return index
     }
 
     private func box(of node: Int) -> Rect {

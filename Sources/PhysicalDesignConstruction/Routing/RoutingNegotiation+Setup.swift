@@ -133,7 +133,7 @@ extension RoutingNegotiation {
         func open(_ pin: Int) {
             for other in neighbors[pin] where !seen.contains(other) {
                 near[other] = pin
-                heap.push(.init(total: distance(centers[pin], centers[other]), cost: 0, node: Int32(other)))
+                heap.push(.init(total: distance(centers[pin], centers[other]), rest: 0, node: Int32(other)))
             }
         }
         open(first)
