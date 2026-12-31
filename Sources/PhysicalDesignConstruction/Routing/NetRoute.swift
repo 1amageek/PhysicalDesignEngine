@@ -13,6 +13,13 @@ struct NetRoute {
     /// Edges and vias as `TrackOccupancy` numbers them.
     var elements: Set<Int> = []
     var exits: [Exit] = []
+    /// The masters that replace those of the search.
+    var masters: [ViaPlace: Int] = [:]
+
+    struct ViaPlace: Hashable {
+        let cutLayer: String
+        let at: Point
+    }
     var isEmpty: Bool { exits.isEmpty }
 }
 

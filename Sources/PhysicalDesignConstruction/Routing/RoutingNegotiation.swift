@@ -68,6 +68,10 @@ final class RoutingNegotiation {
     var jobOfNet: [Int32: Int] = [:]
     var prices: PathSearch.Prices
     let margin: Int64
+    /// The number of rounds without fewer conflicts after which the search ends.
+    static let patience = 40
+    /// The price of a conflict after one more round or one more conflict at the same place, in percent of the last one.
+    static let growthPercent: Int64 = 110
     let unit: Int64
 
     init(state: PhysicalState, nets: [Int], parameters: RoutingParameters, rules: ProcessRules, budget: ExecutionBudget) throws {
@@ -100,7 +104,7 @@ final class RoutingNegotiation {
         let first = graph.layers[0].process, last = graph.layers[graph.layers.count - 1].process
         store = MetalStore(area: state.die, rules: rules, layers: Set(max(0, first - 2)...min(rules.layers.count - 1, last + 2)))
         let pitch = graph.layers.map { $0.tracks.count > 1 ? $0.tracks[1] - $0.tracks[0] : $0.width }.min() ?? 1
-        prices = .init(via: RoutingTrace.value("V", 16) * pitch / 4, conflict: RoutingTrace.value("C", 16) * pitch / 4, jog: RoutingTrace.value("J", 2))
+        prices = .init(via: 4 * pitch, conflict: 4 * pitch, jog: 2)
         unit = pitch
         margin = 20 * pitch
         maximumDetour = parameters.maximumDetour
@@ -141,6 +145,7 @@ final class RoutingNegotiation {
             changed = try raiseGuards(try negotiate(open, changed: Set(changed)).sorted())
             for job in changed { try reroute(job) }
         }
+        try preferVias()
     }
 
     /// Routes nets in conflict again until none is left.
@@ -153,10 +158,10 @@ final class RoutingNegotiation {
             round += 1
             RoutingTrace.write("round \(round) conflicts \(open.count) work \(budget.usedWork) length \(jobs.reduce(0) { $0 + $1.metal.wires.reduce(0) { $0 + $1.rect.longSide } } / 1000)")
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
-            guard idle < RoutingTrace.value("I", 40) else {
+            guard idle < Self.patience else {
                 throw failure(open)
             }
-            prices.conflict = min(prices.conflict * RoutingTrace.value("G", 110) / 100, RoutingTrace.value("M", 256) * unit / 4)
+            prices.conflict = min(prices.conflict * Self.growthPercent / 100, 64 * unit)
             // A net without another way can only move its neighbors, so these take their turn in the same round.
             var queue = open, next = 0, queued = Set(open), touched = queued
             while next < queue.count {
@@ -180,7 +185,7 @@ final class RoutingNegotiation {
     }
 
     /// Whether a net breaks a rule, uses a tile beyond its limit or is too long.
-    private func isOpen(_ job: Int) -> Bool { jobs[job].length > jobs[job].longest || !conflicts(of: job).isEmpty }
+    func isOpen(_ job: Int) -> Bool { jobs[job].length > jobs[job].longest || !conflicts(of: job).isEmpty }
 
     /// Lets a net that is too long pass others at a lower price, which these then leave.
     private func shorten(_ job: Int) throws {
@@ -206,7 +211,7 @@ final class RoutingNegotiation {
 
     func results() -> [(net: Int, metal: NetMetal)] { jobs.map { ($0.net, $0.metal) } }
 
-    private func remove(_ job: Int) {
+    func remove(_ job: Int) {
         for (index, entry) in jobs[job].numbers.enumerated() {
             occupancy.add(jobs[job].metal.shapes[index].shape, on: entry.layer, by: -1)
             store.remove(entry.number, from: entry.layer)
@@ -217,8 +222,13 @@ final class RoutingNegotiation {
 
     private func reroute(_ job: Int) throws {
         remove(job)
+        jobs[job].route = try route(job, Int32(jobs[job].net))
+        try place(job)
+    }
+
+    /// Adds the metal of the route of a net, which has none.
+    func place(_ job: Int) throws {
         let net = Int32(jobs[job].net)
-        jobs[job].route = try route(job, net)
         jobs[job].metal = builder.metal(of: jobs[job].route, net: net, store: store) { layer, rect in
             edges(on: layer, under: rect).reduce(0) { sum, edge in
                 sum + (occupancy.counts[edge] > 0 ? prices.conflict : 0) + Int64(history[edge])
@@ -234,11 +244,12 @@ final class RoutingNegotiation {
 
     private func route(_ job: Int, _ net: Int32) throws -> NetRoute {
         // A net that keeps its conflicts looks for ways farther around them.
-        let order = jobs[job].order, margin = margin << Int64(min(6, jobs[job].tries / Int(RoutingTrace.value("T", 2))))
+        let urgency = min(6, jobs[job].tries / 2)
+        let order = jobs[job].order, margin = margin << Int64(urgency)
         var route = NetRoute(), tree: [Int] = [], isInTree: Set<Int> = []
         var prices = prices
         // It also accepts a longer way for each conflict that it avoids. Prices keep their proportions among each other.
-        prices.relief = jobs[job].relief - min(Int(RoutingTrace.value("U", 6)), jobs[job].tries / Int(RoutingTrace.value("T", 2)))
+        prices.relief = jobs[job].relief - urgency
         prices.guarded = jobs[job].guarded
         prices.guardPrice = 4096 * unit
         prices.topFactor = jobs[job].avoidsTop ? 8 : 0

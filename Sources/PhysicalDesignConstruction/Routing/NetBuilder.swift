@@ -58,6 +58,8 @@ struct NetBuilder {
         func run(_ index: Int, across: Int64, _ first: Int64, _ second: Int64) {
             if first != second { spans[Line(layer: index, isCross: false, line: across), default: []].append((min(first, second), max(first, second))) }
         }
+        /// Returns the master at a place, which can differ from the one that the search assumed.
+        func master(_ number: Int, _ at: Point) -> Int { route.masters[.init(cutLayer: vias[number].cutLayer, at: at)] ?? number }
         for element in route.elements {
             switch graph.element(element) {
             case .edge(let index, let track, let position):
@@ -66,8 +68,8 @@ struct NetBuilder {
             case .jog(let index, let track, let position):
                 cross(index, at: graph.layers[index].positions[position], graph.layers[index].tracks[track], graph.layers[index].tracks[track + 1])
             case .via(let index, let track, let upperTrack):
-                let at = graph.point(ofVia: element - graph.nodeCount), master = vias[assumed[index]]
-                placed.append((assumed[index], at))
+                let at = graph.point(ofVia: element - graph.nodeCount), number = master(assumed[index], at), master = vias[number]
+                placed.append((number, at))
                 add(Joint(at: graph.layers[index + 1].tracks[upperTrack], pad: master.lower.rect.offset(by: at)), index, across: graph.layers[index].tracks[track])
                 add(Joint(at: graph.layers[index].tracks[track], pad: master.upper.rect.offset(by: at)), index + 1, across: graph.layers[index + 1].tracks[upperTrack])
             }
@@ -80,8 +82,8 @@ struct NetBuilder {
                 if landing != access.across { cross(access.layer, at: leave.turn, access.across, landing) }
                 run(access.layer, across: landing, leave.turn, node)
             } else {
-                let number = assumed[min(access.layer, leave.layer)], master = vias[number], isUp = leave.layer > access.layer
                 let at = graph.point(access.layer, across: access.across, at: leave.turn)
+                let number = master(assumed[min(access.layer, leave.layer)], at), master = vias[number], isUp = leave.layer > access.layer
                 placed.append((number, at))
                 add(Joint(at: leave.turn, pad: (isUp ? master.lower : master.upper).rect.offset(by: at)), access.layer, across: access.across)
                 add(Joint(at: access.across, pad: (isUp ? master.upper : master.lower).rect.offset(by: at)), leave.layer, across: landing)
@@ -89,7 +91,8 @@ struct NetBuilder {
             }
             var pad: Rect?
             if !access.vias.isEmpty {
-                let number = access.vias[exit.choice], master = vias[number], at = graph.point(access.layer, across: access.across, at: access.at)
+                let at = graph.point(access.layer, across: access.across, at: access.at)
+                let number = master(access.vias[exit.choice], at), master = vias[number]
                 placed.append((number, at))
                 pad = (rules.layerIndex(master.upper.layer) == layer.process ? master.upper : master.lower).rect.offset(by: at)
             }
