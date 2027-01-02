@@ -105,7 +105,7 @@ Every result is shorter than the best seed of the reference. The reference also 
 and timing, so this is no comparison for one objective. Its overflow is zero for the two gcd
 designs, and there it is zero here too. Without a weight for congestion the overflow of most other
 designs is larger than that of the reference. With weight 1 for congestion it is below every seed of the reference for
-all designs except riscv32i, tinyRocket and jpeg on IHP. There, riscv32i lies between the seeds, and the overflow of
+all other designs except riscv32i, tinyRocket and jpeg on IHP. There, riscv32i lies between the seeds, and the overflow of
 tinyRocket (91.4 mm) and jpeg (883 mm) is larger than that of the worst seed (89.7 mm and 853 mm). `check_placement` of OpenROAD
 accepted all twelve placements, and also the twelve with weight 1 for all three terms. It found an
 overlap and a cell beside its site that were put into a copy.
@@ -191,7 +191,7 @@ the whole capacity, without a limit for detours and with the antenna cell of the
 
 Ten of the twelve designs are completed, and each state passed all required checks. The request did not require
 `antennaRatio`, which three nets of jpeg on sky130 violate. The open `wellSupply` on sky130 is a property of the placed cells
-without routing. tinyRocket on sky130 and jpeg on IHP were stopped after 1,500 s without a result.
+without routing. tinyRocket on sky130 and jpeg on IHP were stopped from outside after 1,500 s without a result. Their limit was 3,600 s.
 
 With a largest detour of 1 um, gcd on IHP is refused as `infeasible`, and with 2 um it is completed. riscv32i on
 sky130 with 10 um is completed in 62 s. These three runs used earlier placements.
@@ -206,15 +206,15 @@ short wires near them have no room for a shield.
 | Demanded part with a shield on both sides | 60% | 60% |
 | Covered part | 64.5% | 73.5% |
 | Shapes and vias of the shield | 60, 78 | 93, 97 |
-| `import` of the exported DEF | The same wires, rules and shields | The same state |
+| `import` of the exported DEF | The same state, except that the 128 tap cells have `DEF SOURCE DIST` as their reason | The same state |
 | OpenROAD `read_def` | The rule, 100 tapers and all 138 objects of the shield of the clock | The rule, 114 tapers and all 190 objects |
 
 No independent rule check examined wide wires and shields yet.
 
 ### Work for larger designs
 
-`RoutingScalingTests` routes generated designs with local nets in release configuration. The largest had 32,000 cells
-and took 18.5 s on a loaded host. The counted work of a net stayed between 0.94 and 1.0 times that at 1,000 cells.
+`RoutingScalingTests` routes generated designs with local nets in release configuration. The largest had 128,000 cells
+and took 41.6 s. The counted work of a net stayed between 0.94 and 1.0 times that at 1,000 cells.
 The bound of the profile is 1.5.
 
 ## Exchange with OpenROAD
