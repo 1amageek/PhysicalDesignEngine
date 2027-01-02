@@ -42,22 +42,33 @@ import Testing
             let partial = await project.engine().execute(try project.request("place-one", .placement(base: placed, parameters)))
             let improved = try #require(partial.revision, "\(partial)")
 
+            let routing = await project.engine().execute(try project.routing("route", base: improved))
+            let routed = try #require(routing.revision, "\(routing)")
+            #expect(try project.state(routed).nets.allSatisfy { $0.state == .connected && !$0.wires.isEmpty })
+            #expect(Set(routing.measurements.map(\.name)).isSuperset(of: ["wireLength", "singleCutVias", "trackUse", "fullTiles", "protectionCells"]))
+            #expect(routing.checks.first { $0.name == .routingLimits }?.outcome == .satisfied)
+            // Only the named net changes, and a later placement removes the wires of the nets that it moves.
+            let again = await project.engine().execute(try project.routing("route-one", base: routed, nets: ["n1"]))
+            let rerouted = try #require(again.revision, "\(again)")
+            #expect(try project.state(rerouted).nets.filter { $0.name != "n1" } == project.state(routed).nets.filter { $0.name != "n1" })
+
             // A check repeats every outcome of the publication, also the comparison with the base.
-            for published in [base, revision, placed, improved] {
+            for published in [base, revision, placed, improved, routed, rerouted] {
                 let all = await project.engine().execute(try project.request("all-\(published)", .check(base: published, .init(checks: CheckName.allCases))))
                 let record = try JSONDecoder().decode(PhysicalRevision.self, from: project.store.object(published))
                 let stored = try JSONDecoder().decode([CheckOutcome].self, from: project.store.object(record.checks))
                 #expect(all.checks == stored && stored.count == CheckName.allCases.count)
             }
 
-            let export = await project.engine().execute(try project.request("def", .export(base: revision, .def)))
+            let export = await project.engine().execute(try project.request("def", .export(base: routed, .def)))
             let output = try #require(export.output, "\(export)")
             let source = try project.write("import.def", project.store.object(output.object))
             let domain = PhysicalState.Domain(name: "core", region: Project.core, pinNets: Project.pinNets)
             let restored = await project.engine().execute(try project.request("import", .importDEF(.init(
                 source: source, core: Project.core, tapRule: .init(master: "TAP", distance: 1200), domains: [domain]))))
             #expect(restored.status == .completed, "\(restored)")
-            #expect(try project.state(restored.revision).supplyNets == project.state(revision).supplyNets)
+            #expect(try project.state(restored.revision).supplyNets == project.state(routed).supplyNets)
+            #expect(try project.state(restored.revision).nets == project.state(routed).nets)
         }
     }
 
@@ -252,6 +263,7 @@ import Testing
                 try project.request("d", .export(base: grid, .def)),
                 try project.placement("p", base: grid, weight: 1, timing: .init(constraints: project.constraints, corners: [
                     .init(name: "typical", libraries: ["timing"], resistance: 1000, capacitance: 200)])),
+                try project.routing("r", base: try await project.placed()),
                 try project.request("e", .importDEF(.init(source: source, core: Project.core, tapRule: .init(master: "TAP", distance: 1200), domains: [domain]))),
             ]
             for original in requests {
@@ -270,6 +282,21 @@ import Testing
                 }
                 #expect(count > 100, "\(original.run) ended after \(count) limits")
             }
+        }
+    }
+
+    @Test func aRefusedRoutingPublishesNothingAndNamesItsNets() async throws {
+        try await Project.with { project in
+            let placed = try await project.placed()
+            func refusal(_ request: PhysicalDesignRequest) async throws -> Refusal {
+                let result = await project.engine().execute(request)
+                #expect(result.status == .blocked && result.publication == .none && result.revision == nil)
+                return try #require(result.refusal)
+            }
+            let full = try await refusal(project.routing("full", base: placed, capacity: 0))
+            #expect(full.reason == .unresolved && full.nets?.isEmpty == false && full.tiles?.isEmpty == false, "\(full)")
+            let unknown = try await refusal(project.routing("unknown", base: placed, nets: ["absent"]))
+            #expect(unknown.reason == .inputContract && unknown.subject == "parameters.nets[0]")
         }
     }
 

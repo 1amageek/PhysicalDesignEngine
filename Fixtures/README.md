@@ -15,7 +15,7 @@ the expected one.
 
 | Runs | Expected outcome |
 |---|---|
-| `floorplan`, `powerGrid`, `placement`, `check`, `export`, `import` | `completed` |
+| `floorplan`, `powerGrid`, `placement`, `routing`, `check`, `export`, `import` | `completed` |
 | `refused-*` | `blocked`, one run for each refusal reason |
 
 The run ends at DEF. A layout stream needs cell layouts, which this process does not have.

@@ -79,6 +79,9 @@ output = run("export", "completed", "export", base=revision, parameters={"format
 state = json.loads(stored(json.loads(stored(revision))["state"]))
 placed = run("placement", "completed", "placement", base=revision, parameters=PLACEMENT, **PUBLISHES)["revision"]
 run("check-placement", "completed", "check", base=placed, reportLimit=5, parameters={"checks": ["cellLegality", "placementDensity", "preservation"]})
+ROUTING = {"layers": [{"layer": "m1", "capacityPPM": 800_000}, {"layer": "m2", "capacityPPM": 800_000}], "tile": 2000, "maximumDetour": 3000, "vias": ["V"]}
+routed = run("routing", "completed", "routing", base=placed, parameters=ROUTING, **PUBLISHES)["revision"]
+run("check-routing", "completed", "check", base=routed, reportLimit=5, parameters={"checks": ["netState", "routingLimits", "preservation"]})
 TIMING = {"constraints": reference("pair.sdc"), "corners": [{"name": "typical", "libraries": ["timing"], "resistance": 1000, "capacitance": 200}]}
 run("placement-timing", "completed", "placement", base=revision, **PUBLISHES,
     parameters=PLACEMENT | {"objective": {"wirelength": 1, "congestion": 0, "timing": 1}, "timing": TIMING})
@@ -92,5 +95,7 @@ run("refused-statement", "unsupportedStatement", "import", **PUBLISHES, paramete
 run("refused-operation", "unsupportedOperation", "clockTree", **PUBLISHES)
 run("refused-check", "violatedCheck", "powerGrid", base=floorplan, parameters=grid(1100), **PUBLISHES)
 run("refused-infeasible", "infeasible", "floorplan", parameters=FLOORPLAN | {"taps": {"master": "TAP", "distance": 40}}, **PUBLISHES)
+closed = [{"layer": layer, "capacityPPM": 0} for layer in ("m1", "m2")]
+run("refused-unresolved", "unresolved", "routing", base=placed, parameters=ROUTING | {"layers": closed}, **PUBLISHES)
 run("refused-limit", "exhaustedLimit", "floorplan", parameters=FLOORPLAN, **PUBLISHES,
     limits={"seconds": 30, "work": 3, "memoryBytes": 4_000_000_000})
