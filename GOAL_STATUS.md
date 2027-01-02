@@ -29,7 +29,7 @@ criteria have not been evaluated on the complete sequence.
 | PD-20 floorplan | Met here | `ConstructionTests`, `TapArrangementTests`; twelve designs below |
 | PD-21 power grid | Met here | `ConstructionTests`, also for straps that no connection reaches; twelve designs below |
 | PD-22 placement | Met here | `PlacementTests`, `TimingTests`; twelve designs below. The quality is compared for the wirelength only, and slack with wires has the accuracy of a setup analysis that is itself Partial |
-| PD-25 routing | Partial | `RoutingTests`, `RoutingRuleTests`, the check `routingLimits` with its defects, and the designs below. Two dense designs end as `unresolved`. The length, the vias and the rule violations are not compared with the reference tool yet |
+| PD-25 routing | Partial | `RoutingTests`, `RoutingRuleTests`, the check `routingLimits` with its defects, and the designs below. Two dense designs have no result. The length, the vias and the rule violations are not compared with the reference tool yet |
 | PD-23, 26, 29 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
 | PD-32 import | Partial | `DEFTests`; placed and routed DEF of OpenROAD for gcd on each process, placed DEF for tinyRocket on IHP |
@@ -133,7 +133,8 @@ terms. A value below 1 is an improvement of the term that gains weight. No desig
 
 The first weight for timing lengthens the wires by 5.9% and the first one for congestion by 6.2% in
 the geometric mean. Weight 1000 instead of 1 gave 0.972 of the total negative
-slack and 0.965 of the overflow, and again no design got worse in the term with more weight.
+slack and 0.965 of the overflow, and again no design got worse in the term with more weight. These two values
+were measured before the free tracks beside macros were corrected.
 On jpeg for IHP, no solution with weight for congestion was better than the first one. The gain of
 gcd for sky130 was too small for equal weights, because its gates cause most of the violation.
 
@@ -173,10 +174,24 @@ terms gave equal revisions in separate processes.
 The placements with weight 1 for wirelength and congestion were routed on all layers of the placement with
 the whole capacity, without a limit for detours and with the antenna cell of the process.
 
-@TABLE@
+| Design | Process | Length, mm | Vias | Antenna cells | Antenna ratios too large |
+|---|---|---|---|---|---|
+| gcd | sky130 | 5.97 | 1,833 | 0 | 0 |
+| gcd | IHP | 14.07 | 2,671 | 0 | 0 |
+| riscv32i | sky130 | 274.07 | 44,562 | 5 | 0 |
+| riscv32i | IHP | 476.05 | 63,893 | 1 | 0 |
+| aes | sky130 | 580.36 | 111,152 | 6 | 0 |
+| aes | IHP | 772.80 | 124,257 | 2 | 0 |
+| ibex | sky130 | 750.16 | 124,239 | 21 | 0 |
+| ibex | IHP | 1,094.04 | 135,212 | 5 | 0 |
+| tinyRocket | sky130 | no result in 1,500 s | | | |
+| tinyRocket | IHP | 2,003.67 | 213,895 | 24 | 0 |
+| jpeg | sky130 | 1,259.02 | 239,767 | 18 | 3 |
+| jpeg | IHP | no result in 1,500 s | | | |
 
-Every state passed all required checks and `antennaRatio`. The open `wellSupply` on sky130 is a property of the
-placed cells without routing. @OPEN@
+Ten of the twelve designs are completed, and each state passed all required checks. The request did not require
+`antennaRatio`, which three nets of jpeg on sky130 violate. The open `wellSupply` on sky130 is a property of the placed cells
+without routing. tinyRocket on sky130 and jpeg on IHP were stopped after 1,500 s without a result.
 
 With a largest detour of 1 um, gcd on IHP is refused as `infeasible`, and with 2 um it is completed. riscv32i on
 sky130 with 10 um is completed in 62 s. These three runs used earlier placements.
@@ -195,6 +210,12 @@ short wires near them have no room for a shield.
 | OpenROAD `read_def` | The rule, 100 tapers and all 138 objects of the shield of the clock | The rule, 114 tapers and all 190 objects |
 
 No independent rule check examined wide wires and shields yet.
+
+### Work for larger designs
+
+`RoutingScalingTests` routes generated designs with local nets in release configuration. The largest had 32,000 cells
+and took 18.5 s on a loaded host. The counted work of a net stayed between 0.94 and 1.0 times that at 1,000 cells.
+The bound of the profile is 1.5.
 
 ## Exchange with OpenROAD
 
