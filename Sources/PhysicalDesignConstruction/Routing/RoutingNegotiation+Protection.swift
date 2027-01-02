@@ -25,6 +25,7 @@ extension RoutingNegotiation {
             if let region = place.region { state.regions[region].instances.append(cell.name) }
             state.nets[net].terminals.append(.pin(instance: cell.name, pin: pin.name))
             jobs[job].pins.append(joined.pin)
+            jobs[job].ends.append(.pin(instance: cell.name, pin: pin.name))
             jobs[job].terminals.append(joined.antenna)
             orderPins(of: job)
             // The charge leaves through the cell, so the wire to the gate needs no detour.

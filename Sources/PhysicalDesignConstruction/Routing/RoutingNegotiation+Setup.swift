@@ -77,9 +77,17 @@ extension RoutingNegotiation {
         let ports = Dictionary(uniqueKeysWithValues: state.ports.map { ($0.name, $0) })
         let instances = Dictionary(uniqueKeysWithValues: state.instances.map { ($0.name, $0) })
         for net in nets {
-            let pins = try state.nets[net].terminals.enumerated().map { index, terminal in
+            let placed = try state.nets[net].terminals.map { terminal in
+                let shapes: [LayerRect] = if case .port(let port) = terminal { ports[port]?.shapes ?? [] } else { shapes(of: terminal, instances) }
+                guard let center = NetPins.center(of: shapes) else {
+                    throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(Self.name(terminal)) has no position.", nets: [state.nets[net].name])
+                }
+                return (center: center, shapes: shapes, terminal: terminal)
+            }.sorted { ($0.center, $0.shapes[0], $0.terminal) < ($1.center, $1.shapes[0], $1.terminal) }
+            let pins = try placed.enumerated().map { index, place in
+                let terminal = place.terminal
                 let pin = switch terminal {
-                case .port(let port): try pin(ifReachable: index, terminal, shapes: ports[port]?.shapes ?? [], net: net)
+                case .port: try pin(ifReachable: index, terminal, shapes: place.shapes, net: net)
                 case .pin(let instance, _): try pin(ifReachable: index, terminal, instances[instance], net: net)
                 }
                 guard let pin else {
@@ -88,11 +96,18 @@ extension RoutingNegotiation {
                 }
                 return pin
             }
-            jobs.append(Job(net: net, pins: pins.map(\.pin), terminals: pins.map(\.antenna)))
+            jobs.append(Job(net: net, pins: pins.map(\.pin), ends: placed.map(\.terminal), terminals: pins.map(\.antenna)))
             orderPins(of: jobs.count - 1)
         }
         // Short nets have the fewest ways, so they choose first.
         jobs.sort { ($0.extent, $0.pins.count, $0.pins[0].center, $0.net) < ($1.extent, $1.pins.count, $1.pins[0].center, $1.net) }
+    }
+
+    /// Returns the metal of a pin of a placed cell.
+    private func shapes(of terminal: Terminal, _ instances: [String: PhysicalState.Instance]) -> [LayerRect] {
+        guard case .pin(let instance, let name) = terminal, let instance = instances[instance], let pose = instance.pose, let master = rules.masters[instance.master],
+              let pin = master.pins.first(where: { $0.name == name }) else { return [] }
+        return pin.shapes.map { LayerRect($0.layer, master.place($0.rect, at: pose)) }
     }
 
     /// Returns a pin of a cell with its antenna values, or `nil` when no track reaches it.

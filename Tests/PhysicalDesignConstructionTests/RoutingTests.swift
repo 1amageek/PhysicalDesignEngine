@@ -63,6 +63,26 @@ import Testing
         #expect(found == [], "\(found)")
     }
 
+    /// New names reverse the order of cells, nets and terminals in the state.
+    @Test(arguments: [UInt64(1), 2, 3]) func namesAndTheirOrderChangeNoWire(_ seed: UInt64) async throws {
+        let base = GeneratedRouting.random(cells: 200, seed: seed, longNets: 10)
+        func renamed(_ name: String) -> String { "r" + String(name.map { $0.isNumber ? Character(String(9 - $0.wholeNumberValue!)) : $0 }) + "_\(9 - name.count)" }
+        var other = base
+        for index in other.instances.indices { other.instances[index].name = renamed(other.instances[index].name) }
+        for index in other.nets.indices {
+            other.nets[index].name = renamed(other.nets[index].name)
+            other.nets[index].terminals = other.nets[index].terminals.map { if case .pin(let instance, let pin) = $0 { .pin(instance: renamed(instance), pin: pin) } else { $0 } }
+        }
+        other = other.canonical()
+        #expect(other.nets.map(\.name) != base.nets.map { renamed($0.name) })
+        let first = try await route(base, parameters()), second = try await route(other, parameters())
+        let wires = Dictionary(uniqueKeysWithValues: second.state.nets.map { ($0.name, $0) })
+        for net in first.state.nets {
+            let same = try #require(wires[renamed(net.name)])
+            #expect(net.wires == same.wires && net.vias == same.vias && net.patches == same.patches, "\(net.name)")
+        }
+    }
+
     /// Nets without a common tile are routed at the same time.
     @Test(arguments: [1, 8]) func theNumberOfSearchesChangesNothing(_ count: Int) async throws {
         let base = GeneratedRouting.random(cells: 600, seed: 5, longNets: 40), used = ExecutionBudget.ample

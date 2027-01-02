@@ -18,7 +18,7 @@ extension RoutingNegotiation {
             guard let (pair, length) = try separation(beyond: jobs[job].longest, in: job) else { continue }
             let net = state.nets[jobs[job].net]
             throw Refusal(.infeasible, code: "detour", subject: net.name,
-                          "The shortest way between \(Self.name(net.terminals[pair.0])) and \(Self.name(net.terminals[pair.1])) past the fixed metal has the length \(length). "
+                          "The shortest way between \(Self.name(jobs[job].ends[pair.0])) and \(Self.name(jobs[job].ends[pair.1])) past the fixed metal has the length \(length). "
                               + "The net can have \(jobs[job].longest).", nets: names)
         }
         throw Refusal(.unresolved, code: "detour", subject: state.nets[jobs[shown].net].name,
@@ -41,8 +41,8 @@ extension RoutingNegotiation {
         let net = state.nets[jobs[job].net], first = jobs[job].order[0].pin
         let isProven = try leastLength(from: jobs[job].pins[first], to: jobs[job].pins[pin], of: job) == nil
         return Refusal(isProven ? .infeasible : .unresolved, code: "unreachable_pin", subject: net.name,
-                       isProven ? "Fixed metal separates \(Self.name(net.terminals[pin])) from \(Self.name(net.terminals[first])) on the selected layers."
-                           : "The search found no way from \(Self.name(net.terminals[pin])) to the rest of the net.", nets: [net.name])
+                       isProven ? "Fixed metal separates \(Self.name(jobs[job].ends[pin])) from \(Self.name(jobs[job].ends[first])) on the selected layers."
+                           : "The search found no way from \(Self.name(jobs[job].ends[pin])) to the rest of the net.", nets: [net.name])
     }
 
     /// Returns a lower bound of the wire between two pins, or `nil` when no tracks join them.

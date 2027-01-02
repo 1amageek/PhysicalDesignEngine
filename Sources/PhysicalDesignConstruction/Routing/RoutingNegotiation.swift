@@ -28,7 +28,9 @@ final class RoutingNegotiation {
     struct Job {
         /// The index of the net in the state.
         let net: Int
+        /// The pins by their positions, so that names have no effect, and the terminal of each.
         var pins: [Pin]
+        var ends: [Terminal]
         /// The pins in the order in which they join, each with an earlier pin nearby.
         var order: [Join] = []
         var extent: Int64 = 0
