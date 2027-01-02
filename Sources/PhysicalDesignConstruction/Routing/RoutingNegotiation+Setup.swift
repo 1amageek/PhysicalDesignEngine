@@ -112,20 +112,22 @@ extension RoutingNegotiation {
         let placed = shapes.compactMap { shape in rules.layerIndex(shape.layer).map { (layer: $0, rect: shape.rect) } }
         let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: field.store, leaveMetal: leaveMetal, viaPrice: field.prices.via,
                                      isOpen: { [occupancy = field.occupancy] node, net in occupancy.isOpen(node, for: net) })
-        let found = finder.accesses(terminal: index, net: Int32(net), shapes: placed)
+        var found = finder.accesses(terminal: index, net: Int32(net), shapes: placed)
+        // Only a search of every place proves that none fits.
+        if found.isEmpty { found = finder.accesses(terminal: index, net: Int32(net), shapes: placed, everywhere: true) }
         try budget.spend(found.count + 1)
         guard !found.isEmpty else { return nil }
         let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }
         let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
         var reach = places.dropFirst().reduce(Rect(places[0].x, places[0].y, places[0].x, places[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
             .expanded(x: largestVia + 2 * unit, y: largestVia + 2 * unit)
-        for access in found { for leave in access.leaves where leave.length > 0 { for (_, metal) in leaveMetal.shapes(access, leave) { reach = reach.union(metal) } } }
+        for access in found { for leave in access.leaves where leave.hasMetal { for (_, metal) in leaveMetal.shapes(access, leave) { reach = reach.union(metal) } } }
         return (Pin(accesses: found, history: found.map { Array(repeating: 0, count: max(1, $0.vias.count)) },
-                    leaveHistory: found.map { Array(repeating: 0, count: $0.leaves.count) }, center: Point(center.x / 2, center.y / 2), reach: reach),
+                    leaveHistory: found.map { Array(repeating: 0, count: $0.leaves.count) }, center: Point(center.x / 2, center.y / 2), twiceCenter: center, metal: placed, reach: reach),
                 antenna.map { NetAntenna.Terminal(antenna: $0, shapes: placed) })
     }
 
-    private static func name(_ terminal: Terminal) -> String {
+    static func name(_ terminal: Terminal) -> String {
         switch terminal {
         case .port(let port): "port \(port)"
         case .pin(let instance, let pin): "\(instance)/\(pin)"
@@ -137,9 +139,10 @@ extension RoutingNegotiation {
         let centers = jobs[job].pins.map(\.center), xs = centers.map(\.x), ys = centers.map(\.y)
         jobs[job].extent = (xs.max() ?? 0) - (xs.min() ?? 0) + (ys.max() ?? 0) - (ys.min() ?? 0)
         jobs[job].order = Self.order(centers)
-        jobs[job].longest = maximumDetour + NetTrees.connections(of: centers).reduce(Int64(0)) { sum, pair in
-            sum + abs(centers[pair.0].x - centers[pair.1].x) + abs(centers[pair.0].y - centers[pair.1].y)
-        }
+        let exact = jobs[job].pins.map(\.twiceCenter)
+        jobs[job].longest = maximumDetour + NetTrees.connections(of: exact).reduce(Int64(0)) { sum, pair in
+            sum + abs(exact[pair.0].x - exact[pair.1].x) + abs(exact[pair.0].y - exact[pair.1].y)
+        } / 2
     }
 
     /// Orders pins from the one nearest to the middle outward along a spanning tree.

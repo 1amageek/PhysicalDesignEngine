@@ -29,7 +29,7 @@ public struct CongestionMap: Sendable {
             }
             let isHorizontal = direction == .horizontal
             directions.append(isHorizontal)
-            let free = try Self.freeTrackLength(state, layer: layer, isHorizontal: isHorizontal, tiles: tiles, rules: rules, budget: budget)
+            let free = try FreeTracks(state, layer: layer, isHorizontal: isHorizontal, rules: rules, budget: budget).lengths(in: tiles)
             capacities.append(free.map { Double($0) * Double(entry.capacityPPM) / 1e6 })
         }
         isHorizontal = directions
@@ -44,54 +44,6 @@ public struct CongestionMap: Sendable {
         }
         horizontalCapacity = sum(true)
         verticalCapacity = sum(false)
-    }
-
-    /// Returns the length of the tracks in each tile that supply metal, macros and blockages leave free.
-    public static func freeTrackLength(_ state: PhysicalState, layer: ProcessRules.Layer, isHorizontal: Bool, tiles: TileGrid,
-                                        rules: ProcessRules, budget: ExecutionBudget) throws -> [Int64] {
-        var obstacles = state.supplyNets.flatMap { $0.shapes.filter { $0.layer == layer.name }.map(\.rect) }
-        obstacles += state.blockages.filter { $0.layer == layer.name }.map(\.rect)
-        for instance in state.instances {
-            guard let pose = instance.pose, let master = rules.masters[instance.master], master.kind == .block else { continue }
-            let shapes = master.obstructions.map(\.shape) + master.pins.flatMap(\.shapes)
-            for shape in shapes where shape.layer == layer.name {
-                obstacles.append(pose.orientation.apply(shape.rect, width: master.width, height: master.height).offset(by: pose.at))
-            }
-        }
-        var free = [Int64](repeating: 0, count: tiles.count)
-        let along = isHorizontal ? tiles.columns : tiles.lines
-        for tracks in state.tracks where tracks.layer == layer.name && (tracks.axis == .y) == isHorizontal && tracks.count > 0 {
-            let count = Int(tracks.count)
-            try budget.spend(count * along + obstacles.count)
-            var blocked = [Int64](repeating: 0, count: count * along)
-            for rect in obstacles {
-                let margin = layer.width / 2 + layer.spacing(width: rect.shortSide, parallelRunLength: rect.longSide)
-                let grown = rect.expanded(x: margin, y: margin)
-                let (low, high) = isHorizontal ? (grown.y0, grown.y1) : (grown.x0, grown.x1)
-                // A track on the edge of the grown shape keeps the spacing.
-                let first = max(0, (low - tracks.start) / tracks.step + (low >= tracks.start ? 1 : 0))
-                let last = min(tracks.count - 1, high > tracks.start ? (high - tracks.start - 1) / tracks.step : -1)
-                guard first <= last else { continue }
-                let from = isHorizontal ? grown.x0 : grown.y0, to = isHorizontal ? grown.x1 : grown.y1
-                for cell in (isHorizontal ? tiles.column(at: from) : tiles.line(at: from))...(isHorizontal ? tiles.column(at: to) : tiles.line(at: to)) {
-                    let rect = isHorizontal ? tiles.rect(column: cell, line: 0) : tiles.rect(column: 0, line: cell)
-                    let length = min(to, isHorizontal ? rect.x1 : rect.y1) - max(from, isHorizontal ? rect.x0 : rect.y0)
-                    guard length > 0 else { continue }
-                    try budget.spend(Int(last - first) + 1)
-                    for track in Int(first)...Int(last) { blocked[track * along + cell] += length }
-                }
-            }
-            for track in 0..<count {
-                let position = tracks.start + Int64(track) * tracks.step
-                let across = isHorizontal ? tiles.line(at: position) : tiles.column(at: position)
-                for cell in 0..<along {
-                    let rect = isHorizontal ? tiles.rect(column: cell, line: across) : tiles.rect(column: across, line: cell)
-                    let length = isHorizontal ? rect.width : rect.height
-                    free[isHorizontal ? across * tiles.columns + cell : cell * tiles.columns + across] += max(0, length - blocked[track * along + cell])
-                }
-            }
-        }
-        return free
     }
 
     /// Replaces the demand by the one of the given pins, which are at twice their database units.

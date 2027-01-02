@@ -27,7 +27,8 @@ struct RoutingField: Sendable {
         let order: [RoutingNegotiation.Join]
         /// How far a net that keeps its conflicts looks for ways around them.
         let urgency: Int
-        let relief: Int
+        /// The largest length of the net.
+        let longest: Int64
         /// How often the price of a conflict is doubled for this net alone.
         let emphasis: Int
         let guarded: Set<Int>
@@ -49,14 +50,23 @@ struct RoutingField: Sendable {
         let pin: Int
     }
 
-    /// Returns the cheapest route of a net without metal, and its metal.
+    /// How often every price other than length is halved in one search after another until a net is short enough.
+    ///
+    /// The last search counts only length, so a net that is still too long has no shorter route in its order of pins.
+    private static let reliefs = [0, 2, 4, 6, 8, 10, 12, 14, 16, PathSearch.Prices.onlyLength]
+
+    /// Returns the cheapest route of a net without metal that is not too long, or else the shortest one, and its metal.
     ///
     /// - Throws: `Unreachable`, or the end of the budget.
     func connect(_ request: Request, in workspace: inout Workspace, meter: inout ExecutionBudget.Meter) throws -> (route: NetRoute, metal: NetMetal) {
-        let route = try route(request, in: &workspace, meter: &meter)
-        let metal = metal(of: route, net: request.net)
-        try meter.spend(metal.shapes.count + 1)
-        return (route, metal)
+        var found = (route: NetRoute(), metal: NetMetal())
+        for relief in Self.reliefs {
+            found.route = try route(request, relief: relief, in: &workspace, meter: &meter)
+            found.metal = metal(of: found.route, net: request.net)
+            try meter.spend(found.metal.shapes.count + 1)
+            if found.metal.length <= request.longest { break }
+        }
+        return found
     }
 
     func metal(of route: NetRoute, net: Int32) -> NetMetal {
@@ -67,12 +77,13 @@ struct RoutingField: Sendable {
         }
     }
 
-    private func route(_ request: Request, in workspace: inout Workspace, meter: inout ExecutionBudget.Meter) throws -> NetRoute {
+    private func route(_ request: Request, relief: Int, in workspace: inout Workspace, meter: inout ExecutionBudget.Meter) throws -> NetRoute {
         let net = request.net, urgency = request.urgency, margin = margin << Int64(urgency)
         var route = NetRoute(), tree: [Int] = [], isInTree: Set<Int> = []
         var prices = prices
-        // It also accepts a longer way for each conflict that it avoids. Prices keep their proportions among each other.
-        prices.relief = request.relief - request.emphasis
+        // It also accepts a longer way for each conflict that it avoids, unless its length is limited.
+        prices.relief = relief
+        prices.emphasis = relief > 0 ? 0 : request.emphasis
         prices.guarded = request.guarded
         prices.guardPrice = 4096 * unit
         prices.topFactor = request.avoidsTop ? 8 : 0
@@ -80,7 +91,9 @@ struct RoutingField: Sendable {
         for join in request.order.dropFirst() {
             let targets = doors(request.pins[join.pin], net: net, prices)
             var window = box(request.pins[join.pin]).union(box(request.pins[join.near])).expanded(x: margin, y: margin)
-            var path: PathSearch.Path?, isBounded = true
+            // No way within the limit leaves this area.
+            if relief == PathSearch.Prices.onlyLength { window = window.expanded(x: request.longest, y: request.longest) }
+            var path: PathSearch.Path?, isBounded = relief == 0
             while path == nil {
                 let starts = tree.isEmpty ? first.map { ($0.key, $0.value.cost) }.sorted { $0 < $1 } : tree.filter { isInside(window, $0) }.map { ($0, 0) }
                 // A search over the whole window of a long connection would visit its area instead of its length.
@@ -104,6 +117,15 @@ struct RoutingField: Sendable {
             for node in path.nodes where isInTree.insert(node).inserted { tree.append(node) }
         }
         return route
+    }
+
+    /// Returns the shortest path past the fixed metal alone.
+    func shortestPath(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], in workspace: inout Workspace,
+                      meter: inout ExecutionBudget.Meter) throws -> PathSearch.Path? {
+        var prices = prices
+        prices.relief = PathSearch.Prices.onlyLength
+        return try workspace.search.path(net: net, from: starts, to: targets, window: die, corridor: nil, prices: prices, startsInTree: true,
+                                         occupancy: occupancy, history: history, tiles: tiles, meter: &meter)
     }
 
     private func isInside(_ window: Rect, _ node: Int) -> Bool {

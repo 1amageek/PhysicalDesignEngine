@@ -32,4 +32,7 @@ struct NetMetal {
     var shapes: [(layer: Int, shape: MetalStore.Shape)] = []
     /// Regions in which the metal breaks a rule against itself or against fixed metal.
     var faults: [(layer: Int, region: Rect)] = []
+
+    /// The length of the center lines.
+    var length: Int64 { wires.reduce(0) { $0 + abs($1.from.x - $1.to.x) + abs($1.from.y - $1.to.y) } }
 }

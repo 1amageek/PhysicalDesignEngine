@@ -262,7 +262,9 @@ public struct PhysicalDesignEngine: Sendable {
     private static func scope(of operation: PhysicalDesignRequest.Operation) -> OperationScope? {
         switch operation {
         case .placement(_, let parameters, _): .placement(.init(movable: parameters.movable.map(Set.init), density: parameters.density))
-        case .routing(_, let parameters): .routing(.init(nets: parameters.nets.map(Set.init)))
+        case .routing(_, let parameters):
+            .routing(.init(nets: parameters.nets.map(Set.init), capacity: parameters.capacity, maximumDetour: parameters.maximumDetour,
+                           vias: Set(parameters.vias), protection: parameters.protection))
         default: nil
         }
     }

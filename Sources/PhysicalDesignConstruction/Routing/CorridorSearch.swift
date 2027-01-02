@@ -20,7 +20,7 @@ struct CorridorSearch {
     private var queue = MinimumHeap()
 
     init(tiles: TileUse) {
-        let count = tiles.tiles.count * tiles.layers.count
+        let count = tiles.tiles.count * tiles.layerCount
         costs = Array(repeating: 0, count: count)
         origins = Array(repeating: -1, count: count)
         stamps = Array(repeating: 0, count: count)
@@ -61,7 +61,7 @@ struct CorridorSearch {
                 guard (0..<grid.columns).contains(column), (0..<grid.lines).contains(line) else { return }
                 enter(layer, column, line, cost + tiles.price(layer, from: place, to: line * grid.columns + column), from: Int32(node))
             }
-            if tiles.layers[layer].isHorizontal {
+            if tiles.isHorizontal(layer) {
                 step(column - 1, line)
                 step(column + 1, line)
             } else {
@@ -69,7 +69,7 @@ struct CorridorSearch {
                 step(column, line + 1)
             }
             if layer > 0 { enter(layer - 1, column, line, cost + viaPrice, from: Int32(node)) }
-            if layer + 1 < tiles.layers.count { enter(layer + 1, column, line, cost + viaPrice, from: Int32(node)) }
+            if layer + 1 < tiles.layerCount { enter(layer + 1, column, line, cost + viaPrice, from: Int32(node)) }
         }
         try meter.spend(visited + 1)
         guard end >= 0 else { return nil }

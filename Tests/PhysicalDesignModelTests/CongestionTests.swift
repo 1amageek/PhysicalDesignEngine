@@ -61,4 +61,25 @@ import Testing
         try map.setDemand(starts: [0, 2], x: [0, 2000], y: [1000, 1000], budget: .ample)
         #expect(map.use(of: 0) == 0.25)
     }
+
+    private func free(_ state: PhysicalState, _ rules: ProcessRules = ReferenceDesign.rules) throws -> Int64 {
+        try FreeTracks(state, layer: rules.layers[0], isHorizontal: true, rules: rules, budget: .ample).lengths(in: TileGrid(area: state.die, side: 1000))[0]
+    }
+
+    @Test func overlappingObstaclesCountOnce() throws {
+        var state = grid()
+        func strap(_ rect: Rect) -> PhysicalState.SupplyNet.Shape { .init(layer: "m1", rect: rect, role: .strap) }
+        state.supplyNets = [.init(name: "P", use: .power, sources: [], shapes: [strap(Rect(0, 450, 600, 550))], vias: [])]
+        let once = try free(state)
+        #expect(once < 5000)
+        state.supplyNets[0].shapes += [strap(Rect(0, 450, 500, 550)), strap(Rect(100, 450, 600, 550))]
+        #expect(try free(state) == once)
+    }
+
+    @Test func padsOfSupplyViasTakeTracks() throws {
+        var state = grid()
+        state.supplyNets = [.init(name: "P", use: .power, sources: [], shapes: [], vias: [.init(definition: "V", at: Point(500, 500))])]
+        let margin = ReferenceDesign.rules.layers[0].width / 2 + ReferenceDesign.rules.layers[0].spacing(width: 100, parallelRunLength: 100)
+        #expect(try free(state) == 5000 - (100 + 2 * margin))
+    }
 }

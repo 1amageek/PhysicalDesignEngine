@@ -17,17 +17,17 @@ extension RoutingField {
             var choice = 0, least = Int64.max
             for number in pin.history[index].indices where least > 0 {
                 let isFree = access.vias.isEmpty || isViaFree(vias[access.vias[number]], at: point, net: net)
-                let price = (pin.history[index][number] + (isFree ? 0 : prices.conflict)) >> prices.relief
+                let price = prices.conflict(pin.history[index][number] + (isFree ? 0 : prices.conflict))
                 if price < least { (choice, least) = (number, price) }
             }
-            let base = least + (access.isInside ? 0 : prices.via / 4)
-                + (access.vias.isEmpty ? 0 : prices.via)
+            let base = least + prices.relieved(access.isInside ? 0 : prices.via / 4)
+                + prices.relieved(access.vias.isEmpty ? 0 : prices.via)
             for (number, leave) in access.leaves.enumerated() {
-                var cost = base + leave.length + pin.leaveHistory[index][number] >> prices.relief
-                if leave.length > 0 {
+                var cost = base + leave.length + prices.relieved(leave.extra) + prices.conflict(pin.leaveHistory[index][number])
+                if leave.hasMetal {
                     for (process, metal) in leaveMetal.shapes(access, leave) {
                         let shape = MetalStore.Shape(rect: metal, net: net, width: metal.shortSide, statedSpacing: nil, instance: -1)
-                        if !store.isFree(shape, on: process) { cost += prices.conflict >> prices.relief }
+                        if !store.isFree(shape, on: process) { cost += prices.conflict(prices.conflict) }
                     }
                 }
                 let node = graph.node(leave.layer, track: leave.track, position: leave.position)

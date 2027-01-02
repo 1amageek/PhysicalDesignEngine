@@ -210,6 +210,7 @@ struct StateChecks {
         try same(.viaDefinitions, "via definitions", \.viaDefinitions)
         try same(.fill, "fill", \.fill)
         if let placement = scope?.placement { try addPlacementChanges(from: base, placement, to: &log) }
+        if let routing = scope?.routing { try addForeignProtection(routing, to: &log) }
         return log.outcome(.preservation, scope: "Parts outside the operation", source: "base revision")
     }
 }

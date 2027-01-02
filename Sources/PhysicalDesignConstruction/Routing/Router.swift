@@ -32,7 +32,7 @@ public struct Router: Sendable {
             state.nets[net].state = .connected
         }
         let measurements = RoutingMeasurement(rules: rules).measurements(of: state, parameters: parameters)
-            + negotiation.field.tiles.measurements(rules: rules)
+            + negotiation.field.tiles.measurements
             + [Measurement(name: "protectionCells", unit: "count", value: Int64(state.instances.count - count))]
         return Candidate(state: state, measurements: measurements)
     }

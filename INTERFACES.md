@@ -92,7 +92,7 @@ refused with `undeclared_bit_order`.
 | `movable` | Optional names of the cells to move. When absent, all that are not fixed. An empty list moves nothing and measures the base. Naming a macro, a physical-only cell or a fixed cell is refused |
 | `density` | `tile` and `maximumPPM`: in each square tile, cells that the request can move cover at most this part of the row area that blockages and all other placed instances leave free |
 | `objective` | `wirelength`, `congestion` and `timing`: weights from 0 to 1000, at least one of them positive. Only the ratio of positive weights matters |
-| `congestion` | `tile` and `layers` with `layer` and `capacityPPM`, the part of the tracks that signal nets can use |
+| `congestion` | `tile` and `layers` with `layer` and `capacityPPM`, the part of the free tracks that signal nets can use |
 | `timing` | `constraints` (file reference of an SDC source) and `corners`: `name`, `libraries` (manifest assets), `resistance` in milliohm and `capacitance` in attofarad for each micron of wire. At least one corner. The libraries of a corner have the same units of time and capacitance, and the constraints use them. Required when timing is weighted |
 
 A placement that moves a cell removes the wires of its nets and all recorded fill. A new power grid removes
@@ -121,7 +121,7 @@ an unknown cell and a loop of gates are refused. Every pin of a net needs a posi
 | Field | Meaning |
 |---|---|
 | `nets` | Optional names of the signal nets to route. When absent, every net that belongs to no built clock tree. The present wires and protection cells of these nets are removed first |
-| `layers` | `layer` and `capacityPPM`, the part of the tracks of each tile that signal nets can use. Neighboring routing layers in ascending order. Wires use only these layers |
+| `layers` | `layer` and `capacityPPM`, the part of the free tracks of each tile that signal nets can use. Neighboring routing layers in ascending order. Wires use only these layers. A patch beside the pad of a via can also lie on the layer of a pin |
 | `tile` | Side of the square tile in which the use of tracks is limited and measured |
 | `maximumDetour` | Largest length in database units by which a net can exceed the spanning tree of its pins |
 | `vias` | The via masters that can be used, in order of preference. Every pair of neighboring layers needs one |
@@ -131,8 +131,21 @@ an unknown cell and a loop of gates are refused. Every pin of a net needs a posi
 |---|---|
 | `wireLength` | For each layer, the length of the center lines |
 | `singleCutVias`, `multiCutVias` | For each cut layer |
-| `trackUse`, `fullTiles` | For each layer, the largest use of a tile and the number of tiles at their capacity |
+| `trackUse`, `fullTiles` | For each layer, the largest used part of the free tracks of a tile, and the number of tiles at their capacity |
 | `protectionCells` | Number of inserted cells |
+
+A track is free where the center of a wire with the width of the layer keeps its distance to supply metal,
+blockages and the metal of macros. Overlapping obstacles count once. A wire uses the free part of the track
+nearest to it. Metal inside the distance of a macro pin, which only the net of that pin can have, uses nothing.
+The same free tracks are the capacity in `placement`.
+
+| Refusal | Reason | Condition |
+|---|---|---|
+| `pin_access`, `unreachable_pin` | `infeasible` | Fixed metal leaves no way to a pin on the tracks |
+| `detour` | `infeasible` | The shortest way between two pins of a net past the fixed metal alone is longer than the net can be |
+| `detour` | `unresolved` | No such proof exists, but the shortest route that the search found without regard to other nets is too long |
+| `unreachable_pin` | `unresolved` | The search found no way to a pin, without a proof |
+| `unresolved_conflicts` | `unresolved` | The search ended with open nets. A way can exist |
 
 ### `check`
 
@@ -215,6 +228,7 @@ with `run_identity_conflict`.
 | `containment` | Every object inside the die or the core; the cells of a region inside it and no other cell |
 | `cellLegality` | Site, row, orientation, overlap, blockage. For a placement also: no movable instance without a place |
 | `placementDensity` | Cell area in each tile of a placement within its density limit |
+| `routingLimits` | The selected nets of a routing use only its layers and via masters, keep its largest detour and fill no tile beyond its capacity |
 | `tapDistance` | Distance from every point of a row to a tap |
 | `manufacturingGrid` | Constructed objects and used vias on the manufacturing grid |
 | `wireWidth`, `metalSpacing`, `metalArea`, `enclosedArea` | Merged metal |
@@ -223,7 +237,7 @@ with `run_identity_conflict`.
 | `shorts` | Metal shared by two nets |
 | `netState` | Recorded state of each signal net, isolated metal. Shapes that share only a corner are not connected |
 | `supplyConnection` | Connection of grid shapes and supply pins to their source |
-| `preservation` | Objects outside the scope of the operation are unchanged |
+| `preservation` | Objects outside the scope of the operation are unchanged. A routing adds only cells of its protection master |
 | `wellSupply` | Measured. Each n well, and the p wells as one substrate, reach a supplied contact and have one net. Not evaluated when a placed cell describes no well |
 | `antennaRatio` | Measured. Ratios at every gate pin of a cell on a routed net. Not evaluated when a cell states no gate area for a pin of the net |
 

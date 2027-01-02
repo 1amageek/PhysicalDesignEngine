@@ -15,6 +15,9 @@ public struct RoutingParameters: Sendable, Hashable, Codable {
     /// The master of the cells that protect gates against charge, or `nil` to insert none.
     public var protection: String?
 
+    /// The limit of the track use.
+    public var capacity: RoutingCapacity { RoutingCapacity(tile: tile, layers: layers) }
+
     public init(nets: [String]? = nil, layers: [RoutingCapacity.Layer], tile: Int64, maximumDetour: Int64, vias: [String], protection: String? = nil) {
         self.nets = nets
         self.layers = layers

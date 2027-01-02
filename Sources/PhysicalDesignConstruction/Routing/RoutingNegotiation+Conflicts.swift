@@ -27,7 +27,7 @@ extension RoutingNegotiation {
         }
         for wire in jobs[job].metal.wires {
             guard let layer = rules.layerIndex(wire.layer) else { continue }
-            for tile in field.tiles.excess(under: wire, rules: rules) { found.append(Conflict(layer: layer, region: tile, metal: tile, other: tile, reach: 0, net: nil)) }
+            for tile in field.tiles.excess(under: wire) { found.append(Conflict(layer: layer, region: tile, metal: tile, other: tile, reach: 0, net: nil)) }
         }
         return found + crowdedCuts(of: job)
     }
@@ -111,7 +111,7 @@ extension RoutingNegotiation {
         }
         for (number, pin) in jobs[job].pins.enumerated() where pin.reach.overlaps(region) {
             for (index, access) in pin.accesses.enumerated() {
-                for (choice, leave) in access.leaves.enumerated() where leave.length > 0 {
+                for (choice, leave) in access.leaves.enumerated() where leave.hasMetal {
                     guard leaveMetal.shapes(access, leave).contains(where: { $0.layer == layer && $0.rect.overlaps(region) }) else { continue }
                     isRaised = isRaised || jobs[job].route.exits.contains {
                         $0.access.terminal == number && ($0.access.layer, $0.access.across, $0.access.at) == (access.layer, access.across, access.at) && $0.leave == leave

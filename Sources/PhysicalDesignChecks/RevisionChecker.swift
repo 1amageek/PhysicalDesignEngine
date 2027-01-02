@@ -76,6 +76,7 @@ public struct RevisionChecker: Sendable {
         outcomes.append(try states.containmentOutcome())
         outcomes.append(try states.legalityOutcome(scope?.placement))
         outcomes.append(try states.densityOutcome(scope?.placement))
+        outcomes.append(try states.routingLimitsOutcome(scope?.routing))
         outcomes.append(try states.tapOutcome())
         // A placement that moves nothing keeps the fill. Any other change removes it.
         let kept = try base.map { base in

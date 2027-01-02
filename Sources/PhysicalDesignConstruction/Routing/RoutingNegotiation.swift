@@ -5,13 +5,16 @@ import PhysicalDesignModel
 /// A net can cross the metal of another one at a price. The price rises from round to round and with
 /// every earlier conflict at the same place, so a net that has another way takes it.
 final class RoutingNegotiation {
-    struct Pin {
+    struct Pin: Sendable {
         var accesses: [PinAccess]
         /// How often each access took part in a conflict with each of its via masters.
         var history: [[Int64]]
         /// How often each way from an access to a node did.
         var leaveHistory: [[Int64]]
         var center: Point
+        let twiceCenter: Point
+        /// The shapes of the pin with their process layers.
+        let metal: [(layer: Int, rect: Rect)]
         /// The area that the metal of any access can touch.
         var reach: Rect
     }
@@ -45,9 +48,7 @@ final class RoutingNegotiation {
         var longest: Int64 = 0
         /// How often the net was routed again because of a conflict.
         var tries = 0
-        /// How often the net was longer than that.
-        var relief = 0
-        var length: Int64 { metal.wires.reduce(0) { $0 + abs($1.from.x - $1.to.x) + abs($1.from.y - $1.to.y) } }
+        var length: Int64 { metal.length }
     }
 
     /// The base with the protection cells inserted so far.
@@ -178,6 +179,7 @@ final class RoutingNegotiation {
         var changed = changed
         var open = Array(Set(first)).sorted(), best = open.count, idle = 0, round = 0, before = Int.max / 200
         while !open.isEmpty {
+            try refuseLength(of: open.filter(isTooLong))
             round += 1
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
             guard idle < Self.patience else {
@@ -192,7 +194,6 @@ final class RoutingNegotiation {
                 for (job, places) in queue.next(Self.groupWeight - waiting.reduce(0) { $0 + weight(of: $1.job) }, weight: weight, besides: Set(waiting.flatMap(\.places)), places: places) where isOpen(job) {
                     raiseHistory(of: job, conflicts(of: job))
                     waiting.append(Attempt(job: job, places: places))
-                    if jobs[job].length > jobs[job].longest { try shorten(job) }
                     jobs[job].tries += 1
                 }
                 let connected = try await connect(&waiting)
@@ -211,16 +212,9 @@ final class RoutingNegotiation {
     }
 
     /// Whether a net breaks a rule, uses a tile beyond its limit or is too long.
-    func isOpen(_ job: Int) -> Bool { jobs[job].length > jobs[job].longest || !conflicts(of: job).isEmpty }
+    func isOpen(_ job: Int) -> Bool { isTooLong(job) || !conflicts(of: job).isEmpty }
 
-    /// Lets a net that is too long pass others at a lower price, which these then leave.
-    private func shorten(_ job: Int) throws {
-        guard jobs[job].relief < 40 else {
-            throw Refusal(.infeasible, code: "detour", subject: state.nets[jobs[job].net].name,
-                          "The net exceeds the spanning tree of its pins by more than \(maximumDetour) also on the shortest way past the fixed metal.", nets: [state.nets[jobs[job].net].name])
-        }
-        jobs[job].relief += 1
-    }
+    private func isTooLong(_ job: Int) -> Bool { jobs[job].length > jobs[job].longest }
 
     /// Returns the refusal that names the open nets and the tiles in which they found no free track.
     private func failure(_ open: [Int], _ reason: Refusal.Reason, code: String, subject: String, _ message: String) -> Refusal {
@@ -231,7 +225,8 @@ final class RoutingNegotiation {
                 field.tiles.tiles.forEachTile(overlapping: conflict.region) { tile, _ in tiles.insert(LayerRect(rules.layers[conflict.layer].name, field.tiles.tiles.rect(column: tile % field.tiles.tiles.columns, line: tile / field.tiles.tiles.columns))) }
             }
         }
-        return Refusal(reason, code: code, subject: subject, "\(names.count) nets are not connected. \(message)", nets: names, tiles: tiles.sorted())
+        let state = names.isEmpty ? "Every net is connected, but not every via has its preferred master." : "\(names.count) nets are not connected."
+        return Refusal(reason, code: code, subject: subject, "\(state) \(message)", nets: names, tiles: tiles.sorted())
     }
 
     func results() -> [(net: Int, metal: NetMetal)] { jobs.map { ($0.net, $0.metal) } }
@@ -241,7 +236,7 @@ final class RoutingNegotiation {
             field.occupancy.add(jobs[job].metal.shapes[index].shape, on: entry.layer, by: -1)
             field.store.remove(entry.number, from: entry.layer)
         }
-        if !jobs[job].numbers.isEmpty { for wire in jobs[job].metal.wires { field.tiles.add(wire, rules: rules, by: -1) } }
+        if !jobs[job].numbers.isEmpty { for wire in jobs[job].metal.wires { field.tiles.add(wire, by: -1) } }
         jobs[job].numbers = []
     }
 
@@ -297,9 +292,7 @@ final class RoutingNegotiation {
                 owners.insert(Int32(jobs[job].net))
                 connected.append(job)
             } catch let error as RoutingField.Unreachable {
-                let net = state.nets[jobs[job].net]
-                throw Refusal(.infeasible, code: "unreachable_pin", subject: net.name,
-                              "Fixed metal separates pin \(net.terminals[error.pin]) from the rest of the net on the selected layers.", nets: [net.name])
+                throw try unreachable(error.pin, of: job)
             }
         }
         waiting = rest
@@ -365,7 +358,7 @@ final class RoutingNegotiation {
 
     private func request(_ attempt: Attempt) -> RoutingField.Request {
         let urgency = urgency(of: attempt.job), job = jobs[attempt.job]
-        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, relief: job.relief, emphasis: min(Self.largestStep, job.tries / Self.triesPerEmphasis), guarded: job.guarded, avoidsTop: job.avoidsTop)
+        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, longest: job.longest, emphasis: min(Self.largestStep, job.tries / Self.triesPerEmphasis), guarded: job.guarded, avoidsTop: job.avoidsTop)
     }
 
     /// Adds the metal of a route to a net, which has none.
@@ -375,6 +368,6 @@ final class RoutingNegotiation {
             field.occupancy.add(shape, on: layer, by: 1)
             jobs[job].numbers.append((layer, field.store.insert(shape, on: layer)))
         }
-        for wire in metal.wires { field.tiles.add(wire, rules: rules, by: 1) }
+        for wire in metal.wires { field.tiles.add(wire, by: 1) }
     }
 }

@@ -188,7 +188,7 @@ flowchart LR
 | Global placement | Weighted-average wirelength and an electrostatic density potential, solved with a cosine transform and minimized with Nesterov's method. Each placement region has its own field |
 | Legalization | Cells in ascending position enter the row with the least displacement. The cells of a row then take the positions with the least squared displacement |
 | Detailed improvement | Exact integer wirelength. Moves and swaps between rows, reordering in windows, optimal positions for a fixed order, assignment of independent cells of one width, mirroring |
-| Congestion | Demand of each net from its spanning tree, spread over the two shortest bends, against the tracks that supply metal and macros leave. Cells of crowded tiles are widened and the global placement continues from a saved point, which gives a sequence of legal solutions |
+| Congestion | Demand of each net from its spanning tree, spread over the two shortest bends, against the tracks that supply metal, blockages and macros leave free. Cells of crowded tiles are widened and the global placement continues from a saved point, which gives a sequence of legal solutions |
 | Timing | Setup slack from `SetupAnalysis` of TimingEngine for the spanning trees of a solution. Construction receives it through `SlackEstimator`, which the engine implements. Nets with negative slack gain weight, and the global placement continues from the saved point |
 
 Which weights are positive decides the sequence of solutions. Their values do not. They select the
@@ -207,8 +207,8 @@ No step uses a random number. Sums run in the order of the state, so equal input
 bits. The operation ends when the density target is reached and a pass of the detailed
 improvement gains less than one part in a thousand. A limit ends it as `exhaustedLimit`.
 
-A revision names its request by digest, and the request is a content object. `check` reads the
-movable instances and the density limit from there, so it judges what the publication judged.
+A revision names its request by digest, and the request is a content object. `check` reads what a placement
+or a routing allows from there, so it judges what the publication judged.
 
 ## Routing
 
@@ -235,9 +235,13 @@ flowchart LR
 | Access | A pin is reached by a via or by a track that meets its metal, at any position of the manufacturing grid. From there a short wire leads to a node. A pin with few ways out also leaves between the tracks. The pad of a via and the pin have the least area together, because no wire extends metal on the pin layer. A pin without an access refuses the request by name |
 | Occupancy | An edge, via or jog is marked when metal of another net is too close to it. Marks are counted, so removing a net restores the state exactly. Marks of cells, supply and blockages are permanent and carry the net that may ignore them |
 | Search | Best-first search from the present tree of a net to its nearest open pin. The cost is length, vias and jogs, and for every conflict a present and an accumulated price. The estimate of the rest is weighted by 1.05 and a node is visited once, so the work is bounded by the nodes of the search area. A path can cost slightly more than the cheapest one |
-| Corridor | The tiles of the cheapest way through the tile grid, where tiles with more than three quarters of their tracks in use cost more. It applies only when it leaves out most of the search window. Without a path inside it, the whole window is searched |
+| Free tracks | `FreeTracks` of the model holds the free intervals of every track. Placement, routing and the check `routingLimits` read the same ones, so a capacity has one meaning. Use never exceeds the free length of a tile on its tracks |
+| Corridor | The tiles of the cheapest way through the tile grid. Tiles with more than 60% of their limit in use cost more. It applies only when it leaves out most of the search window. Without a path inside it, the whole window is searched |
 | Metal | Each piece of metal gets the minimum area by extension along its track. A notch in the metal of one net is closed by a patch. These shapes mark elements like wires |
-| Negotiation | Only nets with a conflict are removed and routed again. The present price grows with each round up to a cap. The accumulated price of a place grows with each conflict there, on both sides. A net that is routed again because of conflicts searches a larger area and accepts longer ways after every second try |
+| Negotiation | Only nets with a conflict are removed and routed again as a whole. The present price grows with each round up to a cap. The accumulated price of a place grows once for each conflict there, on both sides, and fades in a round after the number of open nets fell clearly. A net searches a larger area after every second try, and passes others at a higher price after every eighth |
+| Groups | Nets without a common tile are routed at the same time against one snapshot of the metal. Their metal is added in order, and a net that meets an earlier one of the group searches again. The result does not depend on the number of searches |
+| Length limit | A route beyond the largest length of its net is searched again with every price other than length divided by four, until it is short enough. In the last search only length counts, the estimate is exact and the search area holds every way within the limit. So a net takes no more conflicts than its length requires, and its neighbors move. A net that is too long after the last search refuses the request at once, because no other net has an influence on that search |
+| Proof | `infeasible` needs a search without other nets from every node around one pin to every node around another. No way, or only ways beyond the limit, prove the refusal on the track graph. Everything else is `unresolved` |
 | Antenna | A gate with a ratio beyond a limit gets a guard: metal that joins it below the highest layer becomes expensive, so the net changes layers near the gate. When a protection master is given and the ratio remains, a cell at the nearest free sites within ten rows joins the net |
 | Via masters | The search assumes the masters that need the least room. After the last conflict each via becomes the first listed master that suits the pin, creates no conflict and worsens no antenna ratio |
 | End | No conflict remains, or 40 rounds bring no improvement, or a limit is reached. In the last two cases the request is refused with the unconnected nets, and the layers and tiles in which they break a rule. It is no proof of infeasibility |
