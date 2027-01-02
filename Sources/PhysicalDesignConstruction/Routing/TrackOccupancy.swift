@@ -4,6 +4,9 @@ import PhysicalDesignModel
 ///
 /// An element is an edge, a via or a jog of the graph. Fixed metal gives an element an owner, and
 /// only that net can use it. Metal of routed nets is counted, so removing it restores the earlier state.
+///
+/// Each nondefault rule has its own marks. They hold for wires with the width, the distance and the shield of the rule.
+/// A shield can have gaps, so fixed metal at its place does not close an element but counts like metal of a net.
 struct TrackOccupancy {
     static let free: Int32 = -1
     static let closed: Int32 = -2
@@ -15,10 +18,12 @@ struct TrackOccupancy {
     /// The owner of each element of the graph.
     private(set) var owners: [Int32]
     private(set) var counts: [UInt16]
+    private let profile: RuleProfile?
     private let pads: [(lower: Rect, upper: Rect, cuts: [Rect], cutLayer: Int)]
 
-    init(graph: TrackGraph, vias: [ViaDefinition], rules: ProcessRules) {
+    init(graph: TrackGraph, vias: [ViaDefinition], rules: ProcessRules, profile: RuleProfile? = nil) {
         self.graph = graph
+        self.profile = profile
         self.rules = rules
         self.vias = vias
         owners = Array(repeating: Self.free, count: graph.elementCount)
@@ -31,6 +36,7 @@ struct TrackOccupancy {
         let net = shape.net
         var owners = self.owners
         self.owners = []
+        if profile != nil { addShieldMarks(shape, on: layer, by: 1) }
         forEachElement(near: shape, on: layer) { element in
             if owners[element] == Self.free, net != MetalStore.noNet {
                 owners[element] = net
@@ -60,27 +66,39 @@ struct TrackOccupancy {
         self.counts = []
         forEachElement(near: shape, on: layer) { counts[$0] = UInt16(Int(counts[$0]) + change) }
         self.counts = counts
+        if profile != nil { addShieldMarks(shape, on: layer, by: change) }
+    }
+
+    /// Counts a shape for the edges whose shield it is too close to.
+    private mutating func addShieldMarks(_ shape: MetalStore.Shape, on layer: Int, by change: Int) {
+        var counts = self.counts
+        self.counts = []
+        forEachShieldedEdge(near: shape, on: layer) { counts[$0] = UInt16(Int(counts[$0]) + change) }
+        self.counts = counts
     }
 
     /// Returns every element with metal on a layer that touches a rectangle.
     func elements(touching rect: Rect, on layer: Int) -> Set<Int> {
         var found: Set<Int> = []
-        forEachElement(near: .init(rect: rect, net: MetalStore.noNet, width: rect.shortSide, statedSpacing: 1, instance: -1), on: layer) { found.insert($0) }
+        let shape = MetalStore.Shape(rect: rect, net: MetalStore.noNet, width: rect.shortSide, statedSpacing: 1, instance: -1)
+        forEachElement(near: shape, on: layer, touchingOnly: true) { found.insert($0) }
+        forEachShieldedEdge(near: shape, on: layer) { found.insert($0) }
         return found
     }
 
     /// Calls `body` with every element that is too close to `shape` for another net.
-    private func forEachElement(near shape: MetalStore.Shape, on process: Int, _ body: (Int) -> Void) {
+    private func forEachElement(near shape: MetalStore.Shape, on process: Int, touchingOnly: Bool = false, _ body: (Int) -> Void) {
         let rule = rules.layers[process]
         func spacing(_ width: Int64) -> Int64 {
-            shape.statedSpacing ?? max(1, rule.spacing(width: max(shape.width, width), parallelRunLength: shape.rect.longSide))
+            max(shape.clearance, shape.statedSpacing ?? max(1, rule.spacing(width: max(shape.width, width), parallelRunLength: shape.rect.longSide)))
         }
         for (index, layer) in graph.layers.enumerated() {
             if layer.process == process {
-                let half = layer.width / 2, rest = layer.width - half
+                let values = profile?.layers[index], width = values?.width ?? layer.width, half = width / 2, rest = width - half
+                let needed = max(spacing(width), touchingOnly ? 0 : values?.spacing ?? 0)
                 let across = layer.isHorizontal ? (shape.rect.y0, shape.rect.y1) : (shape.rect.x0, shape.rect.x1)
                 let along = layer.isHorizontal ? (shape.rect.x0, shape.rect.x1) : (shape.rect.y0, shape.rect.y1)
-                Self.forEach(layer.tracks, half: half, rest: rest, across, spacing(layer.width)) { track, reach in
+                Self.forEach(layer.tracks, half: half, rest: rest, across, needed) { track, reach in
                     // An edge covers the metal from one node to the next with half a width beyond both.
                     let first = max(0, layer.positions.firstIndex(atLeast: along.0 - half - reach) - 1)
                     let last = min(layer.positions.count - 2, layer.positions.firstIndex(atLeast: along.1 + half + reach + 1) - 1)
@@ -88,7 +106,7 @@ struct TrackOccupancy {
                     let base = layer.firstNode + track * layer.positions.count
                     for position in first...last { body(base + position) }
                 }
-                Self.forEach(layer.positions, half: half, rest: rest, along, spacing(layer.width)) { position, reach in
+                Self.forEach(layer.positions, half: half, rest: rest, along, needed) { position, reach in
                     let first = max(0, layer.tracks.firstIndex(atLeast: across.0 - half - reach) - 1)
                     let last = min(layer.tracks.count - 2, layer.tracks.firstIndex(atLeast: across.1 + half + reach + 1) - 1)
                     guard first <= last else { return }
@@ -102,6 +120,21 @@ struct TrackOccupancy {
                     forEachVia(index, cut, near: shape.rect, shape.statedSpacing ?? max(1, rule.maximumSpacing), body)
                 }
             }
+        }
+    }
+
+    /// Calls `body` with each edge whose shield is too close to `shape`.
+    private func forEachShieldedEdge(near shape: MetalStore.Shape, on process: Int, _ body: (Int) -> Void) {
+        guard let profile, let index = graph.layers.firstIndex(where: { $0.process == process }), let values = profile.layers[index], let shield = values.shield else { return }
+        let layer = graph.layers[index], half = values.width / 2 + shield.distance + shield.width
+        let spacing = max(shape.clearance, shape.statedSpacing ?? max(1, rules.layers[process].spacing(width: max(shape.width, shield.width), parallelRunLength: shape.rect.longSide)))
+        let across = layer.isHorizontal ? (shape.rect.y0, shape.rect.y1) : (shape.rect.x0, shape.rect.x1)
+        let along = layer.isHorizontal ? (shape.rect.x0, shape.rect.x1) : (shape.rect.y0, shape.rect.y1)
+        Self.forEach(layer.tracks, half: half, rest: half, across, spacing) { track, reach in
+            let first = max(0, layer.positions.firstIndex(atLeast: along.0 - reach) - 1)
+            let last = min(layer.positions.count - 2, layer.positions.firstIndex(atLeast: along.1 + reach + 1) - 1)
+            guard first <= last else { return }
+            for position in first...last { body(layer.firstNode + track * layer.positions.count + position) }
         }
     }
 

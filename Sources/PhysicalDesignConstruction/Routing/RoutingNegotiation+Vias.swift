@@ -47,8 +47,8 @@ extension RoutingNegotiation {
     }
 
     private func rebuild(_ job: Int) throws {
-        let metal = field.metal(of: jobs[job].route, net: Int32(jobs[job].net))
+        let metal = field.metal(of: jobs[job].route, net: Int32(jobs[job].net), rule(of: job))
         add(metal, to: job)
-        try budget.spend(metal.shapes.count + 1)
+        try budget.spend(metal.obstacles.count + 1)
     }
 }

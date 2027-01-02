@@ -29,7 +29,8 @@ criteria have not been evaluated on the complete sequence.
 | PD-20 floorplan | Met here | `ConstructionTests`, `TapArrangementTests`; twelve designs below |
 | PD-21 power grid | Met here | `ConstructionTests`, also for straps that no connection reaches; twelve designs below |
 | PD-22 placement | Met here | `PlacementTests`, `TimingTests`; twelve designs below. The quality is compared for the wirelength only, and slack with wires has the accuracy of a setup analysis that is itself Partial |
-| PD-23, 25, 26, 29 | Absent | Refused with `unsupportedOperation` |
+| PD-25 routing | Partial | `RoutingTests`, `RoutingRuleTests`, the check `routingLimits` with its defects, and the designs below. Two dense designs end as `unresolved`. The length, the vias and the rule violations are not compared with the reference tool yet |
+| PD-23, 26, 29 | Absent | Refused with `unsupportedOperation` |
 | PD-31 check | Met here | `OperationTests` compares all checks of two revisions with their stored outcomes |
 | PD-32 import | Partial | `DEFTests`; placed and routed DEF of OpenROAD for gcd on each process, placed DEF for tinyRocket on IHP |
 | PD-33 export | Partial | DEF, GDSII and OASIS are read back. The streams of imported routed designs passed the independent rule checks below |
@@ -103,7 +104,9 @@ density of the reference run as limit, in tiles of 50 um, and no weight for cong
 Every result is shorter than the best seed of the reference. The reference also weighted routability
 and timing, so this is no comparison for one objective. Its overflow is zero for the two gcd
 designs, and there it is zero here too. Without a weight for congestion the overflow of most other
-designs is larger than that of the reference. `check_placement` of OpenROAD
+designs is larger than that of the reference. With weight 1 for congestion it is below every seed of the reference for
+all designs except riscv32i, tinyRocket and jpeg on IHP. There, riscv32i lies between the seeds, and the overflow of
+tinyRocket (91.4 mm) and jpeg (883 mm) is larger than that of the worst seed (89.7 mm and 853 mm). `check_placement` of OpenROAD
 accepted all twelve placements, and also the twelve with weight 1 for all three terms. It found an
 overlap and a cell beside its site that were put into a copy.
 
@@ -124,11 +127,11 @@ terms. A value below 1 is an improvement of the term that gains weight. No desig
 | Weight added | To | Geometric mean of the term, after / before | Designs with a value above zero on both sides |
 |---|---|---|---|
 | Timing | Wirelength | 0.546 of the total negative slack | 10, and tinyRocket for sky130 reached zero |
-| Timing | Wirelength and congestion | 0.709 of the total negative slack | 10, and both tinyRocket reached zero |
-| Congestion | Wirelength | 0.477 of the overflow | 10. The two gcd designs have none |
+| Timing | Wirelength and congestion | 0.697 of the total negative slack | 10, and both tinyRocket reached zero |
+| Congestion | Wirelength | 0.485 of the overflow | 10. The two gcd designs have none |
 | Congestion | Wirelength and timing | 0.522 of the overflow | 10. The two gcd designs have none |
 
-The first weight for timing lengthens the wires by 5.9% and the first one for congestion by 7.0% in
+The first weight for timing lengthens the wires by 5.9% and the first one for congestion by 6.2% in
 the geometric mean. Weight 1000 instead of 1 gave 0.972 of the total negative
 slack and 0.965 of the overflow, and again no design got worse in the term with more weight.
 On jpeg for IHP, no solution with weight for congestion was better than the first one. The gain of
@@ -164,6 +167,34 @@ weight for wirelength only. The profile allows 1.5 times the work of the smalles
 This run found a crash with a region at the edge of a large core and an endless loop for a design
 without wires. Both are corrected and have a test. Repeated runs of two designs with weight for all
 terms gave equal revisions in separate processes.
+
+## Routing
+
+The placements with weight 1 for wirelength and congestion were routed on all layers of the placement with
+the whole capacity, without a limit for detours and with the antenna cell of the process.
+
+@TABLE@
+
+Every state passed all required checks and `antennaRatio`. The open `wellSupply` on sky130 is a property of the
+placed cells without routing. @OPEN@
+
+With a largest detour of 1 um, gcd on IHP is refused as `infeasible`, and with 2 um it is completed. riscv32i on
+sky130 with 10 um is completed in 62 s. These three runs used earlier placements.
+
+### Nondefault rules and shields
+
+The clock of gcd with 36 pins got wires of twice the width and a shield of VSS. Its pins lie within rows, so
+short wires near them have no room for a shield.
+
+| | sky130 | IHP |
+|---|---|---|
+| Demanded part with a shield on both sides | 60% | 60% |
+| Covered part | 64.5% | 73.5% |
+| Shapes and vias of the shield | 60, 78 | 93, 97 |
+| `import` of the exported DEF | The same wires, rules and shields | The same state |
+| OpenROAD `read_def` | The rule, 100 tapers and all 138 objects of the shield of the clock | The rule, 114 tapers and all 190 objects |
+
+No independent rule check examined wide wires and shields yet.
 
 ## Exchange with OpenROAD
 

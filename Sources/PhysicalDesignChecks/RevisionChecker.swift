@@ -41,6 +41,10 @@ public struct RevisionChecker: Sendable {
         for net in state.supplyNets {
             try add(net.vias.lazy.map(\.definition), to: &vias)
             try add(net.shapes.lazy.map(\.layer), to: &layers)
+            for shield in net.shields {
+                try add(shield.vias.lazy.map(\.definition), to: &vias)
+                try add(shield.shapes.lazy.map(\.layer), to: &layers)
+            }
         }
         for port in state.ports { try add(port.shapes.lazy.map(\.layer), to: &layers) }
         try add(state.fill.lazy.map(\.layer), to: &layers)
@@ -90,6 +94,7 @@ public struct RevisionChecker: Sendable {
         outcomes.append(metal.shortOutcome())
         outcomes.append(try metal.widthOutcome())
         outcomes.append(try metal.spacingOutcome())
+        outcomes.append(try metal.wireRulesOutcome(state))
         outcomes.append(contentsOf: try metal.areaOutcomes())
         outcomes.append(contentsOf: try metal.cutOutcomes())
         outcomes.append(try metal.cutCountOutcome())

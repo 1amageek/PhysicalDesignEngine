@@ -1,7 +1,7 @@
 /// The rules that the package evaluates.
 public enum CheckName: String, Sendable, Hashable, Codable, CaseIterable, Comparable {
     case structure, designCorrespondence, containment, cellLegality, placementDensity, routingLimits, tapDistance
-    case manufacturingGrid, wireWidth, metalSpacing, metalArea, enclosedArea
+    case manufacturingGrid, wireWidth, wireRules, metalSpacing, metalArea, enclosedArea
     case cutSize, cutSpacing, cutEnclosure, cutCount
     case shorts, netState, supplyConnection, preservation
     case wellSupply, antennaRatio

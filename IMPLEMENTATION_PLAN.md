@@ -27,6 +27,7 @@ flowchart LR
 
 W1 to W3 are implemented. The owner approved
 [ACCEPTANCE_PROFILE.md](ACCEPTANCE_PROFILE.md) on 2026-12-30. W4 is implemented.
+The router of W5 is implemented. Its acceptance on the complete design set is open.
 [GOAL_STATUS.md](GOAL_STATUS.md) states what is verified. An operation without a
 conforming implementation is refused with `unsupportedOperation`.
 

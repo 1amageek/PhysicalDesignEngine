@@ -16,7 +16,7 @@ extension RoutingNegotiation {
 
     func conflicts(of job: Int) -> [Conflict] {
         var found = jobs[job].metal.faults.map { Conflict(layer: $0.layer, region: $0.region, metal: $0.region, other: $0.region, reach: 0, net: nil) }
-        for (layer, shape) in jobs[job].metal.shapes {
+        for (layer, shape) in jobs[job].metal.obstacles {
             field.store.forEachConflict(of: shape, on: layer) { other in
                 let reach = MetalStore.spacing(shape, other, on: rules.layers[layer])
                 if let region = other.rect.expanded(x: reach, y: reach).intersection(shape.rect) {
@@ -25,17 +25,22 @@ extension RoutingNegotiation {
                 return true
             }
         }
-        for wire in jobs[job].metal.wires {
-            guard let layer = rules.layerIndex(wire.layer) else { continue }
-            for tile in field.tiles.excess(under: wire) { found.append(Conflict(layer: layer, region: tile, metal: tile, other: tile, reach: 0, net: nil)) }
+        // A shield that covers too little looks for a place with more room, as if its wire met other metal there.
+        found += jobs[job].metal.uncovered.map { Conflict(layer: $0.layer, region: $0.region, metal: $0.region, other: $0.region, reach: 0, net: nil) }
+        func add(_ tiles: [Rect], _ name: String) {
+            guard let layer = rules.layerIndex(name) else { return }
+            for tile in tiles { found.append(Conflict(layer: layer, region: tile, metal: tile, other: tile, reach: 0, net: nil)) }
         }
+        let rule = wireRule(of: job)
+        for wire in jobs[job].metal.wires { add(field.tiles.excess(under: wire, rule), wire.layer) }
+        for shape in jobs[job].metal.shield { add(field.tiles.excess(underShield: shape), shape.layer) }
         return found + crowdedCuts(of: job)
     }
 
     /// Returns the conflicts of cuts that need a larger distance because of the number of cuts around them.
     private func crowdedCuts(of job: Int) -> [Conflict] {
         var found: [Conflict] = []
-        for (layer, shape) in jobs[job].metal.shapes {
+        for (layer, shape) in jobs[job].metal.obstacles {
             guard let rule = rules.layers[layer].adjacentCutSpacing else { continue }
             let near = field.store.cuts(near: shape.rect, within: rule.within, on: layer)
             func add(_ first: MetalStore.Shape, _ second: MetalStore.Shape) {
@@ -102,12 +107,13 @@ extension RoutingNegotiation {
     /// Raises the price of what a net uses inside `region`, and of every access of its pins that would meet it there.
     private func raiseHistory(of job: Int, on layer: Int, near region: Rect, metal own: Rect, _ places: inout Set<Place>) -> Bool {
         var isRaised = false
+        let rule = rule(of: job), marks = rule.map { field.ruledOccupancies[$0.number].elements(touching: region, on: layer) } ?? []
         func raise(_ element: Int) {
             isRaised = true
             if places.insert(.element(element)).inserted { field.history[element] = Int32(raised(Int64(field.history[element]))) }
         }
-        for element in field.occupancy.elements(touching: region, on: layer) where jobs[job].route.elements.contains(element) {
-            if field.metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
+        for element in field.occupancy.elements(touching: region, on: layer).union(marks) where jobs[job].route.elements.contains(element) {
+            if field.metal(of: element, on: layer, rule).contains(where: { $0.overlaps(region) }) { raise(element) }
         }
         for (number, pin) in jobs[job].pins.enumerated() where pin.reach.overlaps(region) {
             for (index, access) in pin.accesses.enumerated() {
@@ -140,7 +146,7 @@ extension RoutingNegotiation {
         if !isRaised {
             // Metal that only brings a wire to its least area lies beyond the elements of the route.
             for element in field.edges(on: layer, under: own) where !jobs[job].route.elements.contains(element) {
-                if field.metal(of: element, on: layer).contains(where: { $0.overlaps(region) }) { raise(element) }
+                if field.metal(of: element, on: layer, rule).contains(where: { $0.overlaps(region) }) { raise(element) }
             }
         }
         return isRaised

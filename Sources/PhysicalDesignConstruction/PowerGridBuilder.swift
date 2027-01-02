@@ -93,10 +93,15 @@ public struct PowerGridBuilder: Sendable {
             for (name, metal) in shapes { nets[name]?.shapes += metal }
             for (name, placed) in vias { nets[name]?.vias += placed }
         }
+        // A shield goes with the wires of its net. The checks find one that the new grid does not reach.
+        let shields = Dictionary(base.supplyNets.map { ($0.name, $0.shields) }, uniquingKeysWith: { first, _ in first })
+        if let (name, _) = shields.sorted(by: { $0.key < $1.key }).first(where: { nets[$0.key] == nil && !$0.value.isEmpty }) {
+            throw Refusal.input("shielding_supply", field: "parameters.supplies", "The supply net \(name) shields routed nets.", correction: "Declare the supply net.")
+        }
         var state = base.withoutFill()
         state.domains = domains
         state.supplyNets = nets.map { name, net in
-            .init(name: name, use: net.use, sources: net.sources, shapes: net.shapes, vias: net.vias)
+            .init(name: name, use: net.use, sources: net.sources, shapes: net.shapes, vias: net.vias, shields: shields[name] ?? [])
         }
         state.viaDefinitions = Array(definitions.values)
         return Candidate(state: state, measurements: try measurements(state))

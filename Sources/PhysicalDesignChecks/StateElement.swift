@@ -61,6 +61,10 @@ extension PhysicalState {
             for source in net.sources { try add(.supplySource, net.name, source.layer, source.rect) }
             for shape in net.shapes { try add(.metal, net.name, shape.layer, shape.rect) }
             try add(net.vias, net.name)
+            for shield in net.shields {
+                for shape in shield.shapes { try add(.metal, net.name, shape.layer, shape.rect) }
+                try add(shield.vias, net.name)
+            }
         }
         for shape in fill { try add(.metal, "fill", shape.layer, shape.rect) }
     }

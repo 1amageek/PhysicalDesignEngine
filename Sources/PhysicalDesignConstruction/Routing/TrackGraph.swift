@@ -111,9 +111,27 @@ struct TrackGraph {
             : .jog(layer: index, track: offset / width, position: offset % width)
     }
 
+    /// Returns the layer and the ends of an edge or a jog, or `nil` for a via.
+    func ends(of element: Int) -> (layer: Int, first: Point, second: Point)? {
+        switch self.element(element) {
+        case .edge(let index, let track, let position):
+            let positions = layers[index].positions
+            return (index, point(index, track: track, at: positions[position]), point(index, track: track, at: positions[position + 1]))
+        case .jog(let index, let track, let position):
+            let at = layers[index].positions[position]
+            return (index, point(index, track: track, at: at), point(index, track: track + 1, at: at))
+        case .via: return nil
+        }
+    }
+
+    /// Returns whether an element leads across the direction of its layer.
+    func isJog(_ element: Int) -> Bool { if case .jog = self.element(element) { true } else { false } }
+
     /// Returns the metal of a wire that crosses the tracks of its layer.
-    func crossMetal(_ layer: Int, at along: Int64, from: Int64, to: Int64) -> Rect {
-        let half = layers[layer].width / 2, rest = layers[layer].width - half
+    ///
+    /// - Parameter width: The width of a wire with a rule, or `nil` for that of the layer.
+    func crossMetal(_ layer: Int, at along: Int64, from: Int64, to: Int64, width: Int64? = nil) -> Rect {
+        let width = width ?? layers[layer].width, half = width / 2, rest = width - half
         return layers[layer].isHorizontal ? Rect(along - half, from - half, along + rest, to + half)
             : Rect(from - half, along - half, to + half, along + rest)
     }
@@ -163,8 +181,9 @@ struct TrackGraph {
         metal(layer, across: layers[layer].tracks[track], from: from, to: to)
     }
 
-    func metal(_ layer: Int, across: Int64, from: Int64, to: Int64) -> Rect {
-        let half = layers[layer].width / 2, rest = layers[layer].width - half
+    /// - Parameter width: The width of a wire with a rule, or `nil` for that of the layer.
+    func metal(_ layer: Int, across: Int64, from: Int64, to: Int64, width: Int64? = nil) -> Rect {
+        let width = width ?? layers[layer].width, half = width / 2, rest = width - half
         return layers[layer].isHorizontal ? Rect(from - half, across - half, to + half, across + rest)
             : Rect(across - half, from - half, across + rest, to + half)
     }

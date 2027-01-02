@@ -15,6 +15,8 @@ struct RoutingField: Sendable {
     let margin: Int64
     var store: MetalStore
     var occupancy: TrackOccupancy
+    /// The marks for the wires of each nondefault rule.
+    var ruledOccupancies: [TrackOccupancy]
     var tiles: TileUse
     /// What earlier conflicts add to the price of each element.
     var history: [Int32]
@@ -33,6 +35,7 @@ struct RoutingField: Sendable {
         let emphasis: Int
         let guarded: Set<Int>
         let avoidsTop: Bool
+        let rule: NetRule?
     }
 
     /// The memory that one search uses at a time.
@@ -62,15 +65,32 @@ struct RoutingField: Sendable {
         var found = (route: NetRoute(), metal: NetMetal())
         for relief in Self.reliefs {
             found.route = try route(request, relief: relief, in: &workspace, meter: &meter)
-            found.metal = metal(of: found.route, net: request.net)
-            try meter.spend(found.metal.shapes.count + 1)
+            found.metal = metal(of: found.route, net: request.net, request.rule)
+            try meter.spend(found.metal.shapes.count + found.metal.surroundings.count + 1)
             if found.metal.length <= request.longest { break }
         }
         return found
     }
 
-    func metal(of route: NetRoute, net: Int32) -> NetMetal {
-        builder.metal(of: route, net: net, store: store) { layer, rect in
+    /// Adds a shape to all marks, or removes it.
+    mutating func mark(_ shape: MetalStore.Shape, on layer: Int, by change: Int) {
+        occupancy.add(shape, on: layer, by: change)
+        for index in ruledOccupancies.indices { ruledOccupancies[index].add(shape, on: layer, by: change) }
+    }
+
+    /// Adds metal that no net can move to the store and to all marks.
+    mutating func fix(_ shape: MetalStore.Shape, on layer: Int) -> Int32 {
+        markFixed(shape, on: layer)
+        return store.insert(shape, on: layer)
+    }
+
+    mutating func markFixed(_ shape: MetalStore.Shape, on layer: Int) {
+        occupancy.fix(shape, on: layer)
+        for index in ruledOccupancies.indices { ruledOccupancies[index].fix(shape, on: layer) }
+    }
+
+    func metal(of route: NetRoute, net: Int32, _ rule: NetRule?) -> NetMetal {
+        builder.metal(of: route, net: net, rule, store: store) { layer, rect in
             edges(on: layer, under: rect).reduce(0) { sum, edge in
                 sum + (occupancy.counts[edge] > 0 ? prices.conflict : 0) + Int64(history[edge])
             }
@@ -102,7 +122,8 @@ struct RoutingField: Sendable {
                     reach: 1 << urgency - 1, tiles: tiles, viaPrice: prices.via, meter: &meter)
                 path = try workspace.search.path(
                     net: net, from: starts.map { (node: $0.0, cost: $0.1) }, to: targets.mapValues(\.cost), window: corridor == nil ? window : die, corridor: corridor,
-                    prices: prices, startsInTree: !tree.isEmpty, occupancy: occupancy, history: history, tiles: tiles, meter: &meter)
+                    prices: prices, startsInTree: !tree.isEmpty, occupancy: occupancy,
+                    ruled: request.rule.map { (ruledOccupancies[$0.number], $0) }, history: history, tiles: tiles, meter: &meter)
                 if path == nil, corridor != nil {
                     isBounded = false
                     continue

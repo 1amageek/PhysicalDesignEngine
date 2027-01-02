@@ -53,6 +53,8 @@ extension RoutingNegotiation {
     func unreachable(_ pin: Int, of job: Int) throws -> Refusal {
         let net = state.nets[jobs[job].net], first = jobs[job].order[0].pin
         let isProven = try leastLength(from: jobs[job].pins[first], to: jobs[job].pins[pin], of: job) == nil
+        // Without its rule the net could have a way.
+        if !isProven, jobs[job].rule != nil { return unreachableRule(jobs[job].ends[pin], net: jobs[job].net) }
         return Refusal(isProven ? .infeasible : .unresolved, code: "unreachable_pin", subject: net.name,
                        isProven ? "Fixed metal separates \(Self.name(jobs[job].ends[pin])) from \(Self.name(jobs[job].ends[first])) on the selected layers."
                            : "The search found no way from \(Self.name(jobs[job].ends[pin])) to the rest of the net.", nets: [net.name])

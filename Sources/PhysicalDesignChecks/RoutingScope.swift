@@ -11,13 +11,16 @@ public struct RoutingScope: Sendable, Hashable {
     public var vias: Set<String>
     /// The master of the cells that the routing can add, or `nil` for none.
     public var protection: String?
+    /// The nondefault rules. A selected net without one follows the process.
+    public var rules: [RoutingRule]
 
-    public init(nets: Set<String>?, capacity: RoutingCapacity, maximumDetour: Int64, vias: Set<String>, protection: String?) {
+    public init(nets: Set<String>?, capacity: RoutingCapacity, maximumDetour: Int64, vias: Set<String>, protection: String?, rules: [RoutingRule] = []) {
         self.nets = nets
         self.capacity = capacity
         self.maximumDetour = maximumDetour
         self.vias = vias
         self.protection = protection
+        self.rules = rules
     }
 
     func selects(_ net: PhysicalState.Net) -> Bool { nets?.contains(net.name) ?? true }

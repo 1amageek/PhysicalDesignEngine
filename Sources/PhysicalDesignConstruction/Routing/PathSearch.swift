@@ -26,6 +26,9 @@ struct PathSearch {
         func conflict(_ price: Int64) -> Int64 { (price >> relief) << emphasis }
     }
 
+    /// What a wire without a shield costs beyond its length when the rule of its net has one, relative to the length.
+    private static let bareFactor: Int64 = 3
+
     /// The numbers of one layer. Its lists lie in `tracks` and `positions` of the search, so a step copies no reference.
     private struct Layer {
         let isHorizontal: Bool
@@ -108,9 +111,11 @@ struct PathSearch {
     ///   - window: The area that the path cannot leave.
     ///   - corridor: The tiles that the path cannot leave, or `nil` for the whole window.
     ///   - startsInTree: Whether the starts already have metal with the least area.
+    ///   - occupancy: The marks for wires that follow the process.
+    ///   - ruled: The marks for wires with the rule of the net and the net's rule, or `nil` without one.
     /// - Returns: The path, or `nil` when no path exists inside the window.
     mutating func path(net: Int32, from starts: [(node: Int, cost: Int64)], to targets: [Int: Int64], window: Rect, corridor: CorridorSearch.Corridor?, prices: Prices, startsInTree: Bool,
-              occupancy: borrowing TrackOccupancy, history: [Int32], tiles: TileUse, meter: inout ExecutionBudget.Meter) throws -> Path? {
+              occupancy: borrowing TrackOccupancy, ruled: (marks: TrackOccupancy, rule: NetRule)? = nil, history: [Int32], tiles: TileUse, meter: inout ExecutionBudget.Meter) throws -> Path? {
         stamp += 1
         queue.removeAll()
         guard var goal = targets.keys.first.map({ box(of: $0) }) else { return nil }
@@ -162,10 +167,27 @@ struct PathSearch {
             let (track, position) = (node - layer.firstNode).quotientAndRemainder(dividingBy: width)
             let here = positions[layer.firstPosition + position], line = tracks[layer.firstTrack + track], along = here.at, across = line.at
             func price(_ element: Int) -> Int64? {
+                if let ruled, let ends = graph.ends(of: element), !ruled.rule.isTapered(ends.first, ends.second) {
+                    let values = ruled.rule.profile.layers[ends.layer]
+                    // A wire without a shield costs more, so the net prefers the layers that have one.
+                    let isBare = ruled.rule.supply >= 0 && (values?.shield == nil || graph.isJog(element))
+                    let bare = isBare ? prices.relieved(Self.bareFactor * (abs(ends.first.x - ends.second.x) + abs(ends.first.y - ends.second.y))) : 0
+                    if values != nil {
+                        let owner = ruled.marks.owners[element]
+                        guard owner == TrackOccupancy.free || owner == net else { return nil }
+                        return price(element, ruled.marks.counts[element]) + bare
+                    }
+                    let owner = occupancy.owners[element]
+                    guard owner == TrackOccupancy.free || owner == net else { return nil }
+                    return price(element, occupancy.counts[element]) + bare
+                }
                 let owner = occupancy.owners[element]
                 guard owner == TrackOccupancy.free || owner == net else { return nil }
+                return price(element, occupancy.counts[element])
+            }
+            func price(_ element: Int, _ count: UInt16) -> Int64 {
                 let extra = !prices.guarded.isEmpty && prices.guarded.contains(element) ? prices.relieved(prices.guardPrice) : 0
-                return prices.conflict((occupancy.counts[element] > 0 ? prices.conflict : 0) + Int64(history[element])) + extra
+                return prices.conflict((count > 0 ? prices.conflict : 0) + Int64(history[element])) + extra
             }
             if index >= lowest, index <= highest, isInGoal(along, across, layer.isHorizontal), let end = targets[node] {
                 let total = reached + end + extensionPrice(node, layer, index, startsInTree, prices.relieved(prices.conflict), price)

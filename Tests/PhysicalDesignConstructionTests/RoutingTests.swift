@@ -8,8 +8,8 @@ import Testing
     private static func rules(antenna limit: Double? = nil) -> ProcessRules { GeneratedRouting.rules(antenna: limit) }
 
     private func parameters(nets: [String]? = nil, layers: [String] = ["m1", "m2", "m3"], capacity: Int64 = 1_000_000, detour: Int64 = 1_000_000,
-                            vias: [String] = ["V", "W"], protection: String? = nil) -> RoutingParameters {
-        RoutingParameters(nets: nets, layers: layers.map { .init(layer: $0, capacityPPM: capacity) }, tile: 2000, maximumDetour: detour, vias: vias, protection: protection)
+                            vias: [String] = ["V", "W"], protection: String? = nil, rules: [RoutingRule]? = nil) -> RoutingParameters {
+        RoutingParameters(nets: nets, layers: layers.map { .init(layer: $0, capacityPPM: capacity) }, tile: 2000, maximumDetour: detour, vias: vias, protection: protection, rules: rules)
     }
 
     private func route(_ base: PhysicalState, _ parameters: RoutingParameters, _ rules: ProcessRules = rules(), budget: ExecutionBudget = .ample) async throws -> Candidate {
@@ -17,7 +17,7 @@ import Testing
     }
 
     private static func scope(_ parameters: RoutingParameters) -> RoutingScope {
-        .init(nets: parameters.nets.map(Set.init), capacity: parameters.capacity, maximumDetour: parameters.maximumDetour, vias: Set(parameters.vias), protection: parameters.protection)
+        .init(nets: parameters.nets.map(Set.init), capacity: parameters.capacity, maximumDetour: parameters.maximumDetour, vias: Set(parameters.vias), protection: parameters.protection, rules: parameters.rules ?? [])
     }
 
     /// Returns the checks that a routed state violates. The reference design owns the netlist, so its correspondence does not count here.

@@ -85,6 +85,9 @@ refused with `undeclared_bit_order`.
 | `domains[].connections` | `from`, `to` and one generate rule for each cut layer. Supply pins of macros on `from` are connected too |
 | `domains[].sources` | `net`, `layer`: the straps at which the net is supplied from outside |
 
+A new grid keeps the shields of routed nets. It is refused with `shielding_supply` when it no longer declares the
+supply net of a shield.
+
 ### `placement`
 
 | Field | Meaning |
@@ -120,12 +123,27 @@ an unknown cell and a loop of gates are refused. Every pin of a net needs a posi
 
 | Field | Meaning |
 |---|---|
-| `nets` | Optional names of the signal nets to route. When absent, every net that belongs to no built clock tree. The present wires and protection cells of these nets are removed first |
+| `nets` | Optional names of the signal nets to route. When absent, every signal net. The present wires and protection cells of these nets are removed first |
 | `layers` | `layer` and `capacityPPM`, the part of the free tracks of each tile that signal nets can use. Neighboring routing layers in ascending order. Wires use only these layers. A patch beside the pad of a via can also lie on the layer of a pin |
 | `tile` | Side of the square tile in which the use of tracks is limited and measured |
 | `maximumDetour` | Largest length in database units by which a net can exceed the spanning tree of its pins |
 | `vias` | The via masters that can be used, in order of preference. Every pair of neighboring layers needs one |
+| `rules` | Optional nondefault rules, as below. A net can have one rule |
 | `protection` | Optional master of the protection cell: an antenna cell with one input that fills sites of one row |
+
+| Field of a rule | Meaning |
+|---|---|
+| `name` | Name of the rule in the revision and in DEF |
+| `nets` | The selected nets with this rule |
+| `layers` | `layer`, `width` and `spacing` for each layer on which the rule differs from the process. The width is a multiple of twice the manufacturing grid. The spacing is at least the one that the process needs for the width |
+| `taper` | The largest distance from the box around a pin, in each direction, at which a wire can have the default width and spacing |
+| `shield` | Optional `supply`, the supply net; `layers` with `layer`, `width` and `spacing`, the distance between the wire and the shield; `coveragePPM`, the least covered part. Its layers are layers of the rule |
+
+Wires on the layers of a rule have its width and keep its spacing to the metal of all other nets except their shield.
+Pads of vias and patches keep the spacing of the process. A shield is supply metal on both sides of a wire along the
+direction of the layer. Vias join it to the grid of its net or to another connected shield of the net. A piece without
+such a via is left out. The covered part is the length of wire with a shield on both sides, relative to the length of
+all wires of the net except tapers. So wires on layers without a shield lower it.
 
 | Measurement | Meaning |
 |---|---|
@@ -133,11 +151,13 @@ an unknown cell and a loop of gates are refused. Every pin of a net needs a posi
 | `singleCutVias`, `multiCutVias` | For each cut layer |
 | `trackUse`, `fullTiles` | For each layer, the largest used part of the free tracks of a tile, and the number of tiles at their capacity |
 | `protectionCells` | Number of inserted cells |
+| `shieldCoverage` | For each net with a shield, the covered part in parts per million |
 
 A track is free where the center of a wire with the width of the layer keeps its distance to supply metal,
 blockages and the metal of macros. Overlapping obstacles count once. A wire uses the free part of the track
 nearest to it. Metal inside the distance of a macro pin, which only the net of that pin can have, uses nothing.
-The same free tracks are the capacity in `placement`.
+A wire with a rule uses every track closer than half the sum of its width and spacing, at least the nearest one. A shield uses tracks like
+a wire. The same free tracks are the capacity in `placement`.
 
 | Refusal | Reason | Condition |
 |---|---|---|
@@ -146,6 +166,9 @@ The same free tracks are the capacity in `placement`.
 | `detour` | `infeasible` | The shortest way between two pins of a net past the fixed metal alone is longer than the net can be |
 | `detour` | `unresolved` | No such proof exists, but the shortest route that the search found without regard to other nets is too long |
 | `unreachable_pin` | `unresolved` | The search found no way to a pin, without a proof |
+| `unreachable_rule` | `unresolved` | The distance `taper` leaves no way from a pin to a wire with the rule |
+| `rule_conflict` | `inputContract` | A net that keeps its wires has a rule of the same name with other values |
+| `shield_coverage` | `unresolved` | The search ended, and only shields that cover less than the stated part are left |
 | `unresolved_conflicts` | `unresolved` | The search ended with open nets. A way can exist |
 
 ### `check`
@@ -166,6 +189,10 @@ DEF does not state the following values, so the caller supplies them.
 | `domains` | `name`, `region`, `pinNets` |
 | `supplySources` | Optional `net`, `layer`, `rect` for a supply net without a pin in the source |
 
+A nondefault rule needs `HARDSPACING`, because the state holds required distances only. An entry of a rule with
+nothing but the default width stands for a layer without a rule. An export writes such an entry for every other routing layer,
+because other tools need it.
+
 A statement or attribute that the state cannot hold refuses the import, for example a
 signal net or pin with a `USE` other than `SIGNAL`, a pin whose net does not list it, or a group
 that does not have the name of its region. Component `SOURCE` gives
@@ -185,7 +212,7 @@ lose their orientation in that format only.
 
 ### Unavailable operations
 
-`clockTree`, `routing`, `fill` and `eco` end with `unsupportedOperation`.
+`clockTree`, `fill` and `eco` end with `unsupportedOperation`.
 
 ## Result
 
@@ -229,7 +256,8 @@ with `run_identity_conflict`.
 | `containment` | Every object inside the die or the core; the cells of a region inside it and no other cell |
 | `cellLegality` | Site, row, orientation, overlap, blockage. For a placement also: no movable instance without a place |
 | `placementDensity` | Cell area in each tile of a placement within its density limit |
-| `routingLimits` | The selected nets of a routing use only its layers and via masters, keep its largest detour and fill no tile beyond its capacity |
+| `routingLimits` | The selected nets of a routing use only its layers and via masters, keep its largest detour and fill no tile beyond its capacity. They have the rules of the request, tapers only near their pins, and shields at their place that cover the stated part |
+| `wireRules` | Width of each wire of a net with a nondefault rule, and its distance to the metal of all other nets except its shield |
 | `tapDistance` | Distance from every point of a row to a tap |
 | `manufacturingGrid` | Constructed objects and used vias on the manufacturing grid |
 | `wireWidth`, `metalSpacing`, `metalArea`, `enclosedArea` | Merged metal |

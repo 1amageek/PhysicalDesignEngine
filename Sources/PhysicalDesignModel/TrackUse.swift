@@ -1,6 +1,7 @@
 /// The length of the free tracks that signal wires use in square tiles, against the part that they can use.
 ///
-/// Only the parts of wires in the direction of their layer count. Use of wires on tracks never exceeds the free length.
+/// Only the parts of wires in the direction of their layer count. A wire uses the nearest track, and with a rule every track
+/// within half the sum of its width and spacing. A shield counts like a wire. Use of wires on tracks never exceeds the free length.
 public struct TrackUse: Sendable {
     public struct Layer: Sendable {
         public let name: String
@@ -30,9 +31,17 @@ public struct TrackUse: Sendable {
             return Layer(name: layer.name, tracks: tracks, free: free, limits: free.map { Self.part(entry.capacityPPM, of: $0) }, isLimited: entry.capacityPPM < 1_000_000)
         }
         use = layers.map { _ in Array(repeating: 0, count: tiles.count) }
+        let rules = Dictionary(state.wireRules.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         for net in state.nets {
             try budget.spend(net.wires.count + 1)
-            for wire in net.wires { add(wire, by: 1) { _, _ in } }
+            let rule = net.rule.flatMap { rules[$0] }
+            for wire in net.wires { add(wire, rule, by: 1) { _, _ in } }
+        }
+        for net in state.supplyNets {
+            for shield in net.shields {
+                try budget.spend(shield.shapes.count + 1)
+                for shape in shield.shapes { add(shield: shape, by: 1) { _, _ in } }
+            }
         }
     }
 
@@ -42,32 +51,73 @@ public struct TrackUse: Sendable {
     }
 
     /// Adds or removes a wire and calls `body` with each layer and tile whose use changes.
-    public mutating func add(_ wire: PhysicalState.Wire, by change: Int64, _ body: (_ layer: Int, _ tile: Int) -> Void) {
-        guard let index = layers.firstIndex(where: { $0.name == wire.layer }) else { return }
+    ///
+    /// - Parameter rule: The rule of the net of the wire.
+    public mutating func add(_ wire: PhysicalState.Wire, _ rule: WireRule?, by change: Int64, _ body: (_ layer: Int, _ tile: Int) -> Void) {
+        guard let run = run(of: wire, rule) else { return }
+        add(run, by: change, body)
+    }
+
+    /// Adds or removes a shape of a shield and calls `body` with each layer and tile whose use changes.
+    public mutating func add(shield: LayerRect, by change: Int64, _ body: (_ layer: Int, _ tile: Int) -> Void) {
+        guard let run = run(of: shield) else { return }
+        add(run, by: change, body)
+    }
+
+    private mutating func add(_ run: Run, by change: Int64, _ body: (_ layer: Int, _ tile: Int) -> Void) {
+        let index = run.layer
         var changes: [(tile: Int, length: Int64)] = []
-        forEachTile(of: wire, on: index) { changes.append(($0, $1)) }
+        forEachTile(of: run) { changes.append(($0, $1)) }
         for (tile, length) in changes {
             use[index][tile] += change * length
             body(index, tile)
         }
     }
 
-    /// Calls `body` with each tile in which a wire uses a track.
-    private func forEachTile(of wire: PhysicalState.Wire, on index: Int, _ body: (Int, Int64) -> Void) {
-        let tracks = layers[index].tracks, isHorizontal = tracks.isHorizontal
-        guard isHorizontal ? wire.from.y == wire.to.y : wire.from.x == wire.to.x else { return }
-        let low = isHorizontal ? min(wire.from.x, wire.to.x) : min(wire.from.y, wire.to.y)
-        let high = isHorizontal ? max(wire.from.x, wire.to.x) : max(wire.from.y, wire.to.y)
-        tracks.forEachFreePart(near: isHorizontal ? wire.from.y : wire.from.x, from: low, to: high) { track, from, to in
+    /// Metal along the direction of a layer.
+    private struct Run {
+        let layer: Int
+        let across: Int64
+        let low: Int64
+        let high: Int64
+        let reach: Int64
+    }
+
+    private func run(of wire: PhysicalState.Wire, _ rule: WireRule?) -> Run? {
+        guard let index = layers.firstIndex(where: { $0.name == wire.layer }) else { return nil }
+        let isHorizontal = layers[index].tracks.isHorizontal
+        guard isHorizontal ? wire.from.y == wire.to.y : wire.from.x == wire.to.x else { return nil }
+        let ends = isHorizontal ? (wire.from.x, wire.to.x) : (wire.from.y, wire.to.y)
+        return Run(layer: index, across: isHorizontal ? wire.from.y : wire.from.x, low: min(ends.0, ends.1), high: max(ends.0, ends.1),
+                   reach: rule?.values(of: wire).map { ($0.width + $0.spacing) / 2 } ?? 0)
+    }
+
+    private func run(of shield: LayerRect) -> Run? {
+        guard let index = layers.firstIndex(where: { $0.name == shield.layer }) else { return nil }
+        let isHorizontal = layers[index].tracks.isHorizontal, rect = shield.rect, center = rect.center
+        return Run(layer: index, across: isHorizontal ? center.y : center.x, low: isHorizontal ? rect.x0 : rect.y0, high: isHorizontal ? rect.x1 : rect.y1, reach: 0)
+    }
+
+    /// Calls `body` with each tile in which a run uses a track.
+    private func forEachTile(of run: Run, _ body: (Int, Int64) -> Void) {
+        let tracks = layers[run.layer].tracks
+        tracks.forEachFreePart(near: run.across, reach: run.reach, from: run.low, to: run.high) { track, from, to in
             tracks.forEachTile(of: (from, to), near: tracks.tracks[track], in: tiles, body)
         }
     }
 
     /// Returns the tiles beyond their limit in which a wire uses a track.
-    public func excess(under wire: PhysicalState.Wire) -> [Int] {
-        guard let index = layers.firstIndex(where: { $0.name == wire.layer }), layers[index].isLimited else { return [] }
+    ///
+    /// - Parameter rule: The rule of the net of the wire.
+    public func excess(under wire: PhysicalState.Wire, _ rule: WireRule?) -> [Int] { run(of: wire, rule).map(excess) ?? [] }
+
+    /// Returns the tiles beyond their limit in which a shape of a shield uses a track.
+    public func excess(underShield shield: LayerRect) -> [Int] { run(of: shield).map(excess) ?? [] }
+
+    private func excess(under run: Run) -> [Int] {
+        guard layers[run.layer].isLimited else { return [] }
         var found: [Int] = []
-        forEachTile(of: wire, on: index) { tile, _ in if use[index][tile] > layers[index].limits[tile], found.last != tile { found.append(tile) } }
+        forEachTile(of: run) { tile, _ in if use[run.layer][tile] > layers[run.layer].limits[tile], found.last != tile { found.append(tile) } }
         return found
     }
 

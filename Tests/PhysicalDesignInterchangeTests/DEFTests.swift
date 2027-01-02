@@ -27,6 +27,16 @@ import Testing
         state.supplyNets[0].shapes.append(.init(layer: "m2", rect: Rect(740, 100, 860, 220), role: .patch))
         state.supplyNets[0].vias.append(.init(definition: "PG", at: Point(800, 0)))
         state.supplyNets[0].vias.append(.init(definition: "PG", at: Point(800, 1000), role: .strap))
+        state.wireRules = [.init(name: "wide", layers: [.init(layer: "m2", width: 200, spacing: 300)])]
+        state.nets.append(.init(name: "ruled", terminals: [], state: .connected, rule: "wide", wires: [
+            .init(layer: "m2", from: Point(100, 600), to: Point(400, 600), width: 200, fromExtension: 100, toExtension: 0),
+            .init(layer: "m2", from: Point(400, 600), to: Point(500, 600), width: 100, fromExtension: 0, toExtension: 50, role: .taper),
+            .init(layer: "m1", from: Point(500, 600), to: Point(500, 700), width: 100, fromExtension: 50, toExtension: 50),
+        ], vias: [.init(definition: "V", at: Point(500, 600))]))
+        state.supplyNets[0].shields = [
+            .init(net: "n1", shapes: [LayerRect("m2", Rect(0, 0, 50, 400))], vias: []),
+            .init(net: "ruled", shapes: [LayerRect("m2", Rect(100, 300, 400, 400)), LayerRect("m2", Rect(100, 800, 400, 900))], vias: [.init(definition: "V", at: Point(200, 350))]),
+        ]
         state.ports[1].isFixed = false
         state.fill = [LayerRect("m2", Rect(100, 300, 300, 500))]
         return state.canonical()
@@ -54,6 +64,14 @@ import Testing
             .replacingOccurrences(of: "+ USE POWER + SPECIAL", with: "+ USE POWER")
         try #require(text.contains("+ PORT") && text.contains("\"|\""))
         #expect(try read(Data(text.utf8), for: state) == state)
+    }
+
+    /// Other tools need an entry for every routing layer in a rule.
+    @Test func rulesTapersAndShieldsHaveTheirStatements() throws {
+        let text = String(decoding: try DEFWriter(rules: rules, budget: .ample).write(state), as: UTF8.self)
+        for part in ["+ HARDSPACING", "+ LAYER m1 WIDTH 100", "+ LAYER m2 WIDTH 200 SPACING 300", "+ NONDEFAULTRULE wide", "TAPER ( 400 600 0 )", "+ SHIELD n1 m2", "+ SHIELD ruled m2"] {
+            #expect(text.contains(part), "\(part)")
+        }
     }
 
     @Test func supplyPinsOfCellsAreConnectedInEveryDomain() throws {
@@ -132,6 +150,10 @@ import Testing
         ("unsupported_fill", "- LAYER m2 RECT ( 100 300 ) ( 300 500 ) ;", "- LAYER m2 ;"),
         ("unsupported_row", "DO 20 BY 1", "DO -5 BY 1"),
         ("unsupported_row", "DO 20 BY 1", "DO 0 BY 1"),
+        ("unsupported_rule", "+ HARDSPACING", ""),
+        ("unsupported_rule", "+ LAYER m1 WIDTH 100", "+ LAYER m1 WIDTH 140"),
+        ("unsupported_attribute", "+ LAYER m1 WIDTH 100", "+ LAYER m1 WIDTH 100 WIREEXT 10"),
+        ("unknown_rule", "+ NONDEFAULTRULE wide", "+ NONDEFAULTRULE other"),
         ("unsupported_via", "+ RECT m2 ( -120 -50 ) ( 120 50 )", "+ RECT v1 ( -120 -50 ) ( 120 50 )"),
     ])
     func unsupportedStatementsAreRefused(_ code: String, _ original: String, _ replacement: String) throws {
@@ -152,6 +174,8 @@ import Testing
         }
         #expect(try code { _ in } == nil)
         #expect(try code { $0.nets[0].wires[0].width = 200 } == "wire_width_in_def")
+        #expect(try code { state in state.nets[state.nets.firstIndex { $0.name == "ruled" }!].wires[0].width += 10 } == "wire_width_in_def")
+        #expect(try code { $0.wireRules = [] } == "unknown_rule")
         #expect(try code { $0.instances[0].name = "a b" } == "name_in_def")
         #expect(try code { $0.supplyNets[0].name = $0.ports[0].name } == "supply_port_name")
         #expect(try code { $0.supplyNets[0].shapes[0].rect.y1 += 5 } == "odd_width_in_def")

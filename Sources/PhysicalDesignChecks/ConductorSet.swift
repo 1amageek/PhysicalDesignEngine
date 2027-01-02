@@ -15,6 +15,8 @@ struct ConductorSet {
         let terminal: Int
         /// The spacing condition that replaces the layer rules around an obstruction.
         let condition: ProcessRules.Master.SpacingCondition?
+        /// The net that the shape shields, or -1.
+        let shielded: Int
     }
 
     struct Cut {
@@ -116,6 +118,12 @@ struct ConductorSet {
             let index = netIndices[net.name] ?? Self.noNet
             for shape in net.shapes { addMetal(LayerRect(shape.layer, shape.rect), rules: rules, net: index) }
             for via in net.vias { try addVia(via, definitions: definitions, rules: rules, net: index, budget: budget) }
+            for shield in net.shields {
+                try budget.spend(shield.shapes.count + shield.vias.count)
+                let shielded = netIndices[shield.net] ?? Self.noNet
+                for shape in shield.shapes { addMetal(shape, rules: rules, net: index, shielded: shielded) }
+                for via in shield.vias { try addVia(via, definitions: definitions, rules: rules, net: index, shielded: shielded, budget: budget) }
+            }
         }
         for (index, shape) in state.fill.enumerated() {
             netNames.append("fill \(index)")
@@ -130,27 +138,27 @@ struct ConductorSet {
         return terminals.count - 1
     }
 
-    private mutating func addMetal(_ shape: LayerRect, rules: ProcessRules, net: Int) {
-        add(shape, rules: rules, net: net, source: .constructed, instance: -1, terminal: -1)
+    private mutating func addMetal(_ shape: LayerRect, rules: ProcessRules, net: Int, shielded: Int = noNet) {
+        add(shape, rules: rules, net: net, source: .constructed, instance: -1, terminal: -1, shielded: shielded)
     }
 
     private mutating func add(_ shape: LayerRect, rules: ProcessRules, net: Int, source: Source, instance: Int,
-                              terminal: Int, condition: ProcessRules.Master.SpacingCondition? = nil) {
+                              terminal: Int, condition: ProcessRules.Master.SpacingCondition? = nil, shielded: Int = noNet) {
         // The structure check reports unknown layers.
         guard let layer = rules.layerIndex(shape.layer) else { return }
         if let condition { conditions[layer].insert(condition) }
         shapes[layer].append(Shape(rect: shape.rect, net: net, source: source, instance: instance, terminal: terminal,
-                                   condition: condition))
+                                   condition: condition, shielded: shielded))
     }
 
     private mutating func addVia(_ via: PhysicalState.Via, definitions: [String: ViaDefinition], rules: ProcessRules,
-                                 net: Int, budget: ExecutionBudget) throws {
+                                 net: Int, shielded: Int = noNet, budget: ExecutionBudget) throws {
         guard let definition = definitions[via.definition] ?? rules.vias[via.definition],
               let layer = rules.layerIndex(definition.cutLayer),
               let lower = rules.layerIndex(definition.lower.layer),
               let upper = rules.layerIndex(definition.upper.layer) else { return }
-        addMetal(LayerRect(definition.lower.layer, definition.lower.rect.offset(by: via.at)), rules: rules, net: net)
-        addMetal(LayerRect(definition.upper.layer, definition.upper.rect.offset(by: via.at)), rules: rules, net: net)
+        addMetal(LayerRect(definition.lower.layer, definition.lower.rect.offset(by: via.at)), rules: rules, net: net, shielded: shielded)
+        addMetal(LayerRect(definition.upper.layer, definition.upper.rect.offset(by: via.at)), rules: rules, net: net, shielded: shielded)
         try budget.spend(definition.cuts.count)
         for cut in definition.cuts {
             cuts.append(Cut(layer: layer, rect: cut.offset(by: via.at), net: net, lower: lower, upper: upper, via: viaCount))

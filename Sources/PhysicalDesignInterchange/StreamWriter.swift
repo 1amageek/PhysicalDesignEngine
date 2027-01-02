@@ -202,6 +202,10 @@ public struct StreamWriter: Sendable {
         for net in state.supplyNets {
             for metal in net.shapes { try budget.spend(); elements.append(try shape(metal.rect, try mapping(metal.layer).drawing)) }
             try add(net.vias)
+            for shield in net.shields {
+                for metal in shield.shapes { try budget.spend(); elements.append(try shape(metal.rect, try mapping(metal.layer).drawing)) }
+                try add(shield.vias)
+            }
             for source in net.sources { try pin(net.name, source, to: &elements) }
         }
         for port in state.ports {

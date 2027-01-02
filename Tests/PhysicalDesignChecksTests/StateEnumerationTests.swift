@@ -15,6 +15,8 @@ import Testing
         state.nets[0].patches = [shape]
         state.nets[0].vias = [.init(definition: "V", at: Point(1, 2))]
         state.supplyNets[0].vias = [.init(definition: "V", at: Point(1, 2))]
+        state.wireRules = [.init(name: "w", layers: [.init(layer: "m1", width: 7, spacing: 8)])]
+        state.supplyNets[0].shields = [.init(net: "n1", shapes: [shape], vias: [.init(definition: "V", at: Point(1, 2))])]
         state.viaDefinitions = [ReferenceDesign.via("X", cuts: [shape.rect])]
         state.fill = [shape]
         return state

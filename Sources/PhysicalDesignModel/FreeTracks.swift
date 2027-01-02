@@ -1,7 +1,7 @@
 /// The parts of the tracks of one layer that fixed metal leaves to signal wires.
 ///
 /// A track is free where the center of a wire with the width of the layer keeps its distance to supply metal,
-/// blockages and the metal of macros. Overlapping obstacles count once.
+/// blockages and the metal of macros. Overlapping obstacles count once. A shield is no obstacle, because it goes with its net.
 public struct FreeTracks: Sendable {
     public let isHorizontal: Bool
     /// The coordinates of the tracks on which a wire stays inside the die, in ascending order.
@@ -88,11 +88,20 @@ public struct FreeTracks: Sendable {
         return found
     }
 
-    /// Calls `body` with each free part of a range on the track nearest to a coordinate. The lower of two equally near tracks counts.
-    public func forEachFreePart(near across: Int64, from low: Int64, to high: Int64, _ body: (_ track: Int, _ low: Int64, _ high: Int64) -> Void) {
+    /// Calls `body` with each free part of a range on the track nearest to a coordinate and on the others closer than `reach`.
+    ///
+    /// The lower of two equally near tracks counts as the nearest.
+    public func forEachFreePart(near across: Int64, reach: Int64, from low: Int64, to high: Int64, _ body: (_ track: Int, _ low: Int64, _ high: Int64) -> Void) {
         guard !tracks.isEmpty, low < high else { return }
         var track = min(tracks.count - 1, tracks.firstIndex(atLeast: across))
         if track > 0, across - tracks[track - 1] <= abs(tracks[track] - across) { track -= 1 }
+        var lowest = track, highest = track
+        while lowest > 0, across - tracks[lowest - 1] < reach { lowest -= 1 }
+        while highest + 1 < tracks.count, tracks[highest + 1] - across < reach { highest += 1 }
+        for track in lowest...highest { forEachFreePart(of: track, from: low, to: high, body) }
+    }
+
+    private func forEachFreePart(of track: Int, from low: Int64, to high: Int64, _ body: (_ track: Int, _ low: Int64, _ high: Int64) -> Void) {
         var first = starts[track], end = starts[track + 1]
         while first < end {
             let middle = (first + end) / 2

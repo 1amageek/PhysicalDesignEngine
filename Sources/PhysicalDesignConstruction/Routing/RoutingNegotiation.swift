@@ -28,6 +28,8 @@ final class RoutingNegotiation {
     struct Job {
         /// The index of the net in the state.
         let net: Int
+        /// The number of its nondefault rule.
+        let rule: Int?
         /// The pins by their positions, so that names have no effect, and the terminal of each.
         var pins: [Pin]
         var ends: [Terminal]
@@ -71,8 +73,14 @@ final class RoutingNegotiation {
     var field: RoutingField
     private let workspaces = WorkspacePool()
     let maximumDetour: Int64
+    /// Whether the largest lengths of the nets count.
+    private var limitsLength = false
+    private let firstConflictPrice: Int64
     var jobs: [Job] = []
     var jobOfNet: [Int32: Int] = [:]
+    /// The nondefault rules of the request, and the number of the rule of each net that has one.
+    let profiles: [RuleProfile]
+    let ruleOfNet: [Int: Int]
     /// The number of rounds without fewer conflicts after which the search ends.
     static let patience = 40
     /// The price of a conflict after one more round or one more conflict at the same place, in percent of the last one.
@@ -104,6 +112,11 @@ final class RoutingNegotiation {
             return try ProtectionSites(master, state: state, rules: rules, budget: budget)
         }
         graph = try TrackGraph(state: state, layers: parameters.layers.map(\.layer), rules: rules)
+        let graph = graph, profiles = (parameters.rules ?? []).map { RuleProfile($0, graph: graph, rules: rules) }
+        self.profiles = profiles
+        var numbers: [String: Int] = [:]
+        for (number, profile) in profiles.enumerated() { for net in profile.rule.nets { numbers[net] = number } }
+        ruleOfNet = Dictionary(uniqueKeysWithValues: nets.compactMap { net in numbers[state.nets[net].name].map { (net, $0) } })
         let vias = try parameters.vias.enumerated().map { index, name in
             guard let via = rules.vias[name] else {
                 throw Refusal.input("unknown_via", field: "parameters.vias[\(index)]", "The technology defines no via \(name).",
@@ -118,13 +131,15 @@ final class RoutingNegotiation {
         let pitch = graph.layers.map { $0.tracks.count > 1 ? $0.tracks[1] - $0.tracks[0] : $0.width }.min() ?? 1
         unit = pitch
         maximumDetour = parameters.maximumDetour
+        firstConflictPrice = 4 * pitch
         field = RoutingField(
             die: state.die, rules: rules, graph: graph, vias: vias, builder: NetBuilder(die: state.die, graph: graph, rules: rules, vias: vias, assumed: assumed),
             leaveMetal: leaveMetal, unit: pitch, margin: 20 * pitch,
             store: MetalStore(area: state.die, rules: rules, layers: Set(max(0, first - 2)...min(rules.layers.count - 1, last + 2))),
             occupancy: TrackOccupancy(graph: graph, vias: leaveMetal.vias, rules: rules),
+            ruledOccupancies: profiles.map { [vias = leaveMetal.vias] in TrackOccupancy(graph: graph, vias: vias, rules: rules, profile: $0) },
             tiles: try TileUse(state: state, graph: graph, parameters: parameters, rules: rules, budget: budget),
-            history: Array(repeating: 0, count: graph.elementCount), prices: .init(via: 4 * pitch, conflict: 4 * pitch, jog: 2))
+            history: Array(repeating: 0, count: graph.elementCount), prices: .init(via: 4 * pitch, conflict: firstConflictPrice, jog: 2))
         try addFixedMetal(routed: Set(nets))
         try addJobs(nets)
         jobOfNet = Dictionary(uniqueKeysWithValues: jobs.enumerated().map { (Int32($1.net), $0) })
@@ -167,13 +182,26 @@ final class RoutingNegotiation {
 
     private func connect() async throws {
         try await reroute(Array(jobs.indices))
+        try await settle()
+        // Without regard to length most nets are short enough. The few others then find neighbors that can move.
+        limitsLength = true
+        if jobs.indices.contains(where: isTooLong) {
+            field.prices.conflict = firstConflictPrice
+            for index in field.history.indices { field.history[index] = 0 }
+            for job in jobs.indices { jobs[job].tries = 0 }
+            try await settle()
+        }
+        try preferVias()
+    }
+
+    /// Negotiates until no net breaks a rule or has a gate without protection.
+    private func settle() async throws {
         var changed = Array(jobs.indices)
         while !changed.isEmpty {
             let open = changed.filter(isOpen)
             changed = try raiseGuards(try await negotiate(open, changed: Set(changed)).sorted())
             try await reroute(changed)
         }
-        try preferVias()
     }
 
     /// Routes nets in conflict again until none is left.
@@ -187,6 +215,13 @@ final class RoutingNegotiation {
             round += 1
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
             guard idle < Self.patience else {
+                let short = open.filter { !jobs[$0].metal.uncovered.isEmpty }
+                if short.count == open.count, let first = short.first {
+                    let metal = jobs[first].metal, part = Int64(Double(metal.shielded) * 1e6 / Double(metal.shieldable)), names = short.map { state.nets[jobs[$0].net].name }.sorted()
+                    throw Refusal(.unresolved, code: "shield_coverage", subject: state.nets[jobs[first].net].name,
+                                  "The shield of \(short.count) nets covers too little. That of \(state.nets[jobs[first].net].name) covers \(part) parts per million. "
+                                      + "No round of the last \(Self.patience) improved the result.", nets: names)
+                }
                 throw failure(open, .unresolved, code: "unresolved_conflicts", subject: "routing", "No round of the last \(Self.patience) improved the result.")
             }
             if open.count * 100 < before * Self.progressPercent { fadeHistory() }
@@ -218,7 +253,7 @@ final class RoutingNegotiation {
     /// Whether a net breaks a rule, uses a tile beyond its limit or is too long.
     func isOpen(_ job: Int) -> Bool { isTooLong(job) || !conflicts(of: job).isEmpty }
 
-    private func isTooLong(_ job: Int) -> Bool { jobs[job].length > jobs[job].longest }
+    private func isTooLong(_ job: Int) -> Bool { limitsLength && jobs[job].length > jobs[job].longest }
 
     /// Returns the refusal that names the open nets and the tiles in which they found no free track.
     private func failure(_ open: [Int], _ reason: Refusal.Reason, code: String, subject: String, _ message: String) -> Refusal {
@@ -236,11 +271,12 @@ final class RoutingNegotiation {
     func results() -> [(net: Int, metal: NetMetal)] { jobs.map { ($0.net, $0.metal) } }
 
     func remove(_ job: Int) {
+        let obstacles = jobs[job].metal.obstacles
         for (index, entry) in jobs[job].numbers.enumerated() {
-            field.occupancy.add(jobs[job].metal.shapes[index].shape, on: entry.layer, by: -1)
+            field.mark(obstacles[index].shape, on: entry.layer, by: -1)
             field.store.remove(entry.number, from: entry.layer)
         }
-        if !jobs[job].numbers.isEmpty { for wire in jobs[job].metal.wires { field.tiles.add(wire, by: -1) } }
+        if !jobs[job].numbers.isEmpty { field.tiles.add(jobs[job].metal, wireRule(of: job), by: -1) }
         jobs[job].numbers = []
     }
 
@@ -306,7 +342,7 @@ final class RoutingNegotiation {
     /// Returns whether metal is too close to that of some nets.
     private func meets(_ owners: Set<Int32>, _ metal: NetMetal) -> Bool {
         guard !owners.isEmpty else { return false }
-        return metal.shapes.contains { layer, shape in
+        return metal.obstacles.contains { layer, shape in
             var isFound = false
             field.store.forEachConflict(of: shape, on: layer) { other in
                 isFound = owners.contains(other.net)
@@ -362,16 +398,18 @@ final class RoutingNegotiation {
 
     private func request(_ attempt: Attempt) -> RoutingField.Request {
         let urgency = urgency(of: attempt.job), job = jobs[attempt.job]
-        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, longest: job.longest, emphasis: min(Self.largestStep, job.tries / Self.triesPerEmphasis), guarded: job.guarded, avoidsTop: job.avoidsTop)
+        return .init(net: Int32(job.net), pins: job.pins, order: job.order, urgency: urgency, longest: limitsLength ? job.longest : .max, emphasis: min(Self.largestStep, job.tries / Self.triesPerEmphasis), guarded: job.guarded, avoidsTop: job.avoidsTop, rule: rule(of: attempt.job))
     }
+
+    func wireRule(of job: Int) -> WireRule? { jobs[job].rule.map { profiles[$0].rule.wireRule } }
 
     /// Adds the metal of a route to a net, which has none.
     func add(_ metal: NetMetal, to job: Int) {
         jobs[job].metal = metal
-        for (layer, shape) in metal.shapes {
-            field.occupancy.add(shape, on: layer, by: 1)
+        for (layer, shape) in metal.obstacles {
+            field.mark(shape, on: layer, by: 1)
             jobs[job].numbers.append((layer, field.store.insert(shape, on: layer)))
         }
-        for wire in metal.wires { field.tiles.add(wire, by: 1) }
+        field.tiles.add(metal, wireRule(of: job), by: 1)
     }
 }

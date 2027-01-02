@@ -66,6 +66,9 @@ struct StateChecks {
         try unique(state.instances.map(\.name), "instance")
         try unique(state.ports.map(\.name), "port")
         try unique(state.nets.map(\.name) + state.supplyNets.map(\.name), "net")
+        try unique(state.wireRules.map(\.name), "wire rule")
+        for rule in state.wireRules { try unique(rule.layers.map { "\(rule.name) \($0.layer)" }, "layer of wire rule") }
+        for net in state.supplyNets { try unique(net.shields.map { "\(net.name) \($0.net)" }, "shield") }
         try unique(state.regions.map(\.name), "region")
         try unique(state.domains.map(\.name), "domain")
         try unique(state.viaDefinitions.map(\.name) + rules.vias.keys.sorted(), "via definition")
@@ -98,6 +101,20 @@ struct StateChecks {
             for instance in region.instances where !instances.contains(instance) {
                 log.add(.init(rule: "knownInstance", objects: [region.name, instance]))
             }
+        }
+        let nets = Set(state.nets.map(\.name)), wireRules = Set(state.wireRules.map(\.name))
+        for net in state.nets {
+            guard let rule = net.rule, !wireRules.contains(rule) else { continue }
+            log.add(.init(rule: "knownWireRule", objects: [net.name, rule]))
+        }
+        for rule in state.wireRules {
+            for layer in rule.layers {
+                atLeast(1, [layer.width, layer.spacing], rule.name)
+                if rules.layer(layer.layer)?.kind != .routing { log.add(.init(rule: "knownLayer", objects: [rule.name, layer.layer])) }
+            }
+        }
+        for net in state.supplyNets {
+            for shield in net.shields where !nets.contains(shield.net) { log.add(.init(rule: "knownNet", objects: [net.name, shield.net])) }
         }
         try addWireAndViaViolations(to: &log)
         try state.forEachElement(rules) { element in
@@ -148,7 +165,10 @@ struct StateChecks {
             }
             try add(net.vias, net.name)
         }
-        for net in state.supplyNets { try add(net.vias, net.name) }
+        for net in state.supplyNets {
+            try add(net.vias, net.name)
+            for shield in net.shields { try add(shield.vias, net.name) }
+        }
         for name in used.sorted() {
             try budget.spend()
             guard let definition = definitions[name] ?? rules.vias[name] else { continue }
@@ -205,6 +225,7 @@ struct StateChecks {
         try same(.instances, "instances", \.instances)
         try same(.ports, "ports", \.ports)
         try same(.nets, "nets", \.nets)
+        try same(.nets, "wire rules", \.wireRules)
         try same(.supply, "domains", \.domains)
         try same(.supply, "supply nets", \.supplyNets)
         try same(.viaDefinitions, "via definitions", \.viaDefinitions)

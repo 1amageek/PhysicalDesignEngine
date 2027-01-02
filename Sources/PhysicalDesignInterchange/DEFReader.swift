@@ -78,7 +78,9 @@ public struct DEFReader: Sendable {
         }
         state.instances = try document.components.map(instance)
         state.ports = try document.pins.filter { !Self.isSupply($0) }.map(port)
-        state.nets = try document.nets.map(net)
+        state.wireRules = try document.nondefaultRules.map(wireRule)
+        let wireRules = Dictionary(state.wireRules.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        state.nets = try document.nets.map { try net($0, wireRules) }
         try setParents(&state)
         try setSupply(&state, document.specialNets, pins: document.pins.filter(Self.isSupply), supplySources)
         state.fill = try document.fills.flatMap { fill in
@@ -174,6 +176,14 @@ public struct DEFReader: Sendable {
             try normalized(document.viaDefs) { via in
                 via.layers.sort { $0.layerName < $1.layerName }
                 for index in via.layers.indices { via.layers[index].rects.sort { ($0.x1, $0.y1, $0.x2, $0.y2) < ($1.x1, $1.y1, $1.x2, $1.y2) } }
+            }
+        }
+        try compare("NONDEFAULTRULES", \.name) { document in
+            // An entry with nothing but the width of the process says nothing.
+            try normalized(document.nondefaultRules) { rule in
+                rule.layers.removeAll { $0 == .init(name: $0.name, width: $0.width) }
+                rule.layers.sort { $0.name < $1.name }
+                if rule.layers.isEmpty { rule.hasHardSpacing = true }
             }
         }
         try compare("REGIONS", \.name) { document in
@@ -286,6 +296,24 @@ public struct DEFReader: Sendable {
         return definition
     }
 
+    private func wireRule(_ rule: DEFNondefaultRule) throws -> WireRule {
+        try budget.spend(rule.layers.count + 1)
+        guard rule.hasHardSpacing || rule.layers.allSatisfy({ $0.spacing == nil }) else {
+            throw unsupported("unsupported_rule", rule.name, "A rule without HARDSPACING only wishes for its spacing. The state holds required distances.")
+        }
+        let layers = try rule.layers.compactMap { layer -> WireRule.Layer? in
+            guard let process = rules.layer(layer.name), process.kind == .routing else {
+                throw unsupported("unknown_layer", rule.name, "The process has no routing layer \(layer.name).")
+            }
+            if let spacing = layer.spacing { return .init(layer: layer.name, width: Int64(layer.width), spacing: Int64(spacing)) }
+            guard Int64(layer.width) == process.width else {
+                throw unsupported("unsupported_rule", rule.name, "The rule states a width on \(layer.name) without a spacing.")
+            }
+            return nil
+        }
+        return WireRule(name: rule.name, layers: layers)
+    }
+
     private func regions(_ document: DEFDocument) throws -> [PhysicalState.Region] {
         var instances: [String: [String]] = [:]
         for group in document.groups {
@@ -362,23 +390,29 @@ public struct DEFReader: Sendable {
         }
     }
 
-    private func net(_ net: DEFNet) throws -> PhysicalState.Net {
+    private func net(_ net: DEFNet, _ wireRules: [String: WireRule]) throws -> PhysicalState.Net {
         guard net.properties.isEmpty else { throw unsupported("unsupported_net", net.name, "Net properties are not supported.") }
+        let rule = try net.nondefaultRule.map { name in
+            guard let rule = wireRules[name] else { throw unsupported("unknown_rule", net.name, "The source has no nondefault rule \(name).") }
+            return rule
+        }
         var wires: [PhysicalState.Wire] = [], patches: [LayerRect] = [], vias: [PhysicalState.Via] = []
         try budget.spend(net.connections.count + 1)
         for route in net.routing {
             try budget.spend(route.points.count)
-            guard !route.taper, route.style == nil, route.status == .routed || route.status == .new_, route.viaOrientation == .n,
-                  let width = rules.layer(route.layerName)?.width, route.points.count > 1 || route.points.count == 1 && (route.viaName != nil || route.patch != nil) else {
-                throw unsupported("unsupported_route", net.name, "Only ROUTED wires of the default width with unrotated vias are supported.")
+            // A via and a patch have the same metal with and without a taper.
+            guard route.style == nil, route.status == .routed || route.status == .new_, route.viaOrientation == .n,
+                  let normal = rules.layer(route.layerName)?.width, route.points.count > 1 || route.points.count == 1 && (route.viaName != nil || route.patch != nil) else {
+                throw unsupported("unsupported_route", net.name, "Only ROUTED wires without a style and with unrotated vias are supported.")
             }
+            let width = route.taper ? normal : rule?.layers.first { $0.layer == route.layerName }?.width ?? normal
             // An omitted extension is half the wire width.
             func end(_ index: Int) -> Int64 {
                 route.pointExtensions.indices.contains(index) ? route.pointExtensions[index].map(Int64.init) ?? width / 2 : width / 2
             }
             for index in route.points.indices.dropFirst() {
                 wires.append(.init(layer: route.layerName, from: Self.point(route.points[index - 1]), to: Self.point(route.points[index]),
-                                   width: width, fromExtension: end(index - 1), toExtension: end(index)))
+                                   width: width, fromExtension: end(index - 1), toExtension: end(index), role: route.taper ? .taper : nil))
             }
             if let patch = route.patch, let last = route.points.last {
                 patches.append(LayerRect(route.layerName, Self.rect(patch).offset(by: Self.point(last))))
@@ -391,7 +425,7 @@ public struct DEFReader: Sendable {
         }
         // The checker compares the recorded state with the shapes.
         let state: PhysicalState.Net.State = terminals.count < 2 ? .connected : net.routing.isEmpty ? .unrouted : .connected
-        return .init(name: net.name, terminals: terminals.sorted(), state: state, wires: wires, patches: patches, vias: vias)
+        return .init(name: net.name, terminals: terminals.sorted(), state: state, rule: net.nondefaultRule, wires: wires, patches: patches, vias: vias)
     }
 
     /// The parent of a buffer's output net is its input net.
@@ -446,11 +480,11 @@ public struct DEFReader: Sendable {
             guard net.use == .power || net.use == .ground, net.properties.isEmpty, net.source == nil, net.weight == nil else {
                 throw unsupported("unsupported_special_net", net.name, "Only power and ground nets are supported.")
             }
-            var shapes: [PhysicalState.SupplyNet.Shape] = [], vias: [PhysicalState.Via] = []
+            var shapes: [PhysicalState.SupplyNet.Shape] = [], vias: [PhysicalState.Via] = [], shields: [String: Shield] = [:]
             for segment in net.routing {
                 try budget.spend(segment.points.count)
-                guard segment.status == .routed || segment.status == .new_, segment.width % 2 == 0, segment.points.count > 1 else {
-                    throw unsupported("unsupported_route", net.name, "Only ROUTED segments of even width with a wire or a via are supported.")
+                guard [.routed, .new_, .shield].contains(segment.status), segment.shieldedNet == nil || segment.shape == nil, segment.width % 2 == 0, segment.points.count > 1 else {
+                    throw unsupported("unsupported_route", net.name, "Only ROUTED segments and shields without a shape, of even width and with a wire or a via, are supported.")
                 }
                 let role: PhysicalState.SupplyNet.Shape.Role = switch segment.shape {
                 case .followpin: .rail
@@ -464,7 +498,8 @@ public struct DEFReader: Sendable {
                         guard let at = previous?.point, item.viaOrientation ?? .n == .n else {
                             throw unsupported("unsupported_route", net.name, "A via needs a position and no rotation.")
                         }
-                        vias.append(.init(definition: via, at: at, role: segment.shape == nil ? nil : role))
+                        if let shielded = segment.shieldedNet { shields[shielded, default: .init(net: shielded, shapes: [], vias: [])].vias.append(.init(definition: via, at: at)) }
+                        else { vias.append(.init(definition: via, at: at, role: segment.shape == nil ? nil : role)) }
                         continue
                     }
                     guard let x = item.x.map(Int64.init) ?? previous?.point.x, let y = item.y.map(Int64.init) ?? previous?.point.y else {
@@ -477,7 +512,8 @@ public struct DEFReader: Sendable {
                         guard previous.point.x == x || previous.point.y == y else {
                             throw unsupported("unsupported_route", net.name, "Diagonal segments are not supported.")
                         }
-                        shapes.append(.init(layer: segment.layerName, rect: wire.rect, role: role))
+                        if let shielded = segment.shieldedNet { shields[shielded, default: .init(net: shielded, shapes: [], vias: [])].shapes.append(LayerRect(segment.layerName, wire.rect)) }
+                        else { shapes.append(.init(layer: segment.layerName, rect: wire.rect, role: role)) }
                     }
                     previous = next
                 }
@@ -497,7 +533,8 @@ public struct DEFReader: Sendable {
                 }
             }
             return .init(name: net.name, use: net.use == .power ? .power : .ground,
-                         sources: stated[net.name] ?? sources.filter { $0.net == net.name }.map { LayerRect($0.layer, $0.rect) }, shapes: shapes, vias: vias)
+                         sources: stated[net.name] ?? sources.filter { $0.net == net.name }.map { LayerRect($0.layer, $0.rect) }, shapes: shapes, vias: vias,
+                         shields: shields.values.sorted())
         }
     }
 

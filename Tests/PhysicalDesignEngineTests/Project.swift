@@ -125,9 +125,10 @@ struct Project {
             congestion: .init(tile: 1000, layers: layers)), timing: timing))
     }
 
-    func routing(_ run: String, base: ObjectID, nets: [String]? = nil, capacity: Int64 = 800_000, detour: Int64 = 3000) throws -> PhysicalDesignRequest {
+    func routing(_ run: String, base: ObjectID, nets: [String]? = nil, capacity: Int64 = 800_000, detour: Int64 = 3000,
+                 rules: [RoutingRule]? = nil) throws -> PhysicalDesignRequest {
         try request(run, .routing(base: base, RoutingParameters(nets: nets, layers: ["m1", "m2"].map { .init(layer: $0, capacityPPM: capacity) }, tile: 2000,
-                                                                maximumDetour: detour, vias: ["V"])))
+                                                                maximumDetour: detour, vias: ["V"], rules: rules)))
     }
 
     func grid(_ run: String, base: ObjectID, railWidth: Int64 = 200) throws -> PhysicalDesignRequest {

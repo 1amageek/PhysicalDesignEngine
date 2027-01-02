@@ -3,10 +3,11 @@ import PhysicalDesignModel
 // The fixed metal, the pins of the nets and the order in which pins join.
 extension RoutingNegotiation {
     /// Adds metal that no net can move.
-    private func fix(_ layer: Int?, _ rect: Rect, net: Int32, instance: Int = -1, condition: ProcessRules.Master.SpacingCondition? = nil) {
-        guard let fixed = fixedShape(layer, rect, net: net, instance: instance, condition: condition) else { return }
-        field.store.insert(fixed.shape, on: fixed.layer)
-        field.occupancy.fix(fixed.shape, on: fixed.layer)
+    private func fix(_ layer: Int?, _ rect: Rect, net: Int32, instance: Int = -1, condition: ProcessRules.Master.SpacingCondition? = nil,
+                     clearance: Int64 = 0, supply: Int = -1) {
+        guard var fixed = fixedShape(layer, rect, net: net, instance: instance, condition: condition) else { return }
+        (fixed.shape.clearance, fixed.shape.supply) = (clearance, Int32(supply))
+        _ = field.fix(fixed.shape, on: fixed.layer)
     }
 
     /// Returns a shape that no net can move, or `nil` when no wire can come near its layer.
@@ -61,13 +62,21 @@ extension RoutingNegotiation {
                 for cut in definition.cuts { fix(rules.layerIndex(definition.cutLayer), cut.offset(by: via.at), net: net) }
             }
         }
-        for net in state.supplyNets {
+        for (index, net) in state.supplyNets.enumerated() {
             try budget.spend(net.shapes.count + net.vias.count)
-            for shape in net.shapes { fix(rules.layerIndex(shape.layer), shape.rect, net: none) }
+            for shape in net.shapes { fix(rules.layerIndex(shape.layer), shape.rect, net: none, supply: index) }
             fixVias(net.vias, net: none)
+            // The shields of other nets go with their nets, so no shield of this request can rely on them.
+            for shield in net.shields {
+                try budget.spend(shield.shapes.count + shield.vias.count)
+                for shape in shield.shapes { fix(rules.layerIndex(shape.layer), shape.rect, net: none) }
+                fixVias(shield.vias, net: none)
+            }
         }
+        let wireRules = Dictionary(uniqueKeysWithValues: state.wireRules.map { ($0.name, $0) })
         for (index, net) in state.nets.enumerated() where !routed.contains(index) {
-            for wire in net.wires { fix(rules.layerIndex(wire.layer), wire.rect, net: Int32(index)) }
+            let rule = net.rule.flatMap { wireRules[$0] }
+            for wire in net.wires { fix(rules.layerIndex(wire.layer), wire.rect, net: Int32(index), clearance: rule?.values(of: wire)?.spacing ?? 0) }
             for patch in net.patches { fix(rules.layerIndex(patch.layer), patch.rect, net: Int32(index)) }
             fixVias(net.vias, net: Int32(index))
         }
@@ -91,7 +100,7 @@ extension RoutingNegotiation {
                 }
                 return pin
             }
-            jobs.append(Job(net: net, pins: pins.map(\.pin), ends: ends, terminals: pins.map(\.antenna)))
+            jobs.append(Job(net: net, rule: ruleOfNet[net], pins: pins.map(\.pin), ends: ends, terminals: pins.map(\.antenna)))
             orderPins(of: jobs.count - 1)
         }
         // Short nets have the fewest ways, so they choose first.
@@ -118,6 +127,10 @@ extension RoutingNegotiation {
         if found.isEmpty, !everywhere { found = finder.accesses(terminal: index, net: Int32(net), shapes: placed, everywhere: true) }
         try budget.spend(found.count + 1)
         guard !found.isEmpty else { return nil }
+        if let number = ruleOfNet[net] {
+            found = accesses(found, inside: NetRule.zone(of: placed, taper: profiles[number].rule.taper), of: profiles[number])
+            guard !found.isEmpty else { throw unreachableRule(terminal, net: net) }
+        }
         let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }
         let largestVia = vias.flatMap { [$0.lower.rect, $0.upper.rect] }.flatMap { [-$0.x0, -$0.y0, $0.x1, $0.y1] }.max() ?? 0
         var reach = places.dropFirst().reduce(Rect(places[0].x, places[0].y, places[0].x, places[0].y)) { $0.union(Rect($1.x, $1.y, $1.x, $1.y)) }
@@ -126,6 +139,34 @@ extension RoutingNegotiation {
         return (Pin(accesses: found, history: found.map { Array(repeating: 0, count: max(1, $0.vias.count)) },
                     leaveHistory: found.map { Array(repeating: 0, count: $0.leaves.count) }, center: Point(center.x / 2, center.y / 2), twiceCenter: center, metal: placed, reach: reach),
                 antenna.map { NetAntenna.Terminal(antenna: $0, shapes: placed) })
+    }
+
+    /// Returns the ways from a pin whose wires on the layers of a rule stay in the surroundings of the pin.
+    private func accesses(_ all: [PinAccess], inside zone: Rect, of profile: RuleProfile) -> [PinAccess] {
+        all.compactMap { access in
+            var access = access
+            access.leaves.removeAll { leave in
+                let turn = graph.point(access.layer, across: access.across, at: leave.turn)
+                let node = graph.point(leave.layer, track: leave.track, at: graph.layers[leave.layer].positions[leave.position])
+                let isNear = profile.layers[access.layer] == nil || zone.holds(graph.point(access.layer, across: access.across, at: access.at)) && zone.holds(turn)
+                return !isNear || profile.layers[leave.layer] != nil && !zone.holds(node)
+            }
+            return access.leaves.isEmpty ? nil : access
+        }
+    }
+
+    func unreachableRule(_ terminal: Terminal, net: Int) -> Refusal {
+        let name = state.nets[net].name
+        return Refusal(.unresolved, code: "unreachable_rule", subject: name,
+                       "The search found no way from \(Self.name(terminal)) to a wire with the rule of the net inside the distance of the taper.", nets: [name])
+    }
+
+    /// Returns the rule of a net with the surroundings of its present pins.
+    func rule(of job: Int) -> NetRule? {
+        jobs[job].rule.map { number in
+            NetRule(number: number, profile: profiles[number], zones: jobs[job].pins.map { NetRule.zone(of: $0.metal, taper: profiles[number].rule.taper) },
+                    supply: Int32(profiles[number].rule.shield.flatMap { shield in state.supplyNets.firstIndex { $0.name == shield.supply } } ?? -1))
+        }
     }
 
     static func name(_ terminal: Terminal) -> String {

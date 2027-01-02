@@ -11,7 +11,8 @@ publishes an immutable revision or states why there is none.
 |---|---|
 | `floorplan`, `powerGrid`, `check`, `import`, `export` | Implemented |
 | `placement` | Partial: standard cells for wirelength, congestion and setup timing. Movable macros are refused |
-| `clockTree`, `routing`, `fill`, `eco` | Refused with `unsupportedOperation` |
+| `routing` | Partial: signal nets with optional nondefault rules and shields. Dense designs can end as `unresolved`, and the result is not compared with the reference tool yet |
+| `clockTree`, `fill`, `eco` | Refused with `unsupportedOperation` |
 
 The package cannot complete a design yet. [GOAL_STATUS.md](GOAL_STATUS.md) lists each
 requirement.

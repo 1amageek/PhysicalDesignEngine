@@ -14,17 +14,21 @@ public struct RoutingParameters: Sendable, Hashable, Codable {
     public var vias: [String]
     /// The master of the cells that protect gates against charge, or `nil` to insert none.
     public var protection: String?
+    /// The nondefault rules, or `nil` for none.
+    public var rules: [RoutingRule]?
 
     /// The limit of the track use.
     public var capacity: RoutingCapacity { RoutingCapacity(tile: tile, layers: layers) }
 
-    public init(nets: [String]? = nil, layers: [RoutingCapacity.Layer], tile: Int64, maximumDetour: Int64, vias: [String], protection: String? = nil) {
+    public init(nets: [String]? = nil, layers: [RoutingCapacity.Layer], tile: Int64, maximumDetour: Int64, vias: [String], protection: String? = nil,
+                rules: [RoutingRule]? = nil) {
         self.nets = nets
         self.layers = layers
         self.tile = tile
         self.maximumDetour = maximumDetour
         self.vias = vias
         self.protection = protection
+        self.rules = rules
     }
 
     /// Refuses decisions that no routing can follow. The layers and masters are checked where they are read.

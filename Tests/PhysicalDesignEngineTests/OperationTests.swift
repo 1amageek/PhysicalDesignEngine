@@ -52,8 +52,17 @@ import Testing
             let rerouted = try #require(again.revision, "\(again)")
             #expect(try project.state(rerouted).nets.filter { $0.name != "n1" } == project.state(routed).nets.filter { $0.name != "n1" })
 
+            // The rule stays in the revision with the wires and the shield of its net.
+            let rule = RoutingRule(name: "wide", nets: ["n1"], layers: [.init(layer: "m2", width: 200, spacing: 200)], taper: 400,
+                                   shield: .init(supply: "VGND", layers: [.init(layer: "m2", width: 100, spacing: 150)], coveragePPM: 0))
+            let shielding = await project.engine().execute(try project.routing("route-rule", base: routed, nets: ["n1"], rules: [rule]))
+            let ruled = try #require(shielding.revision, "\(shielding)"), ruledState = try project.state(ruled)
+            #expect(ruledState.wireRules == [rule.wireRule] && ruledState.nets.first { $0.name == "n1" }?.rule == "wide")
+            #expect(shielding.measurements.contains { $0.name == "shieldCoverage" && $0.subject == "n1" })
+            #expect(shielding.checks.first { $0.name == .wireRules }?.outcome == .satisfied)
+
             // A check repeats every outcome of the publication, also the comparison with the base.
-            for published in [base, revision, placed, improved, routed, rerouted] {
+            for published in [base, revision, placed, improved, routed, rerouted, ruled] {
                 let all = await project.engine().execute(try project.request("all-\(published)", .check(base: published, .init(checks: CheckName.allCases))))
                 let record = try JSONDecoder().decode(PhysicalRevision.self, from: project.store.object(published))
                 let stored = try JSONDecoder().decode([CheckOutcome].self, from: project.store.object(record.checks))

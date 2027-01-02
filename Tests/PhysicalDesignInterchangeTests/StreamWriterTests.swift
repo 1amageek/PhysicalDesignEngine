@@ -47,6 +47,19 @@ import Testing
         if format == .gdsii { #expect(top.createdAt?.year == 1970 && top.modifiedAt == top.createdAt) }
     }
 
+    /// A shield is metal of the chip like every other supply shape.
+    @Test func streamHoldsTheShields() throws {
+        func count(_ state: PhysicalState) throws -> Int {
+            let writer = try StreamWriter(format: .gdsii, layers: Self.layers, rules: ReferenceDesign.rules, budget: .ample)
+            return try #require(try GDSLibraryReader.read(writer.write(state, layouts: [try layouts()])).cell(named: "pair")).elements.count
+        }
+        var state = ReferenceDesign.state
+        let before = try count(state)
+        state.supplyNets[0].shields = [.init(net: "n1", shapes: [LayerRect("m2", Rect(0, 0, 100, 400))], vias: [.init(definition: "V", at: Point(50, 50))])]
+        // One strip, and two pads with one cut.
+        #expect(try count(state) == before + 4)
+    }
+
     @Test(arguments: Orientation.allCases) func streamTransformMatchesTheOrientation(_ orientation: Orientation) {
         let transform = StreamWriter.transform(orientation)
         func stream(_ point: Point) -> Point {

@@ -25,7 +25,7 @@ public struct DEFWriter: Sendable {
         guard try DEFLibraryWriter.write(stored, progress: budget.spend) == data else { throw StreamMismatch(cell: "\(state.designName) bytes") }
         let parts: [(String, Bool)] = [
             ("rows", stored.rows == document.rows), ("tracks", stored.tracks == document.tracks), ("routing cells", stored.gcellGrids == document.gcellGrids),
-            ("vias", stored.viaDefs == document.viaDefs), ("regions", stored.regions == document.regions),
+            ("vias", stored.viaDefs == document.viaDefs), ("nondefaultRules", stored.nondefaultRules == document.nondefaultRules), ("regions", stored.regions == document.regions),
             ("groups", stored.groups == document.groups), ("blockages", stored.blockages == document.blockages),
             ("components", stored.components == document.components), ("pins", stored.pins == document.pins),
             ("nets", stored.nets == document.nets), ("specialNets", stored.specialNets == document.specialNets),
@@ -62,6 +62,7 @@ public struct DEFWriter: Sendable {
                 DEFViaLayer(layerName: via.upper.layer, rects: [try rect(via.upper.rect)]),
             ])
         }
+        document.nondefaultRules = try state.wireRules.map(rule)
         document.regions = try state.regions.map { DEFRegion(name: $0.name, rects: try $0.rects.map(rect), regionType: .fence) }
         document.groups = try state.regions.map { DEFGroup(name: $0.name, components: try $0.instances.map(token), region: $0.name) }
         document.blockages = try state.blockages.map {
@@ -120,7 +121,8 @@ public struct DEFWriter: Sendable {
         }
         let vias = rules.vias.merging(state.viaDefinitions.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             .mapValues(\.lower.layer)
-        document.nets = try state.nets.map { try net($0, vias: vias) }
+        let wireRules = Dictionary(state.wireRules.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        document.nets = try state.nets.map { try net($0, vias: vias, wireRules) }
         let supplied = try suppliedPins(state)
         document.specialNets = try state.supplyNets.map { try supplyNet($0, connections: supplied[$0.name] ?? [], vias: vias) }
         document.fills = try state.fill.map {
@@ -141,15 +143,34 @@ public struct DEFWriter: Sendable {
         }
     }
 
-    private func net(_ net: PhysicalState.Net, vias: [String: String]) throws -> DEFNet {
+    /// Returns a rule with an entry for every routing layer, which other tools expect.
+    ///
+    /// An entry without a spacing stands for a layer that the rule does not name.
+    private func rule(_ rule: WireRule) throws -> DEFNondefaultRule {
+        try budget.spend(rules.layers.count)
+        if let unknown = rule.layers.first(where: { rules.layer($0.layer)?.kind != .routing }) {
+            throw inexpressible("unknown_layer", rule.name, "The process has no routing layer \(unknown.layer).")
+        }
+        let layers = try rules.layers.filter { $0.kind == .routing }.map { layer in
+            let values = rule.layers.first { $0.layer == layer.name }
+            return DEFNondefaultRule.Layer(name: layer.name, width: try value(values?.width ?? layer.width), spacing: try values.map { try value($0.spacing) })
+        }
+        return DEFNondefaultRule(name: try token(rule.name), hasHardSpacing: true, layers: layers)
+    }
+
+    private func net(_ net: PhysicalState.Net, vias: [String: String], _ wireRules: [String: WireRule]) throws -> DEFNet {
+        let rule = try net.rule.map { name in
+            guard let rule = wireRules[name] else { throw inexpressible("unknown_rule", net.name, "The state has no wire rule \(name).") }
+            return rule
+        }
         try budget.spend(net.wires.count + net.patches.count + net.vias.count + net.terminals.count + 1)
         var routing: [DEFRouteWire] = []
         func status() -> DEFRouteWire.RouteStatus { routing.isEmpty ? .routed : .new_ }
         for wire in net.wires {
-            guard wire.width == rules.layer(wire.layer)?.width else {
-                throw inexpressible("wire_width_in_def", net.name, "A DEF net without a nondefault rule uses the default width of \(wire.layer).")
+            guard wire.width == rule?.values(of: wire)?.width ?? rules.layer(wire.layer)?.width else {
+                throw inexpressible("wire_width_in_def", net.name, "A DEF wire on \(wire.layer) has the width of the rule of its net or the default width.")
             }
-            routing.append(DEFRouteWire(status: status(), layerName: wire.layer, points: [try point(wire.from), try point(wire.to)],
+            routing.append(DEFRouteWire(status: status(), layerName: wire.layer, points: [try point(wire.from), try point(wire.to)], taper: wire.role == .taper,
                                         pointExtensions: [try value(wire.fromExtension), try value(wire.toExtension)]))
         }
         for patch in net.patches {
@@ -167,7 +188,7 @@ public struct DEFWriter: Sendable {
             case .port(let name): DEFConnection(componentName: "PIN", pinName: try token(name))
             case .pin(let instance, let pin): DEFConnection(componentName: try token(instance), pinName: pin)
             }
-        }, use: .signal, routing: routing)
+        }, use: .signal, routing: routing, nondefaultRule: try net.rule.map(token))
     }
 
     /// Returns the supply pins of cells for each supply net.
@@ -196,26 +217,39 @@ public struct DEFWriter: Sendable {
     private func supplyNet(_ net: PhysicalState.SupplyNet, connections: [DEFConnection], vias: [String: String]) throws -> DEFSpecialNet {
         try budget.spend(net.shapes.count + net.vias.count + connections.count + 1)
         var routing: [DEFRouteSegment] = []
-        func status() -> DEFRouteSegment.RouteStatus { routing.isEmpty ? .routed : .new_ }
-        for metal in net.shapes {
-            let rect = metal.rect
-            let isHorizontal = rect.width >= rect.height
-            let width = isHorizontal ? rect.height : rect.width
-            guard width % 2 == 0 else {
-                throw inexpressible("odd_width_in_def", net.name, "A DEF wire of odd width has no center line in database units.")
+        // Every shield starts its own list, so the net beside it stays with its metal.
+        func add(_ shapes: [(LayerRect, DEFRouteSegment.RouteShape?)], _ placed: [PhysicalState.Via], beside shielded: String?) throws {
+            let first = routing.count
+            func status() -> DEFRouteSegment.RouteStatus { routing.count > first ? .new_ : shielded == nil ? .routed : .shield }
+            for (metal, shape) in shapes { routing.append(try segment(metal, shape, status(), shielded, of: net)) }
+            for via in placed {
+                routing.append(DEFRouteSegment(status: status(), layerName: try lower(of: via, vias), width: 0,
+                                               points: [DEFRoutePoint(x: try value(via.at.x), y: try value(via.at.y)), DEFRoutePoint(viaName: via.definition)],
+                                               shape: Self.shape(via.role), shieldedNet: shielded))
             }
-            let points = isHorizontal ? [Point(rect.x0, rect.y0 + width / 2), Point(rect.x1, rect.y0 + width / 2)]
-                : [Point(rect.x0 + width / 2, rect.y0), Point(rect.x0 + width / 2, rect.y1)]
-            routing.append(DEFRouteSegment(status: status(), layerName: metal.layer, width: try value(width),
-                                           points: try points.map { DEFRoutePoint(x: try value($0.x), y: try value($0.y)) }, shape: Self.shape(metal.role)))
         }
-        for via in net.vias {
-            routing.append(DEFRouteSegment(status: status(), layerName: try lower(of: via, vias), width: 0,
-                                           points: [DEFRoutePoint(x: try value(via.at.x), y: try value(via.at.y)),
-                                                    DEFRoutePoint(viaName: via.definition)], shape: Self.shape(via.role)))
+        try add(net.shapes.map { (LayerRect($0.layer, $0.rect), Self.shape($0.role)) }, net.vias, beside: nil)
+        for shield in net.shields {
+            try budget.spend(shield.shapes.count + shield.vias.count)
+            try add(shield.shapes.map { ($0, nil) }, shield.vias, beside: try token(shield.net))
         }
         let source = net.sources.isEmpty ? [] : [DEFConnection(componentName: "PIN", pinName: net.name)]
         return DEFSpecialNet(name: try token(net.name), connections: source + connections, use: net.use == .power ? .power : .ground, routing: routing)
+    }
+
+    /// Returns a rectangle as a wire along its center line.
+    private func segment(_ metal: LayerRect, _ shape: DEFRouteSegment.RouteShape?, _ status: DEFRouteSegment.RouteStatus, _ shielded: String?,
+                         of net: PhysicalState.SupplyNet) throws -> DEFRouteSegment {
+        let rect = metal.rect
+        let isHorizontal = rect.width >= rect.height
+        let width = isHorizontal ? rect.height : rect.width
+        guard width % 2 == 0 else {
+            throw inexpressible("odd_width_in_def", net.name, "A DEF wire of odd width has no center line in database units.")
+        }
+        let points = isHorizontal ? [Point(rect.x0, rect.y0 + width / 2), Point(rect.x1, rect.y0 + width / 2)]
+            : [Point(rect.x0 + width / 2, rect.y0), Point(rect.x0 + width / 2, rect.y1)]
+        return DEFRouteSegment(status: status, layerName: metal.layer, width: try value(width),
+                               points: try points.map { DEFRoutePoint(x: try value($0.x), y: try value($0.y)) }, shape: shape, shieldedNet: shielded)
     }
 
     private static func shape(_ role: PhysicalState.SupplyNet.Shape.Role?) -> DEFRouteSegment.RouteShape? {

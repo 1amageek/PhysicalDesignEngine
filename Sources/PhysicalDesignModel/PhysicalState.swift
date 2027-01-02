@@ -148,6 +148,11 @@ public struct PhysicalState: Sendable, Hashable, Codable {
 
     /// A wire with a center line.
     public struct Wire: Sendable, Hashable, Codable, Comparable {
+        /// Why a wire of a net with a rule does not follow the rule.
+        public enum Role: String, Sendable, Hashable, Codable {
+            /// The wire reaches a pin in the width of the process.
+            case taper
+        }
         public var layer: String
         public var from: Point
         public var to: Point
@@ -155,13 +160,15 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         /// Metal beyond each end of the center line.
         public var fromExtension: Int64
         public var toExtension: Int64
-        public init(layer: String, from: Point, to: Point, width: Int64, fromExtension: Int64, toExtension: Int64) {
+        public var role: Role?
+        public init(layer: String, from: Point, to: Point, width: Int64, fromExtension: Int64, toExtension: Int64, role: Role? = nil) {
             self.layer = layer
             self.from = from
             self.to = to
             self.width = width
             self.fromExtension = fromExtension
             self.toExtension = toExtension
+            self.role = role
         }
         /// The metal of the wire.
         public var rect: Rect {
@@ -176,8 +183,9 @@ public struct PhysicalState: Sendable, Hashable, Codable {
                         from.x + width - half, max(from.y, to.y) + (forward ? toExtension : fromExtension))
         }
         public static func < (left: Self, right: Self) -> Bool {
-            (left.layer, left.from, left.to, left.width, left.fromExtension, left.toExtension)
-                < (right.layer, right.from, right.to, right.width, right.fromExtension, right.toExtension)
+            let first = (left.layer, left.from, left.to, left.width, left.fromExtension, left.toExtension)
+            let second = (right.layer, right.from, right.to, right.width, right.fromExtension, right.toExtension)
+            return first == second ? (left.role?.rawValue ?? "") < (right.role?.rawValue ?? "") : first < second
         }
     }
 
@@ -205,6 +213,8 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         /// The net that drives the inserted buffer of this net.
         public var parent: String?
         public var state: State
+        /// The name of the rule that the wires follow, or `nil` for the process.
+        public var rule: String?
         public var wires: [Wire]
         /// Metal beside the wires, such as the metal that brings a wire to the minimum area.
         public var patches: [LayerRect]
@@ -212,16 +222,17 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         /// Whether the net has constructed metal.
         public var isRouted: Bool { !wires.isEmpty || !patches.isEmpty || !vias.isEmpty }
 
-        /// Returns the net without metal.
+        /// Returns the net without metal and without the rule of its wires.
         ///
         /// A net with fewer than two terminals needs no metal, so its state is `connected`.
         public func unrouted() -> Net { Net(name: name, terminals: terminals, parent: parent, state: terminals.count < 2 ? .connected : .unrouted) }
-        public init(name: String, terminals: [Terminal], parent: String? = nil, state: State,
+        public init(name: String, terminals: [Terminal], parent: String? = nil, state: State, rule: String? = nil,
                     wires: [Wire] = [], patches: [LayerRect] = [], vias: [Via] = []) {
             self.name = name
             self.terminals = terminals
             self.parent = parent
             self.state = state
+            self.rule = rule
             self.wires = wires
             self.patches = patches
             self.vias = vias
@@ -266,12 +277,14 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         public var sources: [LayerRect]
         public var shapes: [Shape]
         public var vias: [Via]
-        public init(name: String, use: Use, sources: [LayerRect], shapes: [Shape], vias: [Via]) {
+        public var shields: [Shield]
+        public init(name: String, use: Use, sources: [LayerRect], shapes: [Shape], vias: [Via], shields: [Shield] = []) {
             self.name = name
             self.use = use
             self.sources = sources
             self.shapes = shapes
             self.vias = vias
+            self.shields = shields
         }
         public static func < (left: Self, right: Self) -> Bool { left.name < right.name }
     }
@@ -296,6 +309,8 @@ public struct PhysicalState: Sendable, Hashable, Codable {
     public var instances: [Instance]
     public var ports: [Port]
     public var nets: [Net]
+    /// The rules that nets name.
+    public var wireRules: [WireRule]
     public var domains: [Domain]
     public var supplyNets: [SupplyNet]
     /// Via definitions that the technology source does not contain.
@@ -304,7 +319,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
 
     public init(designName: String, databaseUnitsPerMicron: Int64, die: Rect, core: Rect, rows: [Row] = [],
                 tracks: [Tracks] = [], routingCells: [RoutingCells] = [], regions: [Region] = [], blockages: [Blockage] = [], tapRule: TapRule? = nil,
-                instances: [Instance] = [], ports: [Port] = [], nets: [Net] = [], domains: [Domain] = [],
+                instances: [Instance] = [], ports: [Port] = [], nets: [Net] = [], wireRules: [WireRule] = [], domains: [Domain] = [],
                 supplyNets: [SupplyNet] = [], viaDefinitions: [ViaDefinition] = [], fill: [LayerRect] = []) {
         self.designName = designName
         self.databaseUnitsPerMicron = databaseUnitsPerMicron
@@ -319,6 +334,7 @@ public struct PhysicalState: Sendable, Hashable, Codable {
         self.instances = instances
         self.ports = ports
         self.nets = nets
+        self.wireRules = wireRules
         self.domains = domains
         self.supplyNets = supplyNets
         self.viaDefinitions = viaDefinitions
@@ -359,12 +375,14 @@ public struct PhysicalState: Sendable, Hashable, Codable {
             try order(&net.vias)
             return net
         })
+        state.wireRules = try ordered(wireRules.map { WireRule(name: $0.name, layers: try ordered($0.layers)) })
         try order(&state.domains)
         state.supplyNets = try ordered(supplyNets.map { net in
             var net = net
             try order(&net.sources)
             try order(&net.shapes)
             try order(&net.vias)
+            net.shields = try ordered(net.shields.map { Shield(net: $0.net, shapes: try ordered($0.shapes), vias: try ordered($0.vias)) })
             return net
         })
         try order(&state.viaDefinitions)

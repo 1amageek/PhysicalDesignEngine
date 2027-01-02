@@ -56,6 +56,23 @@ struct Defect: Sendable, CustomTestStringConvertible {
         }
     }
 
+    /// Gives the net `n1` a rule for its layer and changes its wire.
+    private static func ruled(width: Int64 = 140, spacing: Int64 = 150, wire: PhysicalState.Wire? = nil,
+                              _ change: @escaping @Sendable (inout PhysicalState) -> Void = { _ in }) -> @Sendable (inout PhysicalState) -> Void {
+        { state in
+            let index = state.nets.firstIndex { $0.name == "n1" }!
+            state.wireRules = [.init(name: "wide", layers: [.init(layer: "m1", width: width, spacing: spacing)])]
+            state.nets[index].rule = "wide"
+            state.nets[index].wires = [wire ?? .init(layer: "m1", from: Point(500, 450), to: Point(1100, 450), width: 140, fromExtension: 0, toExtension: 0)]
+            change(&state)
+        }
+    }
+
+    /// Metal of the net `VGND` between its rail and the wire of `n1`, which ends 380 above the die edge of the cells.
+    private static func shield(_ rects: Rect...) -> @Sendable (inout PhysicalState) -> Void {
+        { $0.supplyNets[0].shields = [.init(net: "n1", shapes: rects.map { LayerRect("m1", $0) }, vias: [])] }
+    }
+
     private static func add(_ master: String, _ x: Int64) -> @Sendable (inout PhysicalState) -> Void {
         { $0.instances.append(cell(master, x)) }
     }
@@ -90,6 +107,15 @@ struct Defect: Sendable, CustomTestStringConvertible {
             state.instances.append(cell("WIDE", 600))
             state.fill = [LayerRect("m2", Rect(300, 300, 400, 700))]
         },
+        Defect("wire with its rule", [], ruled()),
+        Defect("tapered wire of a net with a rule", [], ruled(wire: .init(layer: "m1", from: Point(500, 450), to: Point(1100, 450), width: 100, fromExtension: 0, toExtension: 0, role: .taper))),
+        // The metal above the wire is exactly 150 away.
+        Defect("metal at the distance of the rule", [], ruled { $0.fill = [LayerRect("m1", Rect(700, 670, 900, 770))] }),
+        Defect("rule for another layer", [], ruled { state in
+            state.wireRules[0].layers[0].layer = "m2"
+        }),
+        // The foot of the shield stands on the rail. The shield is closer to its wire than other metal can be.
+        Defect("shield inside the distance of the rule", [], ruled { shield(Rect(700, 50, 800, 260), Rect(700, 160, 900, 260))(&$0) }),
         Defect("region with its cell", []) { $0.regions = [region("A", Rect(1000, 0, 1400, 1000), "u2")] },
     ]
 
@@ -119,6 +145,23 @@ struct Defect: Sendable, CustomTestStringConvertible {
             state.nets[1].wires.append(.init(layer: "m2", from: Point(500, 300), to: Point(500, 700), width: 100,
                                              fromExtension: 0, toExtension: 0))
         },
+        Defect("wire without the width of its rule", [.wireRules], ruled(width: 150)),
+        Defect("metal closer than the rule", [.wireRules], ruled { $0.fill = [LayerRect("m1", Rect(700, 665, 900, 765))] }),
+        Defect("shield of another net inside the distance of the rule", [.wireRules], ruled { state in
+            shield(Rect(700, 50, 800, 260), Rect(700, 160, 900, 260))(&state)
+            state.supplyNets[0].shields[0].net = "in"
+        }),
+        Defect("taper on a net without a rule", [.wireRules]) { $0.nets[1].wires[0].role = .taper },
+        Defect("taper with another width", [.wireRules], ruled(wire: .init(layer: "m1", from: Point(500, 450), to: Point(1100, 450), width: 140, fromExtension: 0, toExtension: 0, role: .taper))),
+        Defect("net with an unknown rule", [.structure]) { $0.nets[1].rule = "wide" },
+        Defect("two rules with one name", [.structure], ruled { $0.wireRules.append($0.wireRules[0]) }),
+        Defect("rule for a layer of cuts", [.structure], ruled { $0.wireRules[0].layers.append(.init(layer: "v1", width: 50, spacing: 60)) }),
+        Defect("shield of an unknown net", [.structure]) { state in
+            shield(Rect(700, 50, 800, 260))(&state)
+            state.supplyNets[0].shields[0].net = "none"
+        },
+        Defect("shield that nothing connects", [.supplyConnection], ruled { shield(Rect(700, 160, 900, 260))(&$0) }),
+        Defect("shield that touches its wire", [.shorts], ruled { shield(Rect(700, 50, 800, 400))(&$0) }),
         Defect("no supply source", [.supplyConnection]) { $0.supplyNets[0].sources = [] },
         Defect("rail that misses a cell", [.supplyConnection]) { $0.supplyNets[1].shapes[0].rect = Rect(0, 950, 900, 1050) },
         Defect("other master", [.designCorrespondence]) { $0.instances[0].master = "INV2" },

@@ -43,7 +43,7 @@ struct NetBuilder {
     }
 
     /// - Parameter price: The price that the search gives to metal on a process layer.
-    func metal(of route: NetRoute, net: Int32, store: MetalStore, price: (Int, Rect) -> Int64) -> NetMetal {
+    func metal(of route: NetRoute, net: Int32, _ rule: NetRule?, store: MetalStore, price: (Int, Rect) -> Int64) -> NetMetal {
         var metal = NetMetal(), spans: [Line: [(Int64, Int64)]] = [:], joints: [Line: [Joint]] = [:], placed: [(via: Int, at: Point)] = []
         func add(_ joint: Joint, _ layer: Int, across: Int64) { joints[Line(layer: layer, isCross: false, line: across), default: []].append(joint) }
         func cross(_ index: Int, at along: Int64, _ first: Int64, _ second: Int64) {
@@ -98,12 +98,13 @@ struct NetBuilder {
             }
             add(Joint(at: access.at, pad: pad), access.layer, across: access.across)
         }
-        for group in Self.connected(pieces(spans, joints)) { addWires(group, net: net, store: store, price: price, to: &metal) }
+        for group in Self.connected(pieces(spans, joints)) { addWires(group, net: net, rule, store: store, price: price, to: &metal) }
         placed.sort { ($0.at, $0.via) < ($1.at, $1.via) }
         for (index, place) in placed.enumerated() where index == 0 || placed[index - 1] != place {
             metal.vias.append(.init(definition: vias[place.via].name, at: place.at))
         }
         close(&metal, placed: placed, net: net, store: store)
+        if let rule, rule.supply >= 0 { ShieldBuilder(net: net, rule: rule, graph: graph, rules: rules, vias: vias, store: store).addShield(to: &metal) }
         return metal
     }
 
@@ -148,14 +149,34 @@ struct NetBuilder {
     }
 
     /// Adds the wires of connected pieces, with one of them long enough for the least area of the layer.
-    private func addWires(_ pieces: [Piece], net: Int32, store: MetalStore, price: (Int, Rect) -> Int64, to metal: inout NetMetal) {
+    private func addWires(_ pieces: [Piece], net: Int32, _ netRule: NetRule?, store: MetalStore, price: (Int, Rect) -> Int64, to metal: inout NetMetal) {
         let index = pieces[0].layer, layer = graph.layers[index], process = layer.process, rule = rules.layers[process]
         let grid = max(1, rules.manufacturingGrid)
-        func rect(_ piece: Piece, _ from: Int64, _ to: Int64) -> Rect {
-            piece.isCross ? graph.crossMetal(index, at: piece.line, from: from, to: to) : graph.metal(index, across: piece.line, from: from, to: to)
+        func point(_ piece: Piece, _ at: Int64) -> Point {
+            guard piece.isCross else { return graph.point(index, across: piece.line, at: at) }
+            return layer.isHorizontal ? Point(piece.line, at) : Point(at, piece.line)
         }
+        /// Returns the wires of a piece, which change their width at the surroundings of the pins.
+        func wires(_ piece: Piece, _ from: Int64, _ to: Int64) -> [PhysicalState.Wire] {
+            guard let netRule, let values = netRule.profile.layers[index] else {
+                return [.init(layer: rule.name, from: point(piece, from), to: point(piece, to), width: layer.width, fromExtension: layer.width / 2, toExtension: layer.width / 2)]
+            }
+            let isAlongX = layer.isHorizontal != piece.isCross
+            let zones = netRule.zones.filter { isAlongX ? $0.y0 <= piece.line && $0.y1 >= piece.line : $0.x0 <= piece.line && $0.x1 >= piece.line }
+                .map { isAlongX ? (low: $0.x0, high: $0.x1) : (low: $0.y0, high: $0.y1) }
+            var found: [PhysicalState.Wire] = [], at = from
+            while at < to {
+                let end = zones.filter { $0.low <= at && $0.high > at }.map(\.high).max()
+                let next = min(to, end ?? zones.filter { $0.low > at && $0.high > $0.low }.map(\.low).min() ?? to), width = end == nil ? values.width : layer.width
+                found.append(.init(layer: rule.name, from: point(piece, at), to: point(piece, next), width: width, fromExtension: at == from ? width / 2 : 0,
+                                   toExtension: next == to ? width / 2 : 0, role: end == nil ? nil : .taper))
+                at = next
+            }
+            return found
+        }
+        func rects(_ piece: Piece, _ from: Int64, _ to: Int64) -> [Rect] { wires(piece, from, to).map(\.rect) }
         var pieces = pieces
-        let base = pieces.flatMap { $0.pads + ($0.from < $0.to ? [rect($0, $0.from, $0.to)] : []) }
+        let base = pieces.flatMap { $0.pads + ($0.from < $0.to ? rects($0, $0.from, $0.to) : []) }
         guard !base.isEmpty else { return }
         if let least = rule.minimumArea, base.reduce(0, { max($0, $1.area) }) < least {
             let near = base.dropFirst().reduce(base[0]) { $0.union($1) }
@@ -167,7 +188,7 @@ struct NetBuilder {
                 func extended(_ piece: Piece, _ isForward: Bool, _ isBackward: Bool) -> (Int64, Int64) {
                     var low = piece.from, high = piece.to
                     while true {
-                        let missing = least - LocalMetal(present + [rect(piece, low, high)]).area
+                        let missing = least - LocalMetal(present + rects(piece, low, high)).area
                         guard missing > 0 else { return (low, high) }
                         let step = (missing + layer.width * grid - 1) / (layer.width * grid) * grid
                         if isForward && isBackward {
@@ -181,22 +202,24 @@ struct NetBuilder {
                 for (number, piece) in pieces.enumerated() where !piece.isCross {
                     for direction in [(true, false), (false, true), (true, true)] { choices.append((number, extended(piece, direction.0, direction.1))) }
                 }
-                func metalRect(_ choice: (piece: Int, ends: (Int64, Int64))) -> Rect { rect(pieces[choice.piece], choice.ends.0, choice.ends.1) }
-                let movable = choices.filter { !meetsFixed(metalRect($0), net, process, store) }
+                func metalRects(_ choice: (piece: Int, ends: (Int64, Int64))) -> [Rect] { rects(pieces[choice.piece], choice.ends.0, choice.ends.1) }
+                func total(_ choice: (piece: Int, ends: (Int64, Int64))) -> Int64 { metalRects(choice).reduce(0) { $0 + price(process, $1) } }
+                let movable = choices.filter { metalRects($0).allSatisfy { !meetsFixed($0, net, process, store) } }
                 // Without a free side the search moves this net or its neighbor.
-                let free = movable.first { store.isFree(shape(metalRect($0), net), on: process) }
-                let choice = free ?? movable.min { price(process, metalRect($0)) < price(process, metalRect($1)) } ?? choices[0]
-                if movable.isEmpty { metal.faults.append((process, metalRect(choice))) }
+                let free = movable.first { metalRects($0).allSatisfy { store.isFree(shape($0, net), on: process) } }
+                let choice = free ?? movable.min { total($0) < total($1) } ?? choices[0]
+                if movable.isEmpty { metal.faults += metalRects(choice).map { (process, $0) } }
                 (pieces[choice.piece].from, pieces[choice.piece].to) = choice.ends
             }
         }
         for piece in pieces where piece.from < piece.to {
-            func point(_ at: Int64) -> Point {
-                guard piece.isCross else { return graph.point(index, across: piece.line, at: at) }
-                return layer.isHorizontal ? Point(piece.line, at) : Point(at, piece.line)
+            for wire in wires(piece, piece.from, piece.to) {
+                metal.wires.append(wire)
+                guard let values = netRule?.profile.layers[index], wire.role == nil else { continue }
+                var shape = shape(wire.rect, net)
+                shape.clearance = values.spacing
+                metal.surroundings.append((process, shape))
             }
-            metal.wires.append(.init(layer: rule.name, from: point(piece.from), to: point(piece.to), width: layer.width,
-                                     fromExtension: layer.width / 2, toExtension: layer.width / 2))
         }
     }
 

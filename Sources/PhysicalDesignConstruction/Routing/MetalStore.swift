@@ -13,10 +13,14 @@ struct MetalStore {
         var width: Int64
         /// A distance that replaces the rules of the layer.
         var statedSpacing: Int64?
+        /// The distance to all other nets that the rule of the net demands beyond the rules of the layer.
+        var clearance: Int64 = 0
         /// The instance that contributes the shape, or -1.
         var instance: Int32
         /// Whether the shape stays during the operation.
         var isFixed = false
+        /// The index of the supply net that a shape of the grid belongs to, or -1.
+        var supply: Int32 = -1
     }
 
     static let noNet: Int32 = -1
@@ -59,7 +63,7 @@ struct MetalStore {
             number = Int32(shapes.count)
             shapes.append(shape)
         }
-        if let stated = shape.statedSpacing { statedReach[layer] = max(statedReach[layer], stated) }
+        statedReach[layer] = max(statedReach[layer], shape.statedSpacing ?? 0, shape.clearance)
         for line in range(shape.rect.y0, shape.rect.y1, origin.y, lines) {
             for column in range(shape.rect.x0, shape.rect.x1, origin.x, columns) { bins[layer][line * columns + column].append(number) }
         }
@@ -82,16 +86,17 @@ struct MetalStore {
 
     /// Returns the distance that two shapes of different nets need.
     static func spacing(_ first: Shape, _ second: Shape, on layer: ProcessRules.Layer) -> Int64 {
-        if first.statedSpacing != nil || second.statedSpacing != nil { return max(first.statedSpacing ?? 0, second.statedSpacing ?? 0) }
+        let clearance = max(first.clearance, second.clearance)
+        if first.statedSpacing != nil || second.statedSpacing != nil { return max(first.statedSpacing ?? 0, second.statedSpacing ?? 0, clearance) }
         let shared = max(min(first.rect.x1, second.rect.x1) - max(first.rect.x0, second.rect.x0),
                          min(first.rect.y1, second.rect.y1) - max(first.rect.y0, second.rect.y0), 0)
-        return max(1, layer.spacing(width: max(first.width, second.width), parallelRunLength: shared))
+        return max(1, clearance, layer.spacing(width: max(first.width, second.width), parallelRunLength: shared))
     }
 
     /// Calls `body` with each shape of another net that is too close to `shape`, until it returns `false`.
     func forEachConflict(of shape: Shape, on layer: Int, _ body: (Shape) -> Bool) {
         guard holds(layer) else { return }
-        let rules = layers[layer], reach = max(rules.maximumSpacing, statedReach[layer], 1)
+        let rules = layers[layer], reach = max(largestSpacing(on: layer), shape.clearance)
         let region = shape.rect.expanded(x: reach, y: reach)
         let columnRange = range(region.x0, region.x1, origin.x, columns), lineRange = range(region.y0, region.y1, origin.y, lines)
         for line in lineRange {
@@ -108,6 +113,9 @@ struct MetalStore {
             }
         }
     }
+
+    /// The largest distance that any shape on a layer needs.
+    func largestSpacing(on layer: Int) -> Int64 { max(layers[layer].maximumSpacing, statedReach[layer], 1) }
 
     /// Returns the distinct cuts closer than `distance` to a cut, without the cut itself.
     func cuts(near rect: Rect, within distance: Int64, on layer: Int) -> [Shape] {

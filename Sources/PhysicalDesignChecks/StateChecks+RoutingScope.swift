@@ -11,21 +11,26 @@ extension StateChecks {
         let layers = Set(scope.capacity.layers.map(\.layer) + pads), use = try TrackUse(state, capacity: scope.capacity, rules: rules, budget: budget)
         let pins = try NetPins(state, rules: rules, budget: budget), trees = try NetTrees(pins, budget: budget)
         var crowded: Set<[Int]> = []
+        let wireRules = Dictionary(state.wireRules.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        func addCrowdedTiles(_ tiles: [Int], _ layer: Int, _ net: String) {
+            for tile in tiles where crowded.insert([layer, tile]).inserted {
+                log.add(.init(rule: "trackCapacity", objects: [net], layer: use.layers[layer].name, region: use.rect(ofTile: tile),
+                              measured: use.use[layer][tile], required: use.layers[layer].limits[tile]))
+            }
+        }
         for (index, net) in state.nets.enumerated() where scope.selects(net) && net.terminals.count > 1 {
             try budget.spend(net.wires.count + net.vias.count + 1)
             log.checkedObjects += 1
             if net.state != .connected { log.add(.init(rule: "connected", objects: [net.name])) }
             var length: Int64 = 0
+            let rule = net.rule.flatMap { wireRules[$0] }
             for wire in net.wires {
                 length += abs(wire.from.x - wire.to.x) + abs(wire.from.y - wire.to.y)
                 guard let layer = scope.capacity.layers.firstIndex(where: { $0.layer == wire.layer }) else {
                     log.add(.init(rule: "routingLayer", objects: [net.name], layer: wire.layer, region: wire.rect))
                     continue
                 }
-                for tile in use.excess(under: wire) where crowded.insert([layer, tile]).inserted {
-                    log.add(.init(rule: "trackCapacity", objects: [net.name], layer: wire.layer, region: use.rect(ofTile: tile),
-                                  measured: use.use[layer][tile], required: use.layers[layer].limits[tile]))
-                }
+                addCrowdedTiles(use.excess(under: wire, rule), layer, net.name)
             }
             for patch in net.patches where !layers.contains(patch.layer) { log.add(.init(rule: "routingLayer", objects: [net.name], layer: patch.layer, region: patch.rect)) }
             for via in net.vias where !scope.vias.contains(via.definition) { log.add(.init(rule: "routingVia", objects: [net.name, via.definition])) }
@@ -34,6 +39,16 @@ extension StateChecks {
                 log.add(.init(rule: "maximumDetour", objects: [net.name], measured: length, required: tree + scope.maximumDetour))
             }
         }
+        for net in state.supplyNets {
+            for shield in net.shields where scope.nets?.contains(shield.net) ?? true {
+                try budget.spend(shield.shapes.count + 1)
+                for shape in shield.shapes {
+                    guard let layer = scope.capacity.layers.firstIndex(where: { $0.layer == shape.layer }) else { continue }
+                    addCrowdedTiles(use.excess(underShield: shape), layer, shield.net)
+                }
+            }
+        }
+        try addRuleViolations(scope, to: &log)
         return log.outcome(.routingLimits, scope: name, source: source, absent: "The routing selects no net with two pins.")
     }
 

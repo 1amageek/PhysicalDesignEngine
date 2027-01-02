@@ -36,11 +36,16 @@ extension PhysicalState {
             for patch in net.patches { try rect(patch.rect, net.name) }
             for via in net.vias { try point(via.at, net.name) }
         }
+        for rule in wireRules { for layer in rule.layers { for value in [layer.width, layer.spacing] { try body(value, rule.name) } } }
         for domain in domains { try rect(domain.region, domain.name) }
         for net in supplyNets {
             for source in net.sources { try rect(source.rect, net.name) }
             for shape in net.shapes { try rect(shape.rect, net.name) }
             for via in net.vias { try point(via.at, net.name) }
+            for shield in net.shields {
+                for shape in shield.shapes { try rect(shape.rect, net.name) }
+                for via in shield.vias { try point(via.at, net.name) }
+            }
         }
         for via in viaDefinitions {
             try rect(via.lower.rect, via.name)

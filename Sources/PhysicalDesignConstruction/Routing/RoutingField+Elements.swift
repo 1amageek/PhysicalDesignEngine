@@ -12,8 +12,16 @@ extension RoutingField {
         return tracks.flatMap { track in (first..<max(first, end)).map { graph.node(index, track: track, position: $0) } }
     }
 
-    /// Returns the metal of an element on a process layer.
-    func metal(of element: Int, on layer: Int) -> [Rect] {
+    /// Returns the metal of an element on a process layer, with the shield of a rule.
+    func metal(of element: Int, on layer: Int, _ rule: NetRule?) -> [Rect] {
+        if let rule, let ends = graph.ends(of: element), graph.layers[ends.layer].process == layer, let values = rule.profile.layers[ends.layer],
+           !rule.isTapered(ends.first, ends.second) {
+            let place = graph.layers[ends.layer], box = Rect(ends.first.x, ends.first.y, ends.second.x, ends.second.y), half = values.width / 2
+            let wire = box.expanded(x: half, y: half)
+            guard let shield = values.shield, case .edge = graph.element(element) else { return [wire] }
+            let reach = half + shield.distance + shield.width
+            return [wire, place.isHorizontal ? box.expanded(x: 0, y: reach) : box.expanded(x: reach, y: 0)]
+        }
         switch graph.element(element) {
         case .edge(let index, let track, let position):
             let place = graph.layers[index]

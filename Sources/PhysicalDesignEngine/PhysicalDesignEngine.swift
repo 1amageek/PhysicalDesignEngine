@@ -127,7 +127,7 @@ public struct PhysicalDesignEngine: Sendable {
     /// - Parameter content: The bytes that the digest identifies.
     private func perform(_ request: PhysicalDesignRequest, _ digest: ObjectID, _ content: Data) async throws -> PhysicalDesignResult {
         if case .unavailable(let name) = request.operation {
-            // FIXME(INCOMPLETE_IMPLEMENTATION): Clock tree, routing, fill and ECO have no conforming implementation. Every request for them ends here.
+            // FIXME(INCOMPLETE_IMPLEMENTATION): Clock tree, fill and ECO have no conforming implementation. Every request for them ends here.
             // They must not be reported as available before the acceptance profile of each one passes.
             throw Refusal(.unsupportedOperation, code: "unsupported_operation", subject: name.rawValue,
                           "This version has no conforming implementation of \(name.rawValue).")
@@ -264,7 +264,7 @@ public struct PhysicalDesignEngine: Sendable {
         case .placement(_, let parameters, _): .placement(.init(movable: parameters.movable.map(Set.init), density: parameters.density))
         case .routing(_, let parameters):
             .routing(.init(nets: parameters.nets.map(Set.init), capacity: parameters.capacity, maximumDetour: parameters.maximumDetour,
-                           vias: Set(parameters.vias), protection: parameters.protection))
+                           vias: Set(parameters.vias), protection: parameters.protection, rules: parameters.rules ?? []))
         default: nil
         }
     }

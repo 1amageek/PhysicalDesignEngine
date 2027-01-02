@@ -19,7 +19,7 @@ extension RoutingNegotiation {
                 instanceNames.remove(cell.name)
                 continue
             }
-            for shape in shapes { field.occupancy.fix(shape.shape, on: shape.layer) }
+            for shape in shapes { field.markFixed(shape.shape, on: shape.layer) }
             jobs[job].protections[terminal, default: 0] += 1
             state.instances.append(cell)
             if let region = place.region { state.regions[region].instances.append(cell.name) }

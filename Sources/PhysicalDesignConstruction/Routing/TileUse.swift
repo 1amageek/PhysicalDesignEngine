@@ -32,9 +32,11 @@ struct TileUse {
     var layerCount: Int { layers.count }
     func isHorizontal(_ index: Int) -> Bool { track.layers[index].tracks.isHorizontal }
 
-    mutating func add(_ wire: PhysicalState.Wire, by change: Int64) {
+    /// Adds or removes the wires and the shield of a net.
+    mutating func add(_ metal: NetMetal, _ rule: WireRule?, by change: Int64) {
         var changed: [(Int, Int)] = []
-        track.add(wire, by: change) { changed.append(($0, $1)) }
+        for wire in metal.wires { track.add(wire, rule, by: change) { changed.append(($0, $1)) } }
+        for shape in metal.shield { track.add(shield: shape, by: change) { changed.append(($0, $1)) } }
         for (layer, tile) in changed { rates[layer][tile] = Self.rate(track, layer, tile) }
     }
 
@@ -75,12 +77,14 @@ struct TileUse {
         // A wire next to the pin of a macro uses no free track.
         let layer = layers[index]
         var usesTrack = false
-        track.layers[index].tracks.forEachFreePart(near: layer.tracks[number], from: layer.positions[position], to: layer.positions[position + 1]) { _, _, _ in usesTrack = true }
+        track.layers[index].tracks.forEachFreePart(near: layer.tracks[number], reach: 0, from: layer.positions[position], to: layer.positions[position + 1]) { _, _, _ in usesTrack = true }
         return usesTrack
     }
 
     /// Returns the tiles beyond their limit in which a wire uses a track.
-    func excess(under wire: PhysicalState.Wire) -> [Rect] { track.excess(under: wire).map(track.rect(ofTile:)) }
+    func excess(under wire: PhysicalState.Wire, _ rule: WireRule?) -> [Rect] { track.excess(under: wire, rule).map(track.rect(ofTile:)) }
+
+    func excess(underShield shape: LayerRect) -> [Rect] { track.excess(underShield: shape).map(track.rect(ofTile:)) }
 
     var measurements: [Measurement] {
         track.layers.indices.flatMap { index in

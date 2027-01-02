@@ -185,6 +185,18 @@ import Testing
         #expect(state.viaDefinitions.contains { $0.cuts.count >= 4 })
     }
 
+    /// A shield goes with the wires of its net, so a new grid keeps it or is refused.
+    @Test func aNewGridKeepsTheShieldsOfItsNets() throws {
+        var base = try build(on: floorplan())
+        let shield = Shield(net: "n1", shapes: [LayerRect("m2", Rect(3300, 2000, 3400, 2400))], vias: [])
+        base.supplyNets[0].shields = [shield]
+        #expect(try build(on: base).supplyNets.map(\.shields) == [[shield], []])
+        let name = base.supplyNets[0].name
+        base.supplyNets[0].name = "OTHER"
+        base.supplyNets.append(.init(name: name, use: .ground, sources: [], shapes: [], vias: []))
+        expectRefusal("shielding_supply") { try build(on: base) }
+    }
+
     @Test func repeatedConstructionGivesTheSameState() throws {
         let first = try build(on: floorplan()), second = try build(on: floorplan())
         #expect(first == second)
