@@ -12,12 +12,12 @@ let logicDesignDependency: Package.Dependency = .package(
 )
 
 let pdkKitDependency: Package.Dependency = .package(url: "https://github.com/1amageek/PDKKit.git",
-    revision: "0b9c416d161f8fff919e920e639953e0a7740904"
+    revision: "d0dcc4f84ad8e94bdd4074792b69c9ba4be78d50"
 )
 
 let swiftMaskDataDependency: Package.Dependency = .package(
     url: "https://github.com/1amageek/swift-mask-data.git",
-    revision: "2132b5c199cc42c6a992afebee8b9fd490d95719"
+    revision: "e690d9d13fc5941ebaee8f285ecd0dd6186dcf34"
 )
 
 let package = Package(
@@ -32,14 +32,14 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/1amageek/swift-osdi.git", exact: "2.0.0"),
-        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "92da0f97955ed699eb47d49322440966e4a9d4a8"),
+        .package(url: "https://github.com/1amageek/LogicEngine.git", revision: "9c1eedf53148537e541bfd1699f420eb83f379ed"),
         circuiteFoundationDependency,
         logicDesignDependency,
         pdkKitDependency,
         swiftMaskDataDependency,
         .package(url: "https://github.com/1amageek/CoreSpice.git", revision: "1c60e695ea2e98baedae1de844c28d7ffc620b99"),
-        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "d4a3d0e40dcc063d890c0bf8b4a6af3723ef58b5"),
-        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "cc86d10e967e9fc700e9b024ab212a6e0613d5ba"),
+        .package(url: "https://github.com/1amageek/PEXEngine.git", revision: "ccf4c4c957bad2640e96f0b15385e0a949d6d71b"),
+        .package(url: "https://github.com/1amageek/TimingEngine.git", revision: "d62a60fe9355e0347bd15dcbfd3514aa39f11999"),
     ],
     targets: [
         .target(name: "PhysicalDesignModel"),
