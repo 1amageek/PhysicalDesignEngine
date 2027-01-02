@@ -141,6 +141,7 @@ The same free tracks are the capacity in `placement`.
 
 | Refusal | Reason | Condition |
 |---|---|---|
+| `unplaced_pin` | `inputContract` | A pin of a net has no position in the base. A `placement` with weight for timing refuses it too |
 | `pin_access`, `unreachable_pin` | `infeasible` | Fixed metal leaves no way to a pin on the tracks |
 | `detour` | `infeasible` | The shortest way between two pins of a net past the fixed metal alone is longer than the net can be |
 | `detour` | `unresolved` | No such proof exists, but the shortest route that the search found without regard to other nets is too long |

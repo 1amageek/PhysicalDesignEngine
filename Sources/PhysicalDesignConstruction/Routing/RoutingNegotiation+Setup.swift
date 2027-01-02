@@ -74,62 +74,48 @@ extension RoutingNegotiation {
     }
 
     func addJobs(_ nets: [Int]) throws {
-        let ports = Dictionary(uniqueKeysWithValues: state.ports.map { ($0.name, $0) })
-        let instances = Dictionary(uniqueKeysWithValues: state.instances.map { ($0.name, $0) })
+        let placed = PlacedTerminals(state.instances, ports: state.ports, rules: rules)
         for net in nets {
-            let placed = try state.nets[net].terminals.map { terminal in
-                let shapes: [LayerRect] = if case .port(let port) = terminal { ports[port]?.shapes ?? [] } else { shapes(of: terminal, instances) }
+            let ends = try state.nets[net].terminals.map { terminal in
+                let shapes = placed.shapes(of: terminal)
                 guard let center = NetPins.center(of: shapes) else {
-                    throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(Self.name(terminal)) has no position.", nets: [state.nets[net].name])
+                    throw Refusal(.inputContract, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(Self.name(terminal)) has no position.",
+                                  nets: [state.nets[net].name])
                 }
-                return (center: center, shapes: shapes, terminal: terminal)
-            }.sorted { ($0.center, $0.shapes[0], $0.terminal) < ($1.center, $1.shapes[0], $1.terminal) }
-            let pins = try placed.enumerated().map { index, place in
-                let terminal = place.terminal
-                let pin = switch terminal {
-                case .port: try pin(ifReachable: index, terminal, shapes: place.shapes, net: net)
-                case .pin(let instance, _): try pin(ifReachable: index, terminal, instances[instance], net: net)
-                }
-                guard let pin else {
+                return (center: center, first: shapes[0], terminal: terminal)
+            }.sorted { ($0.center, $0.first, $0.terminal) < ($1.center, $1.first, $1.terminal) }.map(\.terminal)
+            let pins = try ends.enumerated().map { index, terminal in
+                guard let pin = try pin(ifReachable: index, terminal, in: placed, net: net) else {
                     throw Refusal(.infeasible, code: "pin_access", subject: state.nets[net].name,
                                   "No track of the selected layers reaches the pin \(Self.name(terminal)) with a listed via.", nets: [state.nets[net].name])
                 }
                 return pin
             }
-            jobs.append(Job(net: net, pins: pins.map(\.pin), ends: placed.map(\.terminal), terminals: pins.map(\.antenna)))
+            jobs.append(Job(net: net, pins: pins.map(\.pin), ends: ends, terminals: pins.map(\.antenna)))
             orderPins(of: jobs.count - 1)
         }
         // Short nets have the fewest ways, so they choose first.
         jobs.sort { ($0.extent, $0.pins.count, $0.pins[0].center, $0.net) < ($1.extent, $1.pins.count, $1.pins[0].center, $1.net) }
     }
 
-    /// Returns the metal of a pin of a placed cell.
-    private func shapes(of terminal: Terminal, _ instances: [String: PhysicalState.Instance]) -> [LayerRect] {
-        guard case .pin(let instance, let name) = terminal, let instance = instances[instance], let pose = instance.pose, let master = rules.masters[instance.master],
-              let pin = master.pins.first(where: { $0.name == name }) else { return [] }
-        return pin.shapes.map { LayerRect($0.layer, master.place($0.rect, at: pose)) }
-    }
-
-    /// Returns a pin of a cell with its antenna values, or `nil` when no track reaches it.
-    func pin(ifReachable index: Int, _ terminal: Terminal, _ instance: PhysicalState.Instance?, net: Int) throws -> (pin: Pin, antenna: NetAntenna.Terminal?)? {
-        guard case .pin(_, let name) = terminal, let instance, let pose = instance.pose, let master = rules.masters[instance.master],
-              let pin = master.pins.first(where: { $0.name == name }) else { return try self.pin(ifReachable: index, terminal, shapes: [], net: net) }
-        let key = "\(master.name)/\(pin.name)", antenna = pinAntennas[key] ?? LayeredPinAntenna(pin, rules: rules)
-        pinAntennas[key] = antenna
-        return try self.pin(ifReachable: index, terminal, shapes: pin.shapes.map { LayerRect($0.layer, master.place($0.rect, at: pose)) }, antenna, net: net)
-    }
-
-    private func pin(ifReachable index: Int, _ terminal: Terminal, shapes: [LayerRect], _ antenna: LayeredPinAntenna? = nil,
-                     net: Int) throws -> (pin: Pin, antenna: NetAntenna.Terminal?)? {
-        guard let center = NetPins.center(of: shapes) else {
-            throw Refusal(.infeasible, code: "unplaced_pin", subject: state.nets[net].name, "The pin \(Self.name(terminal)) has no position.", nets: [state.nets[net].name])
+    /// Returns a placed pin with its antenna values, or `nil` when no track reaches it.
+    ///
+    /// - Parameter everywhere: Whether to find every place of an access instead of some for each track.
+    func pin(ifReachable index: Int, _ terminal: Terminal, in terminals: PlacedTerminals, net: Int,
+             everywhere: Bool = false) throws -> (pin: Pin, antenna: NetAntenna.Terminal?)? {
+        let shapes = terminals.shapes(of: terminal)
+        guard let center = NetPins.center(of: shapes) else { return nil }
+        let antenna = terminals.masterPin(of: terminal).flatMap { master, pin in
+            let key = "\(master.name)/\(pin.name)", antenna = pinAntennas[key] ?? LayeredPinAntenna(pin, rules: rules)
+            pinAntennas[key] = antenna
+            return antenna
         }
         let placed = shapes.compactMap { shape in rules.layerIndex(shape.layer).map { (layer: $0, rect: shape.rect) } }
         let finder = PinAccessFinder(graph: graph, rules: rules, vias: vias, store: field.store, leaveMetal: leaveMetal, viaPrice: field.prices.via,
                                      isOpen: { [occupancy = field.occupancy] node, net in occupancy.isOpen(node, for: net) })
-        var found = finder.accesses(terminal: index, net: Int32(net), shapes: placed)
+        var found = finder.accesses(terminal: index, net: Int32(net), shapes: placed, everywhere: everywhere)
         // Only a search of every place proves that none fits.
-        if found.isEmpty { found = finder.accesses(terminal: index, net: Int32(net), shapes: placed, everywhere: true) }
+        if found.isEmpty, !everywhere { found = finder.accesses(terminal: index, net: Int32(net), shapes: placed, everywhere: true) }
         try budget.spend(found.count + 1)
         guard !found.isEmpty else { return nil }
         let places = found.map { graph.point($0.layer, across: $0.across, at: $0.at) }

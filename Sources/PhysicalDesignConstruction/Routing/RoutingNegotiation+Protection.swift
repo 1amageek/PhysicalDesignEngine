@@ -13,7 +13,7 @@ extension RoutingNegotiation {
             let cell = PhysicalState.Instance(name: uniqueName(place), master: sites.master.name, pose: place.pose, origin: .physicalOnly,
                                               reason: "antenna \(state.nets[net].name)")
             let shapes = metal(of: cell, sites.master, joined: pin.name, to: Int32(net), pose: place.pose), numbers = shapes.map { field.store.insert($0.shape, on: $0.layer) }
-            guard let joined = try self.pin(ifReachable: jobs[job].pins.count, .pin(instance: cell.name, pin: pin.name), cell, net: net) else {
+            guard let joined = try self.pin(ifReachable: jobs[job].pins.count, .pin(instance: cell.name, pin: pin.name), in: PlacedTerminals([cell], rules: rules), net: net) else {
                 // The tracks do not reach the pin here, so another place has to serve.
                 for (number, shape) in zip(numbers, shapes) { field.store.remove(number, from: shape.layer) }
                 instanceNames.remove(cell.name)

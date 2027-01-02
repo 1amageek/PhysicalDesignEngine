@@ -48,6 +48,8 @@ final class RoutingNegotiation {
         var avoidsTop = false
         /// The largest length of the net.
         var longest: Int64 = 0
+        /// Whether the pins have an access at every place where one fits.
+        var hasEveryAccess = false
         /// How often the net was routed again because of a conflict.
         var tries = 0
         var length: Int64 { metal.length }
@@ -181,7 +183,7 @@ final class RoutingNegotiation {
         var changed = changed
         var open = Array(Set(first)).sorted(), best = open.count, idle = 0, round = 0, before = Int.max / 200
         while !open.isEmpty {
-            try refuseLength(of: open.filter(isTooLong))
+            try widenAccess(of: open.filter(isTooLong))
             round += 1
             if open.count < best { (best, idle) = (open.count, 0) } else { idle += 1 }
             guard idle < Self.patience else {

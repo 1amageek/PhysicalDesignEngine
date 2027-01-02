@@ -8,10 +8,23 @@ extension RoutingNegotiation {
     /// The number of pins whose distance a proof examines.
     private static let examinedPins = 8
 
-    /// Refuses nets that are too long.
+    /// Gives the pins of nets that are too long an access at every place where one fits, and refuses nets that have them already.
     ///
-    /// Their last search ignored every other net, so routing them again gives the same length.
-    func refuseLength(of long: [Int]) throws {
+    /// The last search of such a net ignored every other net, so routing it again from the same places gives the same length.
+    func widenAccess(of long: [Int]) throws {
+        guard !long.isEmpty else { return }
+        try refuseLength(of: long.filter { jobs[$0].hasEveryAccess })
+        let terminals = PlacedTerminals(state.instances, ports: state.ports, rules: rules)
+        for job in long {
+            jobs[job].hasEveryAccess = true
+            for index in jobs[job].pins.indices {
+                // The accesses found first prove that the pin has one.
+                if let (pin, _) = try pin(ifReachable: index, jobs[job].ends[index], in: terminals, net: jobs[job].net, everywhere: true) { jobs[job].pins[index] = pin }
+            }
+        }
+    }
+
+    private func refuseLength(of long: [Int]) throws {
         guard let shown = long.first else { return }
         let names = long.map { state.nets[jobs[$0].net].name }.sorted()
         for job in long {

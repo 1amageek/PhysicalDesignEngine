@@ -56,7 +56,7 @@ public struct Placer: Sendable {
     private func slacks(_ state: PhysicalState, _ pins: NetPins) throws -> [CornerSlack] {
         guard let slack else { return [] }
         for (index, net) in state.nets.enumerated() where pins.starts[index + 1] - pins.starts[index] != net.terminals.count {
-            throw Refusal(.infeasible, code: "unplaced_pin", subject: net.name, "A pin of the net has no position, so its wires have no length.")
+            throw Refusal(.inputContract, code: "unplaced_pin", subject: net.name, "A pin of the net has no position, so its wires have no length.")
         }
         return try slack.slacks(for: NetTrees(pins, budget: budget))
     }
